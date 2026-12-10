@@ -14,6 +14,8 @@ M1 scope:
 - About screen keeps LICENSE / NOTICE / GEMMA_TERMS and
   "Powered by VoxNexus".
 
-Later milestones add EPUB translation. This commit also triggers
-the existing CI workflow, which builds debug and release APKs and
-uploads them as artifacts.
+Later milestones add EPUB translation. CI builds debug and
+release APKs and uploads them as artifacts.
+
+Status: Actions enabled on the fork; this commit triggers the
+first CI build.
