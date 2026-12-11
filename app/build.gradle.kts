@@ -2,7 +2,6 @@ import groovy.json.JsonOutput
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.security.MessageDigest
 import java.util.Properties
-import java.util.zip.ZipFile
 
 // Kotlin is built into AGP 9; the root build script pins the Kotlin Gradle plugin version.
 plugins {
@@ -16,8 +15,6 @@ plugins {
 //                     repository in the same directory (optional: without it the app asks the user to
 //                     import a model on first launch)
 //   voxnexusMt.dir    voxnexus-mt.cpp source tree (default: the third_party submodule)
-//   voxnexusMt.asrModels  directory with VoxNexus-ASR-zh-mnn.zip and/or VoxNexus-ASR-en-mnn.zip, the speech models
-//                     to bundle (optional: without them the app asks the user to import one on the first hold)
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.isFile) f.inputStream().use { load(it) }
@@ -29,12 +26,7 @@ fun setting(name: String): String? {
 }
 
 val engineDir: File = rootProject.file(setting("voxnexusMt.dir") ?: "third_party/voxnexus-mt.cpp")
-// prebuilt speech recognition runtime, unpacked by tools/asr/fetch_sherpa_mnn.py
-val sherpaMnnDir: File = rootProject.file("third_party/sherpa-mnn")
-val sherpaMnnVersion: String = File(sherpaMnnDir, "VERSION").takeIf { it.isFile }?.readText()?.trim()?.removePrefix("v")
-    ?: throw GradleException("third_party/sherpa-mnn is missing: run `python tools/asr/fetch_sherpa_mnn.py`")
 val bundledModel: File? = setting("voxnexusMt.model")?.let { rootProject.file(it) }
-val bundledAsrModels: File? = setting("voxnexusMt.asrModels")?.let { rootProject.file(it) }
 
 // Release signing: keystore.properties at the repository root (never committed) or the environment
 // (VNMT_KEYSTORE_FILE, VNMT_KEYSTORE_PASSWORD, VNMT_KEY_ALIAS, VNMT_KEY_PASSWORD). Without either the
@@ -82,7 +74,6 @@ android {
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName
-        buildConfigField("String", "SHERPA_MNN_VERSION", "\"$sherpaMnnVersion\"")
 
         ndk { abiFilters += "arm64-v8a" }
 
@@ -94,7 +85,7 @@ android {
                     "-DANDROID_STL=c++_shared",
                     "-DVOXNEXUS_MT_DIR=${engineDir.absolutePath}",
                 )
-                targets += listOf("voxnexus_mt_jni", "voxnexus_asr_jni") + ggmlCpuVariants.map { "ggml-cpu-$it" }
+                targets += listOf("voxnexus_mt_jni") + ggmlCpuVariants.map { "ggml-cpu-$it" }
             }
         }
     }
@@ -226,59 +217,6 @@ abstract class PrepareModelAsset : DefaultTask() {
     }
 }
 
-/**
- * Unpacks the speech model zips in [models] (VoxNexus-ASR-<language>-mnn.zip, as downloaded from the model repositories)
- * to assets/asr/<language>/: the files the app uses, the zip's LICENSE and NOTICE (VoxNexus ASR Community License 1.0,
- * section 4.1), and asr.json with each file's size and SHA-256 for the copy the app makes on first use.
- */
-abstract class PrepareAsrAssets : DefaultTask() {
-    @get:Optional
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.NAME_ONLY)
-    abstract val models: ConfigurableFileCollection
-
-    @get:OutputDirectory
-    abstract val outputDir: DirectoryProperty
-
-    @TaskAction
-    fun run() {
-        val out = outputDir.get().asFile
-        out.deleteRecursively()
-        out.mkdirs()
-        val files = listOf("encoder.mnn", "decoder.mnn", "joiner.mnn", "tokens.txt", "LICENSE", "NOTICE")
-        for (zip in models.files.filter { it.isFile }) {
-            val language = Regex("VoxNexus-ASR-(zh|en)-mnn\\.zip").matchEntire(zip.name)?.groupValues?.get(1) ?: continue
-            val dir = File(out, "asr/$language").apply { mkdirs() }
-            val manifest = linkedMapOf<String, Any>()
-            ZipFile(zip).use { z ->
-                for (name in files) {
-                    val entry = z.entries().asSequence()
-                        .firstOrNull { !it.isDirectory && it.name.substringAfterLast('/') == name && "offline" !in it.name }
-                        ?: throw GradleException("voxnexusMt.asrModels: ${zip.name} has no $name")
-                    val md = MessageDigest.getInstance("SHA-256")
-                    val target = File(dir, name)
-                    z.getInputStream(entry).use { input ->
-                        target.outputStream().use { output ->
-                            val buf = ByteArray(1 shl 16)
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                md.update(buf, 0, n)
-                                output.write(buf, 0, n)
-                            }
-                        }
-                    }
-                    manifest[name] = mapOf("size" to target.length(), "sha256" to md.digest().joinToString("") { "%02x".format(it) })
-                }
-            }
-            File(dir, "asr.json").writeText(JsonOutput.toJson(mapOf("name" to zip.name, "files" to manifest)) + "\n")
-        }
-        if (models.files.none { it.isFile && it.name.matches(Regex("VoxNexus-ASR-(zh|en)-mnn\\.zip")) }) {
-            logger.info("voxnexusMt.asrModels is not set: no speech model in the APK")
-        }
-    }
-}
-
 /** Bundles the license texts shown on the Open-source licenses page (assets/licenses/). */
 abstract class PrepareLicenses : DefaultTask() {
     @get:InputFile
@@ -314,11 +252,6 @@ val prepareLicenses = tasks.register<PrepareLicenses>("prepareLicenses") {
     outputDir.set(layout.buildDirectory.dir("generated/vnmt-licenses"))
 }
 
-val prepareAsrAssets = tasks.register<PrepareAsrAssets>("prepareAsrAssets") {
-    bundledAsrModels?.let { d -> models.from(listOf("zh", "en").map { File(d, "VoxNexus-ASR-$it-mnn.zip") }) }
-    outputDir.set(layout.buildDirectory.dir("generated/vnmt-asr"))
-}
-
 val prepareModelAsset = tasks.register<PrepareModelAsset>("prepareModelAsset") {
     bundledModel?.let { m ->
         model.set(m)
@@ -330,10 +263,7 @@ val prepareModelAsset = tasks.register<PrepareModelAsset>("prepareModelAsset") {
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(prepareModelAsset, PrepareModelAsset::outputDir)
-        variant.sources.assets?.addGeneratedSourceDirectory(prepareAsrAssets, PrepareAsrAssets::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(prepareLicenses, PrepareLicenses::outputDir)
-        // libMNN.so and libsherpa-mnn-c-api.so, which CMake links but does not package
-        variant.sources.jniLibs?.addStaticSourceDirectory(File(sherpaMnnDir, "jniLibs").path)
     }
 }
 

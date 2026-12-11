@@ -1,7 +1,6 @@
 package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
-import ai.voxnexus.mt.demo.speech.SpeechLanguages
 import ai.voxnexus.mt.demo.ui.Languages
 import ai.voxnexus.mt.demo.ui.LanguagePair.Side
 import ai.voxnexus.mt.demo.ui.components.VoxLabel
@@ -123,9 +122,7 @@ fun LanguagePickerScreen(
             )
             LazyColumn(Modifier.fillMaxSize()) {
                 items(shown, key = { it }) { code ->
-                    // speech input is a matter of the source language
-                    val speech = side == Side.SOURCE && SpeechLanguages.model(code) != null
-                    LanguageRow(code, code == selected, code == other, speech) { onPick(code) }
+                    LanguageRow(code, code == selected, code == other) { onPick(code) }
                 }
             }
         }
@@ -133,7 +130,7 @@ fun LanguagePickerScreen(
 }
 
 @Composable
-private fun LanguageRow(code: String, selected: Boolean, isOther: Boolean, speech: Boolean, onClick: () -> Unit) {
+private fun LanguageRow(code: String, selected: Boolean, isOther: Boolean, onClick: () -> Unit) {
     val c = LocalVox.current
     Row(
         Modifier
@@ -151,16 +148,6 @@ private fun LanguageRow(code: String, selected: Boolean, isOther: Boolean, speec
             val local = Languages.localName(code)
             val sub = if (isOther) stringResource(R.string.other_side, local) else local
             Text(sub, style = VoxType.caption, color = c.muted)
-        }
-        if (speech) {
-            Icon(
-                painterResource(R.drawable.ic_mic),
-                stringResource(R.string.about_speech),
-                Modifier
-                    .padding(horizontal = 8.dp)
-                    .size(16.dp),
-                tint = c.primaryText,
-            )
         }
         if (selected) {
             Icon(Icons.Outlined.Check, null, Modifier.size(18.dp), tint = c.primaryText)

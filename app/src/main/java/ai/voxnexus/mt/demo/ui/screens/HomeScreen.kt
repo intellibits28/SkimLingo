@@ -2,8 +2,6 @@ package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.engine.ModelState
-import ai.voxnexus.mt.demo.speech.SpeechLanguages
-import ai.voxnexus.mt.demo.speech.SpeechPhase
 import ai.voxnexus.mt.demo.ui.Languages
 import ai.voxnexus.mt.demo.ui.Links
 import ai.voxnexus.mt.demo.ui.Messages
@@ -13,7 +11,6 @@ import ai.voxnexus.mt.demo.ui.UiState
 import ai.voxnexus.mt.demo.ui.components.VoxCard
 import ai.voxnexus.mt.demo.ui.components.VoxCompactButton
 import ai.voxnexus.mt.demo.ui.components.VoxDivider
-import ai.voxnexus.mt.demo.ui.components.VoxHoldButton
 import ai.voxnexus.mt.demo.ui.components.VoxIconButton
 import ai.voxnexus.mt.demo.ui.components.VoxLabel
 import ai.voxnexus.mt.demo.ui.components.VoxLinkText
@@ -98,8 +95,6 @@ fun HomeScreen(
     onAbout: () -> Unit,
     onImport: () -> Unit,
     onRetry: () -> Unit,
-    onHoldStart: () -> Unit = {},
-    onHoldEnd: () -> Unit = {},
 ) {
     val c = LocalVox.current
     val ready = model is ModelState.Ready
@@ -133,11 +128,6 @@ fun HomeScreen(
                 ui, model, onCopy, onImport, onRetry,
                 if (scrolling) Modifier.fillMaxWidth().height(232.dp) else Modifier.fillMaxWidth().weight(0.58f).heightIn(min = 152.dp),
             )
-            // the speak button gives its room to the text while the keyboard is open
-            if (!imeVisible) {
-                Spacer(Modifier.height(12.dp))
-                SpeakFooter(ui, ready, onHoldStart, onHoldEnd)
-            }
         }
     }
 }
@@ -189,7 +179,7 @@ private fun LanguageCard(
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LanguageColumn(stringResource(R.string.from), source, "vnmt.from", enabled, onPickSource, speech = SpeechLanguages.model(source) != null)
+        LanguageColumn(stringResource(R.string.from), source, "vnmt.from", enabled, onPickSource)
         Spacer(Modifier.width(8.dp))
         VoxIconButton(
             painterResource(R.drawable.ic_swap_horiz),
@@ -213,7 +203,6 @@ private fun RowScope.LanguageColumn(
     tag: String,
     enabled: Boolean,
     onClick: () -> Unit,
-    speech: Boolean = false,
 ) {
     val c = LocalVox.current
     // top-aligned with a minimum height: a CJK name has a taller line (fallback font metrics) and would
@@ -227,14 +216,7 @@ private fun RowScope.LanguageColumn(
             .padding(horizontal = 8.dp, vertical = 4.dp)
             .testTag(tag),
     ) {
-        // the mic badge sits next to the label, so that it never shortens the language name
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            VoxLabel(label)
-            if (speech) {
-                Spacer(Modifier.width(4.dp))
-                Icon(painterResource(R.drawable.ic_mic), null, Modifier.size(12.dp), tint = c.primaryText)
-            }
-        }
+        VoxLabel(label)
         Spacer(Modifier.height(2.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -265,12 +247,6 @@ private fun InputCard(
     val text = ui.input
     val source = ui.pair.source
     val label = stringResource(R.string.input_label)
-    // while the finger is down the card shows what the recognizer hears; the text field comes back after
-    val heard = when (val s = ui.speech) {
-        is SpeechPhase.Listening -> s.text
-        is SpeechPhase.Recognizing -> s.text
-        SpeechPhase.Idle -> null
-    }
     VoxCard(modifier, padding = 0.dp) {
         Row(
             Modifier
@@ -290,20 +266,6 @@ private fun InputCard(
                 .fillMaxWidth()
                 .padding(horizontal = VoxDimens.cardPadding)
         ) {
-            if (heard != null) {
-                val scroll = rememberScrollState()
-                LaunchedEffect(heard) { scroll.scrollTo(scroll.maxValue) }
-                Text(
-                    heard.ifEmpty { stringResource(R.string.listening) },
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scroll)
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag("vnmt.heard"),
-                    style = VoxType.input,
-                    color = c.muted,
-                )
-            } else {
                 BasicTextField(
                     value = text,
                     onValueChange = onInput,
@@ -315,13 +277,11 @@ private fun InputCard(
                     cursorBrush = SolidColor(c.primary),
                     decorationBox = { inner ->
                         if (text.isEmpty()) {
-                            val hint = if (ui.speechSupported) R.string.input_hint_speech else R.string.input_hint
-                            Text(stringResource(hint), style = VoxType.input, color = c.muted)
+                            Text(stringResource(R.string.input_hint), style = VoxType.input, color = c.muted)
                         }
                         inner()
                     },
                 )
-            }
         }
         Row(
             Modifier
@@ -338,44 +298,11 @@ private fun InputCard(
             VoxCompactButton(
                 text = stringResource(if (ui.running) R.string.stop else R.string.translate),
                 tag = "vnmt.translate",
-                enabled = ready && (ui.running || (text.isNotBlank() && ui.speech == SpeechPhase.Idle)),
+                enabled = ready && (ui.running || text.isNotBlank()),
                 onClick = onTranslate,
             )
         }
     }
-}
-
-/** Hold to speak, release to translate; for other source languages the button explains where speech comes from. */
-@Composable
-private fun SpeakFooter(ui: UiState, ready: Boolean, onHoldStart: () -> Unit, onHoldEnd: () -> Unit) {
-    val c = LocalVox.current
-    val listening = ui.speech as? SpeechPhase.Listening
-    val label = when {
-        listening != null -> R.string.release_to_translate
-        ui.speechSupported -> R.string.hold_to_speak
-        else -> R.string.speak_unsupported
-    }
-    VoxHoldButton(
-        label = stringResource(label),
-        tag = "vnmt.hold",
-        listening = listening != null,
-        level = listening?.level ?: 0f,
-        supported = ui.speechSupported,
-        enabled = ready && !ui.running && ui.speech !is SpeechPhase.Recognizing,
-        startAction = stringResource(R.string.speak_start),
-        stopAction = stringResource(R.string.speak_stop),
-        onStart = onHoldStart,
-        onEnd = onHoldEnd,
-    )
-    Text(
-        stringResource(if (ui.speechSupported) R.string.speak_hint else R.string.speak_unsupported_hint),
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp),
-        style = VoxType.caption,
-        color = c.muted,
-        textAlign = TextAlign.Center,
-    )
 }
 
 @Composable
@@ -473,8 +400,6 @@ private fun StatusIndicator(ui: UiState, model: ModelState) {
         model is ModelState.Loading -> stringResource(R.string.status_loading) to false
         model is ModelState.NoModel -> stringResource(R.string.status_no_model) to false
         model is ModelState.Failed -> stringResource(R.string.status_error) to false
-        ui.speech is SpeechPhase.Listening -> stringResource(R.string.status_listening) to false
-        ui.speech is SpeechPhase.Recognizing -> stringResource(R.string.status_recognizing) to false
         ui.running -> stringResource(R.string.status_translating) to false
         else -> stringResource(R.string.status_ready) to true
     }

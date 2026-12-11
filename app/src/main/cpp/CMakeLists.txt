@@ -37,21 +37,3 @@ add_subdirectory(${VOXNEXUS_MT_DIR}/tools/voxnexus-mt voxnexus-mt)
 
 add_library(voxnexus_mt_jni SHARED voxnexus_mt_jni.cpp)
 target_link_libraries(voxnexus_mt_jni PRIVATE voxnexus-mt ggml android log)
-
-# Speech input: the prebuilt VoxNexus-sherpa-mnn runtime (tools/asr/fetch_sherpa_mnn.py). Gradle packages its two
-# libraries from jniLibs/; the JNI binding is plain C, so it links no C++ runtime of its own.
-set(SHERPA_MNN_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../third_party/sherpa-mnn"
-    CACHE PATH "unpacked VoxNexus-sherpa-mnn Android package")
-set(SHERPA_MNN_LIBS "${SHERPA_MNN_DIR}/jniLibs/${ANDROID_ABI}")
-if (NOT EXISTS "${SHERPA_MNN_LIBS}/libsherpa-mnn-c-api.so")
-    message(FATAL_ERROR "VoxNexus-sherpa-mnn not found in ${SHERPA_MNN_DIR}: run `python tools/asr/fetch_sherpa_mnn.py`")
-endif()
-add_library(sherpa-mnn-c-api SHARED IMPORTED)
-set_target_properties(sherpa-mnn-c-api PROPERTIES
-    IMPORTED_LOCATION "${SHERPA_MNN_LIBS}/libsherpa-mnn-c-api.so"
-    INTERFACE_INCLUDE_DIRECTORIES "${SHERPA_MNN_DIR}/include")
-
-add_library(voxnexus_asr_jni SHARED voxnexus_asr_jni.c)
-target_link_libraries(voxnexus_asr_jni PRIVATE sherpa-mnn-c-api)
-# libsherpa-mnn-c-api.so needs libMNN.so next to it
-target_link_options(voxnexus_asr_jni PRIVATE "-Wl,-rpath-link,${SHERPA_MNN_LIBS}")

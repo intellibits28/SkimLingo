@@ -1,8 +1,6 @@
 package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
-import ai.voxnexus.mt.demo.model.AsrModel
-import ai.voxnexus.mt.demo.speech.SpeechLanguages
 import ai.voxnexus.mt.demo.ui.Languages
 import ai.voxnexus.mt.demo.ui.components.VoxCard
 import ai.voxnexus.mt.demo.ui.components.VoxPageHeader
@@ -56,14 +54,6 @@ val OSS_COMPONENTS = listOf(
     OssComponent("Guava ListenableFuture, JetBrains Java Annotations and JSpecify", "Apache License 2.0", "Apache-2.0.txt"),
     OssComponent("Material Icons", "Apache License 2.0", "Apache-2.0.txt"),
     OssComponent("LLVM libc++ (libc++_shared.so)", "Apache License 2.0 with LLVM Exceptions", "LLVM-Apache-2.0-with-LLVM-exceptions.txt"),
-    OssComponent(
-        "VoxNexus-sherpa-mnn speech recognition: MNN, sherpa-onnx and sherpa-mnn, kaldi-native-fbank, kaldi-decoder, " +
-            "kaldifst, OpenFst and simple-sentencepiece",
-        "Apache License 2.0",
-        "sherpa-mnn.txt",
-    ),
-    OssComponent("KissFFT (in kaldi-native-fbank)", "BSD 3-Clause License", "sherpa-mnn.txt"),
-    OssComponent("Eigen (in VoxNexus-sherpa-mnn)", "Mozilla Public License 2.0", "MPL-2.0.txt"),
     OssComponent("Noto Serif CJK (subset, titles)", "SIL Open Font License 1.1", "NotoSerifCJK-OFL.txt"),
 )
 
@@ -77,31 +67,16 @@ val MODEL_TERMS = listOf(
     OssComponent("Bundled model: Gemma", "Gemma Terms of Use", "GEMMA_TERMS"),
 )
 
-/**
- * The terms that come with each speech model on the phone: the LICENSE and NOTICE of its zip (VoxNexus ASR Community
- * License 1.0), kept next to the model files.
- */
 @Composable
-private fun asrTerms(models: Map<String, AsrModel>): List<Pair<OssComponent, String>> = models.values.flatMap { m ->
-    val name = Languages.localName(SpeechLanguages.code(m.language))
-    listOf(
-        OssComponent("Speech model ($name): license", "VoxNexus ASR Community License 1.0", "LICENSE"),
-        OssComponent("Speech model ($name): notice", "NOTICE of the model repository", "NOTICE"),
-    ).map { it to java.io.File(m.dir, it.file).path }
-}
-
-@Composable
-fun LicensesScreen(onBack: () -> Unit, asrModels: Map<String, AsrModel> = emptyMap()) {
+fun LicensesScreen(onBack: () -> Unit) {
     val c = LocalVox.current
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     // (component, asset path of its text, or the absolute path of a file)
-    val asr = asrTerms(asrModels)
-    val entries = remember(asr) {
+    val entries = remember {
         val bundled = runCatching { context.assets.list("models")?.toSet() }.getOrNull().orEmpty()
         OSS_COMPONENTS.map { it to "licenses/${it.file}" } +
-            MODEL_TERMS.filter { it.file in bundled }.map { it to "models/${it.file}" } +
-            asr
+            MODEL_TERMS.filter { it.file in bundled }.map { it to "models/${it.file}" }
     }
     Column(
         Modifier

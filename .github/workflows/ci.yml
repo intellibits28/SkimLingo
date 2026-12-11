@@ -59,8 +59,6 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;36.0.0" \
               "cmake;3.31.6" "ndk;${NDK_VERSION}"
-      - name: Speech recognition runtime (prebuilt VoxNexus-sherpa-mnn, pinned by SHA-256)
-        run: python3 tools/asr/fetch_sherpa_mnn.py
       - name: Build (no model), lint and unit tests
         run: |
           ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :app:lintDebug :app:testDebugUnitTest \
@@ -69,14 +67,14 @@ jobs:
         run: |
           python3 tools/release/sbom.py --apk app/build/outputs/apk/release/app-release-unsigned.apk --check \
               --out app/build/outputs/sbom/voxnexus-mt-android.cdx.json
-      - name: No network permission; the microphone is the only other one
+      - name: Confirm the APK has no network or microphone permission
         run: |
           aapt2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
           "$aapt2" dump permissions app/build/outputs/apk/release/app-release-unsigned.apk
           # AndroidX adds the app's own DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION, which only the app holds
           others=$("$aapt2" dump permissions app/build/outputs/apk/release/app-release-unsigned.apk \
               | sed -n "s/^uses-permission: name='\([^']*\)'.*/\1/p" \
-              | grep -v -x -e 'android.permission.RECORD_AUDIO' -e 'ai.voxnexus.mt.demo.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION' || true)
+              | grep -v -x -e 'ai.voxnexus.mt.demo.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION' || true)
           if [ -n "$others" ]; then
             echo "::error::unexpected permissions (the app must not request INTERNET): $others"
             exit 1

@@ -2,11 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- The microphone is the only permission, asked for on the first hold of the speak button; the audio is
-         recognized on the phone. No network permission: the app never touches the network. The ggml CPU backends
-         are dlopen()ed from nativeLibraryDir, so app/build.gradle.kts extracts native libraries
-         (useLegacyPackaging). -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- No network or microphone permission. The ggml CPU backends are dlopen()ed from nativeLibraryDir. -->
 
     <application
         android:name=".VnmtApp"

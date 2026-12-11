@@ -2,8 +2,8 @@
 <!-- ASCII only: write other characters as \uXXXX escapes. After editing, run tools/brand/make_brand.py
      so that the title font covers every character (CI checks it). -->
 <resources>
-    <string name="app_name" translatable="false">VoxNexus MT</string>
-    <string name="wordmark" translatable="false">VoxNexus MT</string>
+    <string name="app_name" translatable="false">SkimLingo</string>
+    <string name="wordmark" translatable="false">SkimLingo</string>
 
     <string name="home_title">Translate offline.</string>
     <string name="home_subtitle">On your phone. Nothing leaves it.</string>

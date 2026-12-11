@@ -3,9 +3,7 @@ package ai.voxnexus.mt.demo.ui.screens
 import ai.voxnexus.mt.demo.BuildConfig
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.engine.ModelState
-import ai.voxnexus.mt.demo.model.AsrModel
 import ai.voxnexus.mt.demo.model.PreparedModel
-import ai.voxnexus.mt.demo.speech.SpeechLanguages
 import ai.voxnexus.mt.demo.ui.Languages
 import ai.voxnexus.mt.demo.ui.Links
 import ai.voxnexus.mt.demo.ui.components.VoxCard
@@ -50,9 +48,6 @@ fun AboutScreen(
     onImport: () -> Unit,
     onLicenses: () -> Unit,
     onBack: () -> Unit,
-    asrModels: Map<String, AsrModel> = emptyMap(),
-    asrImporting: Float? = null,
-    onImportSpeech: () -> Unit = {},
 ) {
     val c = LocalVox.current
     Column(
@@ -109,38 +104,6 @@ fun AboutScreen(
                 ActionRow(stringResource(R.string.licenses), "vnmt.licenses", onLicenses)
             }
 
-            Spacer(Modifier.height(VoxDimens.gap))
-            Section(stringResource(R.string.about_speech))
-            VoxCard(Modifier.fillMaxWidth(), padding = 0.dp) {
-                InfoRow(stringResource(R.string.about_speech_engine), "VoxNexus-sherpa-mnn ${BuildConfig.SHERPA_MNN_VERSION}")
-                for (language in SpeechLanguages.ALL) {
-                    VoxDivider(Modifier.padding(horizontal = VoxDimens.cardPadding))
-                    val m = asrModels[language]
-                    val value = if (m == null) {
-                        stringResource(R.string.about_speech_missing)
-                    } else {
-                        stringResource(
-                            R.string.about_speech_value,
-                            stringResource(
-                                when (m.source) {
-                                    PreparedModel.Source.BUNDLED -> R.string.about_source_bundled
-                                    PreparedModel.Source.IMPORTED -> R.string.about_source_imported
-                                    PreparedModel.Source.PUSHED -> R.string.about_source_pushed_files
-                                }
-                            ),
-                            stringResource(R.string.unit_mb, ((m.bytes + (1L shl 20) - 1) shr 20).toInt()),
-                        )
-                    }
-                    InfoRow(stringResource(R.string.about_speech_model, Languages.localName(SpeechLanguages.code(language))), value)
-                }
-                VoxDivider(Modifier.padding(horizontal = VoxDimens.cardPadding))
-                ActionRow(
-                    if (asrImporting != null) stringResource(R.string.status_importing_speech, (asrImporting * 100).toInt())
-                    else stringResource(R.string.about_import_speech),
-                    "vnmt.aboutImportSpeech",
-                    onImportSpeech,
-                )
-            }
 
             Spacer(Modifier.height(VoxDimens.gap))
             Section(stringResource(R.string.about_privacy))
@@ -169,13 +132,6 @@ fun AboutScreen(
                     color = c.ink,
                 )
                 Spacer(Modifier.height(10.dp))
-                VoxLinkText(
-                    stringResource(R.string.speech_model_license, Links.ASR_LICENSE),
-                    Links.ASR_LICENSE,
-                    style = VoxType.body,
-                    color = c.ink,
-                )
-                Spacer(Modifier.height(10.dp))
                 Text(stringResource(R.string.license_code), style = VoxType.caption, color = c.muted)
             }
 
@@ -184,6 +140,13 @@ fun AboutScreen(
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 20.dp),
+                style = VoxType.caption,
+                color = c.muted,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                "Powered by VoxNexus",
+                Modifier.fillMaxWidth().padding(bottom = 16.dp),
                 style = VoxType.caption,
                 color = c.muted,
                 textAlign = TextAlign.Center,

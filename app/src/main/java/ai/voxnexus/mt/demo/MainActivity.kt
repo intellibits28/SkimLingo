@@ -1,8 +1,6 @@
 package ai.voxnexus.mt.demo
 
 import ai.voxnexus.mt.demo.engine.ModelState
-import ai.voxnexus.mt.demo.speech.AsrImportResult
-import ai.voxnexus.mt.demo.speech.SpeechLanguages
 import ai.voxnexus.mt.demo.ui.LanguagePair.Side
 import ai.voxnexus.mt.demo.ui.Languages
 import ai.voxnexus.mt.demo.ui.Links
@@ -13,15 +11,12 @@ import ai.voxnexus.mt.demo.ui.screens.AboutScreen
 import ai.voxnexus.mt.demo.ui.screens.HomeScreen
 import ai.voxnexus.mt.demo.ui.screens.LanguagePickerScreen
 import ai.voxnexus.mt.demo.ui.screens.LicensesScreen
-import ai.voxnexus.mt.demo.ui.screens.SpeechDialogs
 import ai.voxnexus.mt.demo.ui.theme.LocalVox
 import ai.voxnexus.mt.demo.ui.theme.VoxTheme
-import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -80,30 +75,18 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Debug builds: `am start ... --es vnmt.cases cases.tsv` runs a test file (see TranslateViewModel.runCases);
-     * `--es vnmt.speech hello.wav --es vnmt.pair zh-Hans:en` recognizes and translates a WAV file (runSpeech).
      */
     private fun handleAutomation(intent: Intent?) {
         if (!BuildConfig.DEBUG) return
         intent?.getStringExtra(EXTRA_CASES)?.let { vm.runCases(it) }
-        intent?.getStringExtra(EXTRA_SPEECH)?.let { wav ->
-            val pair = (intent.getStringExtra(EXTRA_PAIR) ?: "zh-Hans:en").split(':')
-            vm.runSpeech(wav, pair[0], pair.getOrElse(1) { "en" })
-        }
     }
 
-    /** A hold ends when the app goes to the background, as if the finger had come up. */
-    override fun onStop() {
-        super.onStop()
-        vm.stopSpeech()
-    }
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Composable
     private fun App(dark: Boolean) {
         val ui by vm.ui.collectAsStateWithLifecycle()
         val model by vm.model.collectAsStateWithLifecycle()
-        val asrModels by vm.asrModels.collectAsStateWithLifecycle()
-        val asrImporting by vm.asrImporting.collectAsStateWithLifecycle()
         var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
         BackHandler(enabled = screen != Screen.HOME) {
             screen = if (screen == Screen.LICENSES) Screen.ABOUT else Screen.HOME
@@ -123,34 +106,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val speechImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) vm.importSpeechModel(uri)
-        }
-        val pickSpeechModel = { speechImporter.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
-        LaunchedEffect(Unit) {
-            vm.asrImports.collect { r ->
-                val text = when (r) {
-                    is AsrImportResult.Imported ->
-                        getString(R.string.speech_imported, Languages.localName(SpeechLanguages.code(r.model.language)))
-                    is AsrImportResult.Failed -> getString(R.string.error_asr_import) + " " + text(Messages.asrModel(r.error))
-                }
-                Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
-            }
-        }
-
-        // no automatic start after a grant: the user holds the button again, knowing it now records
-        val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (!granted) vm.micDenied(forGood = !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO))
-        }
-        val holdStart = {
-            val blocker = vm.speechBlocker()
-            when {
-                blocker != null -> vm.showDialog(blocker)
-                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
-                    micPermission.launch(Manifest.permission.RECORD_AUDIO)
-                else -> vm.startSpeech()
-            }
-        }
 
         Box(
             Modifier
@@ -176,8 +131,6 @@ class MainActivity : ComponentActivity() {
                     onAbout = { screen = Screen.ABOUT },
                     onImport = pickModel,
                     onRetry = vm::retryModel,
-                    onHoldStart = holdStart,
-                    onHoldEnd = vm::stopSpeech,
                 )
                 Screen.PICK_SOURCE, Screen.PICK_TARGET -> {
                     val side = if (screen == Screen.PICK_SOURCE) Side.SOURCE else Side.TARGET
@@ -195,21 +148,8 @@ class MainActivity : ComponentActivity() {
                     onImport = pickModel,
                     onLicenses = { screen = Screen.LICENSES },
                     onBack = { screen = Screen.HOME },
-                    asrModels = asrModels,
-                    asrImporting = asrImporting,
-                    onImportSpeech = pickSpeechModel,
                 )
-                Screen.LICENSES -> LicensesScreen(onBack = { screen = Screen.ABOUT }, asrModels = asrModels)
-            }
-            ui.dialog?.let { d ->
-                SpeechDialogs(
-                    dialog = d,
-                    source = ui.pair.source,
-                    onDismiss = vm::dismissDialog,
-                    onApply = { vm.dismissDialog(); applyForVoxHub() },
-                    onImport = { vm.dismissDialog(); pickSpeechModel() },
-                    onSettings = { vm.dismissDialog(); openAppSettings() },
-                )
+                Screen.LICENSES -> LicensesScreen(onBack = { screen = Screen.ABOUT })
             }
         }
     }
@@ -254,7 +194,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_CASES = "vnmt.cases"
-        const val EXTRA_SPEECH = "vnmt.speech"
         const val EXTRA_PAIR = "vnmt.pair"
     }
 }
