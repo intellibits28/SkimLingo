@@ -69,7 +69,7 @@
 
     <string name="about">關於</string>
     <string name="about_title">小模型，隨處可用。</string>
-    <string name="about_subtitle">由 VoxNexus 提供支援的離線電子書翻譯。</string>
+    <string name="about_subtitle">voxnexus-mt 翻譯引擎示範。</string>
     <string name="about_engine">引擎</string>
     <string name="about_app_version">應用程式版本</string>
     <string name="about_engine_version">引擎</string>
