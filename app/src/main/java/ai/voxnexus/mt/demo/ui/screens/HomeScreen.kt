@@ -14,11 +14,11 @@ import ai.voxnexus.mt.demo.ui.components.VoxDivider
 import ai.voxnexus.mt.demo.ui.components.VoxIconButton
 import ai.voxnexus.mt.demo.ui.components.VoxLabel
 import ai.voxnexus.mt.demo.ui.components.VoxLinkText
-import ai.voxnexus.mt.demo.ui.components.VoxMark
 import ai.voxnexus.mt.demo.ui.components.VoxSecondaryButton
 import ai.voxnexus.mt.demo.ui.theme.LocalVox
 import ai.voxnexus.mt.demo.ui.theme.VoxDimens
 import ai.voxnexus.mt.demo.ui.theme.VoxType
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -143,7 +143,7 @@ private fun TopBar(dark: Boolean, onToggleTheme: () -> Unit, onAbout: () -> Unit
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(Modifier.weight(1f).testTag("vnmt.logo"), verticalAlignment = Alignment.CenterVertically) {
-            VoxMark(VoxDimens.mark)
+            Image(painterResource(R.drawable.skimlingo_icon), null, Modifier.size(VoxDimens.mark))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.wordmark), style = VoxType.wordmark, color = c.ink, maxLines = 1)
         }
@@ -429,7 +429,7 @@ private fun ColumnScope.EmptyState() {
             .padding(top = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        VoxMark(56.dp)
+        Image(painterResource(R.drawable.skimlingo_icon), null, Modifier.size(56.dp))
         Spacer(Modifier.height(16.dp))
         Text(stringResource(R.string.empty_title), style = VoxType.emptyTitle, color = c.ink, textAlign = TextAlign.Center)
         Text(stringResource(R.string.empty_subtitle), style = VoxType.subtitle, color = c.muted, textAlign = TextAlign.Center)

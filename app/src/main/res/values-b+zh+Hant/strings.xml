@@ -69,7 +69,7 @@
 
     <string name="about">關於</string>
     <string name="about_title">小模型，隨處可用。</string>
-    <string name="about_subtitle">voxnexus-mt 翻譯引擎示範。</string>
+    <string name="about_subtitle">由 VoxNexus 提供支援的離線電子書翻譯。</string>
     <string name="about_engine">引擎</string>
     <string name="about_app_version">應用程式版本</string>
     <string name="about_engine_version">引擎</string>
@@ -84,7 +84,7 @@
     <string name="about_load_time">載入耗時</string>
     <string name="about_import">匯入其他模型</string>
     <string name="about_privacy">隱私</string>
-    <string name="privacy_summary">所有內容都留在這支手機上。本應用程式沒有網路權限，不收集任何資料。只有在你按住說話按鈕時才會使用麥克風，聲音在手機上辨識，不會儲存。你輸入的文字和譯文不會寫入儲存空間。設定和匯入的模型存放在應用程式的私有儲存空間中，不納入備份，解除安裝時一併刪除。</string>
+    <string name="privacy_summary">所有內容都留在這支手機上。本應用程式沒有網路權限，不收集任何資料。你輸入的文字和譯文不會寫入儲存空間。設定和匯入的模型存放在應用程式的私有儲存空間中，不納入備份，解除安裝時一併刪除。</string>
     <string name="about_model_terms">模型條款</string>
     <string name="unit_mb">%1$d MB</string>
     <string name="unit_ms">%1$d ms</string>

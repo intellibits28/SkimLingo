@@ -75,7 +75,7 @@
 
     <string name="about">About</string>
     <string name="about_title">Small model, everywhere.</string>
-    <string name="about_subtitle">A demo of the voxnexus-mt translation engine.</string>
+    <string name="about_subtitle">Offline book translation, powered by VoxNexus.</string>
     <string name="about_engine">Engine</string>
     <string name="about_app_version">App version</string>
     <string name="about_engine_version">Engine</string>
@@ -90,7 +90,7 @@
     <string name="about_load_time">Load time</string>
     <string name="about_import">Import another model</string>
     <string name="about_privacy">Privacy</string>
-    <string name="privacy_summary">Everything stays on this phone. The app has no network access and collects no data. It uses the microphone only while you hold the speak button: the audio is recognized on the phone and never stored. Your texts and translations are not written to storage. Your settings and imported models are kept in the app\u2019s private storage, are not backed up, and are deleted when you uninstall the app.</string>
+    <string name="privacy_summary">Everything stays on this phone. The app has no network access and collects no data. Your texts and translations are not written to storage. Your settings and imported models are kept in the app\u2019s private storage, are not backed up, and are deleted when you uninstall the app.</string>
     <string name="about_model_terms">Model terms</string>
     <string name="unit_mb">%1$d MB</string>
     <string name="unit_ms">%1$d ms</string>

@@ -69,7 +69,7 @@ android {
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        applicationId = "ai.voxnexus.mt.demo"
+        applicationId = "ai.skimlingo.app"
         minSdk = 28
         targetSdk = 36
         versionCode = appVersionCode

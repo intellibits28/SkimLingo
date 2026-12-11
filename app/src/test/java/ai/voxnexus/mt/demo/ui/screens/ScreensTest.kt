@@ -8,13 +8,10 @@ import ai.voxnexus.mt.demo.engine.PartialListener
 import ai.voxnexus.mt.demo.engine.Translation
 import ai.voxnexus.mt.demo.engine.TranslationBackend
 import ai.voxnexus.mt.demo.engine.Translator
-import ai.voxnexus.mt.demo.model.AsrModel
 import ai.voxnexus.mt.demo.model.ModelException
 import ai.voxnexus.mt.demo.model.PreparedModel
-import ai.voxnexus.mt.demo.speech.SpeechPhase
 import ai.voxnexus.mt.demo.ui.LanguagePair
 import ai.voxnexus.mt.demo.ui.Links
-import ai.voxnexus.mt.demo.ui.SpeechDialog
 import ai.voxnexus.mt.demo.ui.UiState
 import ai.voxnexus.mt.demo.ui.UiText
 import ai.voxnexus.mt.demo.ui.theme.VoxTheme
@@ -86,8 +83,6 @@ class HomeScreenTest {
                 onAbout = { calls += "about" },
                 onImport = { calls += "import" },
                 onRetry = { calls += "retry" },
-                onHoldStart = { calls += "holdStart" },
-                onHoldEnd = { calls += "holdEnd" },
             )
         }
     }
@@ -163,47 +158,6 @@ class HomeScreenTest {
     }
 
     @Test
-    fun holdingTheSpeakButtonStartsAndReleasingEnds() {
-        home(UiState(LanguagePair("zh-Hans", "en")))
-        compose.onNodeWithTag("vnmt.hold").assertTextContains("Hold to speak")
-        compose.onNodeWithText("Hold to speak \u00b7 Release to translate").assertExists()
-        compose.onNodeWithTag("vnmt.hold").performTouchInput {
-            down(center)
-            advanceEventTime(800)
-            up()
-        }
-        assertEquals(listOf("holdStart", "holdEnd"), calls)
-    }
-
-    @Test
-    fun listeningShowsWhatIsHeardAndLocksTheRest() {
-        home(UiState(LanguagePair("zh-Hans", "en"), input = "old", speech = SpeechPhase.Listening("\u5927\u5bb6\u597d", 0.5f)))
-        compose.onNodeWithTag("vnmt.heard").assertTextContains("\u5927\u5bb6\u597d")
-        compose.onNodeWithTag("vnmt.input").assertDoesNotExist()
-        compose.onNodeWithTag("vnmt.status").assertTextContains("Listening\u2026")
-        compose.onNodeWithTag("vnmt.hold").assertTextContains("Release to translate")
-        compose.onNodeWithTag("vnmt.translate").assertIsNotEnabled()
-        compose.onNodeWithTag("vnmt.swap").assertIsNotEnabled()
-        compose.onNodeWithTag("vnmt.clear").assertIsNotEnabled()
-    }
-
-    @Test
-    fun recognizingKeepsTheTextAndTheButtonWaits() {
-        home(UiState(LanguagePair("en", "zh-Hans"), speech = SpeechPhase.Recognizing("good morning")))
-        compose.onNodeWithTag("vnmt.heard").assertTextContains("good morning")
-        compose.onNodeWithTag("vnmt.status").assertTextContains("Recognizing\u2026")
-        compose.onNodeWithTag("vnmt.hold").assertIsNotEnabled()
-    }
-
-    @Test
-    fun otherSourceLanguagesPointToTheVoxHubSdk() {
-        home(UiState(LanguagePair("ja", "en")))
-        compose.onNodeWithTag("vnmt.hold").assertIsEnabled().assertTextContains("Speech: Chinese and English")
-        compose.onNodeWithText("Other languages: apply for the VoxHub SDK").assertExists()
-        compose.onNodeWithText("Type or paste text").assertExists()
-    }
-
-    @Test
     @Config(qualifiers = "zh-rCN-w411dp-h891dp")
     fun simplifiedChineseUi() {
         home(UiState(pair, input = "Hello"))
@@ -223,53 +177,6 @@ class HomeScreenTest {
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp")
-class SpeechDialogsTest {
-    @get:Rule
-    val compose = createComposeRule()
-
-    private val calls = mutableListOf<String>()
-
-    private fun show(dialog: SpeechDialog, source: String) = compose.setContent {
-        VoxTheme(dark = false) {
-            SpeechDialogs(
-                dialog, source,
-                onDismiss = { calls += "dismiss" },
-                onApply = { calls += "apply" },
-                onImport = { calls += "import" },
-                onSettings = { calls += "settings" },
-            )
-        }
-    }
-
-    @Test
-    fun otherLanguagesApplyForTheVoxHubSdk() {
-        show(SpeechDialog.UNSUPPORTED, "ja")
-        compose.onNodeWithText("Speech input in Japanese").assertExists()
-        compose.onNodeWithText("For speech input in Japanese and other languages, apply for the VoxHub SDK.", substring = true)
-            .assertExists()
-        compose.onNodeWithTag("vnmt.voxhubLink").assertTextContains("www.voxnexus.ai/app/voxedge")
-        compose.onNodeWithTag("vnmt.voxhub.confirm").assertTextContains("Apply for the VoxHub SDK").performClick()
-        compose.onNodeWithTag("vnmt.voxhub.dismiss").performClick()
-        assertEquals(listOf("apply", "dismiss"), calls)
-    }
-
-    @Test
-    fun aMissingSpeechModelSaysWhichFileToImport() {
-        show(SpeechDialog.NO_MODEL, "zh-Hans")
-        compose.onNodeWithText("Download VoxNexus-ASR-zh-mnn.zip from Hugging Face", substring = true).assertExists()
-        compose.onNodeWithTag("vnmt.speechModelLink").assertTextContains(Links.ASR_MODELS.getValue("zh"))
-        compose.onNodeWithTag("vnmt.noSpeechModel.confirm").performClick()
-        assertEquals(listOf("import"), calls)
-    }
-
-    @Test
-    fun aDeniedMicrophoneLeadsToTheSettings() {
-        show(SpeechDialog.PERMISSION, "en")
-        compose.onNodeWithTag("vnmt.micDialog.confirm").assertTextContains("Open settings").performClick()
-        assertEquals(listOf("settings"), calls)
-    }
-}
-
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp")
 class LanguagePickerScreenTest {
@@ -316,22 +223,6 @@ class AboutScreenTest {
         assertEquals(1, licenses)
     }
 
-    @Test
-    fun showsTheSpeechModels() {
-        val zh = AsrModel("zh", java.io.File("/x"), "VoxNexus-ASR-zh-mnn.zip", 32_000_000, PreparedModel.Source.IMPORTED)
-        var imports = 0
-        compose.setContent {
-            VoxTheme(dark = false) {
-                AboutScreen(READY, onImport = {}, onLicenses = {}, onBack = {}, asrModels = mapOf("zh" to zh), onImportSpeech = { imports++ })
-            }
-        }
-        compose.onNodeWithText("Speech model \u00b7 Chinese (Simplified)").performScrollTo().assertExists()
-        compose.onNodeWithText("Imported \u00b7 31 MB").assertExists()
-        compose.onNodeWithText("Speech model \u00b7 English").performScrollTo().assertExists()
-        compose.onNodeWithText("Not installed").assertExists()
-        compose.onNodeWithTag("vnmt.aboutImportSpeech").performScrollTo().performClick()
-        assertEquals(1, imports)
-    }
 }
 
 @RunWith(RobolectricTestRunner::class)

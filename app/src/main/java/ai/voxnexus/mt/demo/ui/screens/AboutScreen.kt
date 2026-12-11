@@ -9,11 +9,11 @@ import ai.voxnexus.mt.demo.ui.Links
 import ai.voxnexus.mt.demo.ui.components.VoxCard
 import ai.voxnexus.mt.demo.ui.components.VoxDivider
 import ai.voxnexus.mt.demo.ui.components.VoxLinkText
-import ai.voxnexus.mt.demo.ui.components.VoxMark
 import ai.voxnexus.mt.demo.ui.components.VoxPageHeader
 import ai.voxnexus.mt.demo.ui.theme.LocalVox
 import ai.voxnexus.mt.demo.ui.theme.VoxDimens
 import ai.voxnexus.mt.demo.ui.theme.VoxType
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
@@ -62,7 +63,11 @@ fun AboutScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState()),
         ) {
-            VoxMark(48.dp, Modifier.padding(top = 8.dp, bottom = 16.dp))
+            Image(
+                painterResource(R.drawable.skimlingo_icon),
+                null,
+                Modifier.padding(top = 8.dp, bottom = 16.dp).size(48.dp),
+            )
             Text(stringResource(R.string.about_title), style = VoxType.title, color = c.ink)
             Text(stringResource(R.string.about_subtitle), Modifier.padding(bottom = 16.dp), style = VoxType.subtitle, color = c.muted)
 
