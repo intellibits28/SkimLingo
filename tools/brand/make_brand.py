@@ -366,18 +366,27 @@ def preview(font, out):
     print(f"preview: {out}")
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--res", required=True, type=Path, help="the app's res directory")
     p.add_argument("--serif", help="Noto Serif CJK SC Regular, as path.otf or path.ttc#index (Debian: "
                                    "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc#2)")
     p.add_argument("--bold", help="Noto Serif CJK SC Bold for the letters of the logo (Debian: "
                                   "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc#2)")
-    p.add_argument("--variant", default=DEFAULT_VARIANT, choices=sorted(VARIANTS))
+    p.add_argument("--variant", choices=sorted(VARIANTS))
     p.add_argument("--mark-only", action="store_true", help="only regenerate the logo drawables")
+    p.add_argument("--font-only", action="store_true", help="only regenerate the serif font subset")
     p.add_argument("--check", action="store_true", help="only check that the font covers the UI strings")
     p.add_argument("--preview", help="render every logo variant to this PNG")
-    a = p.parse_args()
+    a = p.parse_args(argv)
+    if a.font_only:
+        incompatible = any((a.check, a.bold is not None, a.mark_only, a.preview is not None, a.variant is not None))
+        if incompatible:
+            p.error("--font-only cannot be combined with --check, --bold, --mark-only, --preview, or --variant")
+        if not a.serif:
+            p.error("--font-only requires --serif <regular-font>")
+        make_serif_subset(a.serif, a.res)
+        return
     if a.check:
         check_font(a.res)
         return
@@ -388,7 +397,7 @@ def main():
             sys.exit("--serif is required to rebuild the font subset (or pass --mark-only)")
         make_serif_subset(a.serif, a.res)
     bold = load_face(a.bold)
-    write_mark(bold, a.variant, a.res)
+    write_mark(bold, a.variant or DEFAULT_VARIANT, a.res)
     if a.preview:
         preview(bold, a.preview)
 
