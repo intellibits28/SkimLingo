@@ -3,9 +3,7 @@ package ai.voxnexus.mt.demo.ui
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.engine.Status
 import ai.voxnexus.mt.demo.engine.VoxNexusMtException
-import ai.voxnexus.mt.demo.model.AsrModelException
 import ai.voxnexus.mt.demo.model.ModelException
-import ai.voxnexus.mt.demo.speech.MicException
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
@@ -36,25 +34,6 @@ object Messages {
         e is VoxNexusMtException && e.status == Status.INPUT_TOO_LONG -> UiText(R.string.error_too_long)
         e is VoxNexusMtException && e.status == Status.INVALID_ARGUMENT -> UiText(R.string.error_invalid_text)
         else -> UiText(R.string.error_inference, listOf(detail(e)))
-    }
-
-    /** The message for a hold that failed. */
-    fun speech(e: Throwable): UiText = when (e) {
-        is MicException -> UiText(R.string.speech_mic)
-        is AsrModelException -> asrModel(e)
-        else -> UiText(R.string.speech_failed, listOf(detail(e)))
-    }
-
-    /** The message for a speech model that could not be imported or loaded. */
-    fun asrModel(e: Throwable): UiText = when {
-        e is AsrModelException -> when (e.kind) {
-            AsrModelException.Kind.NO_MODEL -> UiText(R.string.speech_no_model)
-            AsrModelException.Kind.NOT_ASR_MODEL -> UiText(R.string.error_not_asr_model)
-            AsrModelException.Kind.NOT_ENOUGH_SPACE -> UiText(R.string.error_space, listOf(mb(e.bytes)))
-            AsrModelException.Kind.IO -> UiText(R.string.error_asr_io)
-            AsrModelException.Kind.LOAD -> UiText(R.string.error_asr_load)
-        }
-        else -> UiText(R.string.speech_failed, listOf(detail(e)))
     }
 
     private fun mb(bytes: Long) = ((bytes + (1L shl 20) - 1) shr 20).toInt()

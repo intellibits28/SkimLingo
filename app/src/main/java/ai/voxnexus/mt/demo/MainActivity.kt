@@ -1,9 +1,9 @@
 package ai.voxnexus.mt.demo
 
 import ai.voxnexus.mt.demo.engine.ModelState
+import ai.voxnexus.mt.demo.ui.LanguagePair
 import ai.voxnexus.mt.demo.ui.LanguagePair.Side
 import ai.voxnexus.mt.demo.ui.Languages
-import ai.voxnexus.mt.demo.ui.Links
 import ai.voxnexus.mt.demo.ui.Messages
 import ai.voxnexus.mt.demo.ui.TranslateViewModel
 import ai.voxnexus.mt.demo.ui.UiText
@@ -13,15 +13,12 @@ import ai.voxnexus.mt.demo.ui.screens.LanguagePickerScreen
 import ai.voxnexus.mt.demo.ui.screens.LicensesScreen
 import ai.voxnexus.mt.demo.ui.theme.LocalVox
 import ai.voxnexus.mt.demo.ui.theme.VoxTheme
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -31,7 +28,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -136,7 +132,7 @@ class MainActivity : ComponentActivity() {
                     val side = if (screen == Screen.PICK_SOURCE) Side.SOURCE else Side.TARGET
                     LanguagePickerScreen(
                         side = side,
-                        languages = (model as? ModelState.Ready)?.info?.languages.orEmpty(),
+                        languages = LanguagePair.choices(side, (model as? ModelState.Ready)?.info?.languages.orEmpty()),
                         selected = if (side == Side.SOURCE) ui.pair.source else ui.pair.target,
                         other = if (side == Side.SOURCE) ui.pair.target else ui.pair.source,
                         onPick = { vm.pick(side, it); screen = Screen.HOME },
@@ -152,21 +148,6 @@ class MainActivity : ComponentActivity() {
                 Screen.LICENSES -> LicensesScreen(onBack = { screen = Screen.ABOUT })
             }
         }
-    }
-
-    /** Opens the VoxHub SDK application page in the browser; without a browser the address is copied instead. */
-    private fun applyForVoxHub() {
-        val url = "https://${Links.VOXHUB}"
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
-        } catch (e: ActivityNotFoundException) {
-            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("link", url))
-            Toast.makeText(this, getString(R.string.voxhub_no_browser, Links.VOXHUB), Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun openAppSettings() {
-        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
     }
 
     private fun text(t: UiText): String = getString(t.id, *t.args.toTypedArray())
@@ -194,6 +175,5 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_CASES = "vnmt.cases"
-        const val EXTRA_PAIR = "vnmt.pair"
     }
 }

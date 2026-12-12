@@ -62,23 +62,45 @@ jobs:
       - name: Build (no model), lint and unit tests
         run: |
           ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :app:lintDebug :app:testDebugUnitTest \
-              :app:releaseDependencies
+              :app:releaseDependencies -PvoxnexusMt.model=
       - name: Licenses of every component in the release APK, SBOM
         run: |
           python3 tools/release/sbom.py --apk app/build/outputs/apk/release/app-release-unsigned.apk --check \
-              --out app/build/outputs/sbom/voxnexus-mt-android.cdx.json
-      - name: Confirm the APK has no network or microphone permission
+              --out app/build/outputs/sbom/skimlingo.cdx.json
+      - name: Check APK permissions and confirm no model is bundled
         run: |
           aapt2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
-          "$aapt2" dump permissions app/build/outputs/apk/release/app-release-unsigned.apk
-          # AndroidX adds the app's own DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION, which only the app holds
-          others=$("$aapt2" dump permissions app/build/outputs/apk/release/app-release-unsigned.apk \
-              | sed -n "s/^uses-permission: name='\([^']*\)'.*/\1/p" \
-              | grep -v -x -e 'ai.voxnexus.mt.demo.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION' || true)
-          if [ -n "$others" ]; then
-            echo "::error::unexpected permissions (the app must not request INTERNET): $others"
+          apk_path=app/build/outputs/apk/release/app-release-unsigned.apk
+          badging=$("$aapt2" dump badging "$apk_path")
+          if ! printf '%s\n' "$badging" | grep -Fq "package: name='ai.skimlingo.app'"; then
+            echo "::error::unexpected application ID in release APK; expected ai.skimlingo.app"
             exit 1
           fi
+          permissions=$("$aapt2" dump permissions "$apk_path")
+          printf '%s\n' "$permissions"
+          if printf '%s\n' "$permissions" | grep -Eq "name='android.permission.(INTERNET|RECORD_AUDIO)'"; then
+            echo "::error::the APK must not request network or microphone access"
+            exit 1
+          fi
+          # AndroidX adds the app's own DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION, which only the app holds
+          others=$(printf '%s\n' "$permissions" \
+              | sed -n "s/^uses-permission: name='\([^']*\)'.*/\1/p" \
+              | grep -v -x -e 'ai.skimlingo.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION' || true)
+          if [ -n "$others" ]; then
+            echo "::error::unexpected APK permissions: $others"
+            exit 1
+          fi
+          python3 - "$apk_path" <<'PY'
+          import sys
+          import zipfile
+
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk) as archive:
+              models = [name for name in archive.namelist() if name.lower().endswith(".gguf")]
+          if models:
+              raise SystemExit(f"::error::GGUF model files must not be packaged: {models}")
+          print("No GGUF model files are packaged.")
+          PY
       - name: 16 KB page alignment of every native library
         run: |
           readelf="$ANDROID_HOME/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"

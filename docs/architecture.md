@@ -1,121 +1,40 @@
 # Architecture
 
+```text
+Compose UI (ui/screens)           TranslateViewModel             EngineRepository
+Home, language picker,   <---->   input, pair, result,   ---->  ModelStore: import/find GGUF
+About, licenses                    debug test hook                   NativeBackend
+                                         |                               |
+                                         v                               v
+                                    Translator ---- TranslationBackend ---- JNI
+                                                                           |
+                                                               voxnexus-mt.cpp / ggml
 ```
- Compose UI (ui/screens)            TranslateViewModel                EngineRepository (one per process)
- Home, language picker,   <---->   UI state, language pair,   ---->  ModelStore: find / copy / import the GGUF
- About, licenses                    debug test hook                   NativeBackend.open(): load the model
-                                          |                                     |
-                                          v                                     v
-                                     Translator  ---- TranslationBackend ---- NativeBackend ---- JNI (voxnexus_mt_jni.cpp)
-                                     lines, sentences,                                              |
-                                     cancel, totals                                     voxnexus-mt C API (submodule)
-                                                                                        llama.cpp + ggml CPU backends
-```
 
-## Native build
+## Native build and JNI bridge
 
-`app/src/main/cpp/CMakeLists.txt` adds the voxnexus-mt.cpp tree (git submodule `third_party/voxnexus-mt.cpp`) with
-the Android recipe of its README: shared libraries, `GGML_BACKEND_DL` with `GGML_CPU_ALL_VARIANTS`, no OpenMP. Each
-CPU variant (`libggml-cpu-android_armv8.0_1.so` ... `armv9.2_2`) is a separate library and the best one for the phone
-is loaded at run time. `tools/voxnexus-mt` is added directly because `LLAMA_BUILD_TOOLS` is off. Every library is
-linked for 16 KB pages.
+`app/src/main/cpp/CMakeLists.txt` adds the `third_party/voxnexus-mt.cpp` submodule with its Android shared-library recipe. Gradle builds `voxnexus_mt_jni` and the seven arm64 CPU variants; the best available variant is loaded at runtime. Native libraries use 16 KB page alignment and are extracted so ggml can load CPU backends from the app's native library directory.
 
-Gradle builds the `voxnexus_mt_jni` target and the seven CPU variants (the `targets` list in `app/build.gradle.kts`;
-a library missing from that list is not packaged). Native code is always compiled as Release, debug builds included:
-ggml at -O0 is too slow to use. Native libraries are extracted at install time (`useLegacyPackaging`) because the CPU
-variants are opened with `dlopen` from `nativeLibraryDir`.
-
-## JNI bridge
-
-`app/src/main/cpp/voxnexus_mt_jni.cpp` and `engine/NativeBridge.kt`:
-
-- `ggml_backend_load_all_from_path(nativeLibraryDir)` runs once before the first `voxnexus_mt_init`; ggml's default
-  search looks next to `/system/bin/app_process64` and would find nothing.
-- Classes and methods called from C++ are resolved once in `JNI_OnLoad`; `app/proguard-rules.pro` keeps them from R8.
-- Strings cross as real UTF-8 byte arrays, not `NewStringUTF` (modified UTF-8 breaks characters outside the BMP).
-- `voxnexus_mt_last_error()` is thread-local, so it is read on the thread of the failing call.
-- C++ exceptions are caught at the boundary and rethrown as `VoxNexusMtException`.
-- The engine logs to stderr only; `JNI_OnLoad` pipes stderr into logcat (tag `voxnexus-mt`).
+`engine/NativeBridge.kt` is the Kotlin binding for `app/src/main/cpp/voxnexus_mt_jni.cpp`. On the first native initialization, JNI loads the ggml CPU backends from the app's `nativeLibraryDir`, then opens the model by path. `JNI_OnLoad` resolves the Java classes and methods used by native code; `app/proguard-rules.pro` keeps those JNI references from R8. Text is converted with explicit UTF-8 byte arrays so characters outside the basic multilingual plane are preserved. Native model and inference errors are mapped to `VoxNexusMtException`. The engine's stderr and ggml log messages are routed to Android logcat.
 
 ## Translation
 
-`engine/Translator.kt` runs every engine call on one thread (`Translator.ENGINE`). The model was trained on single
-lines and reads at most 512 tokens, so:
+`engine/Translator.kt` runs engine calls on one single-thread dispatcher so calls do not overlap. It normalizes CRLF and CR line endings to LF, preserves blank lines and line breaks, and translates each nonblank line independently. It first submits the whole line. Only an `INPUT_TOO_LONG` response triggers sentence splitting; sentences over 200 characters are then split into chunks, preferring spaces. Translated pieces are joined with no separator for Chinese, Japanese, Thai, Lao, Khmer, and Myanmar, and with a space for all other target languages. Partial output is streamed while a piece is generating. If a later piece fails, completed pieces remain in the returned text; cancellation returns the text emitted so far and marks the result cancelled. `TranslationBackend` allows JVM tests to exercise this logic without loading a native model.
 
-- every line of the input is translated on its own and the line breaks are kept;
-- a line the engine rejects as too long is split into sentences (`engine/Segmenter.kt`, `BreakIterator`), and a
-  sentence that is still too long into pieces at spaces; the pieces are joined with a space, or without one for
-  Chinese, Japanese, Thai, Lao, Khmer and Burmese;
-- if a piece fails, the text translated so far is kept and the error is shown below it.
+Cancellation sets the translator's stop flag and calls the backend's native cancel method. The streaming callback checks the stop flag and returns false to stop generation. A cancelled result carries the available partial text and its cancelled state. The UI uses the same translation action to start or stop inference.
 
-Cancellation: `voxnexus_mt_translate_stream` resets the engine's cancel flag at the start of each call, so `cancel()`
-also sets a per-call flag that the streaming callback checks; the callback returning false stops the engine.
+Target-language choices are the intersection of the model's languages and `my` / `en`. All model-supported languages remain available as source choices. A reverse pair is available only when the selected source can also be a permitted target.
 
-`Translator` talks to a `TranslationBackend`, so its logic is unit-tested with a fake engine on the JVM
-(`app/src/test`).
+## Model import
 
-## Models
+`model/ModelStore.kt` checks for a debug-only pushed model first, then an imported model, then an optional model asset supplied by build configuration. Release builds do not load the pushed file. Android's system document picker supplies the import URI. Import checks the four-byte GGUF magic, copies through a temporary file into private storage, checks available space for known-size sources using a 64 MiB margin, and verifies the copied size when Android supplies a source size. This does not prove that the engine supports the model. The native engine opens the private file by path.
 
-`model/ModelStore.kt` looks for a model in this order:
+Import writes to the same private imported-model path, replacing the earlier imported copy after a successful copy. EngineRepository serializes model loads. It exposes preparing/importing, loading, ready, no-model, and failed states. After preparing a replacement, it closes the current backend before opening the new one so both models do not need to remain loaded in memory. A failure during import preparation can leave the current ready model active; a failure after the old backend has been closed reports a failed state and does not guarantee the old model remains usable. After a successful open, the repository attempts a short warm-up translation when English and another model language are available; thrown warm-up exceptions are logged as warnings, and cancellation propagates.
 
-1. debug builds only: `model.gguf` pushed to the app's external files directory;
-2. a model imported with the system file picker (checked for the GGUF magic, copied to private storage);
-3. the model bundled in the APK (`assets/models/`, written by the `prepareModelAsset` Gradle task together with its
-   size and SHA-256 and with the LICENSE, NOTICE and GEMMA_TERMS of the model repository, which the licenses page
-   lists), copied once to private storage because the engine maps files by path.
+The M1/M1.1 GitHub Actions builds explicitly use `-PvoxnexusMt.model=`. Their APKs must not contain a `.gguf` file. Models are imported by the user through the system picker and must never be committed. Termux is not used for APK or native builds.
 
-Copies go through a temporary file after a free-space check and are verified before use. With no model the home
-screen offers the import.
+## UI and test hook
 
-## UI
+The Compose screens are hosted by `MainActivity` and use state from `TranslateViewModel`. Test tags are exposed to UI automation as resource identifiers. Debug builds accept `am start -n ai.skimlingo.app/ai.voxnexus.mt.demo.MainActivity --es vnmt.cases <file>`; the test file must be in the app's external files directory. Each row runs through the same translation path as the Translate button.
 
-Compose without a navigation library (`MainActivity.Screen`). The home screen shares its height between the input
-and result cards; below 560 dp (landscape, keyboard open on small phones) the page scrolls instead, and the title is
-hidden when the keyboard is open or the screen is short. Test tags become uiautomator resource IDs
-(`testTagsAsResourceId`); `tools/cloud/run_device.py` taps `vnmt.*` tags.
-
-Design tokens are in `ui/theme/VoxTheme.kt`: a bright Song-dynasty palette (rice paper, ink, the malachite and azurite
-of "A Thousand Li of Rivers and Mountains", cinnabar), small radii and hairlines. Titles use
-`res/font/song_serif.otf`, a subset of Noto Serif CJK that only holds the characters of the UI strings
-(`tools/brand/make_brand.py`); user text and translations use the system fonts. The logo (two pages, wen and A, with
-an arrow rising from the fold) and the launcher icons are generated by the same script.
-
-## Speech input
-
-```
- VoxHoldButton (finger down/up) -> MainActivity (permission, dialogs) -> TranslateViewModel.startSpeech/stopSpeech
-                                                                              |
- SpeechInput, one hold on the voxnexus-asr thread:  AudioSource (MicSource: AudioRecord 16 kHz mono; WavSource)
-     -> SpeechSession (segments at endpoints, 1.5 s tail of silence, zh joined without spaces)
-     -> SpeechRecognizer (SherpaRecognizer -> JNI voxnexus_asr_jni.c -> libsherpa-mnn-c-api.so -> libMNN.so)
-     -> outcome: text (set as input, then the normal translation), too short, no speech, failure
-```
-
-- Press and hold to speak, release to translate; the source language decides the model (`SpeechLanguages`: zh-Hans
-  -> the Chinese model, en -> the English model). Other source languages get a dialog about the VoxHub SDK instead of
-  a recording. There is no language identification.
-- `SpeechInput.start` opens the audio source at the press and only then waits for the recognizer, so the first words
-  are buffered (AudioRecord keeps 4 s) while a model loads. After the release it reads what was buffered up to the
-  release, pads 1.5 s of silence (a streaming transducer drops its last words otherwise) and finishes the stream. A
-  hold under 0.5 s is a tap; 60 s end a hold.
-- The recognizer is a streaming Zipformer2 transducer (modified beam search, 4 paths, 2 threads, blank penalty 0.6
-  for Chinese) with endpoint rules that end a segment at a pause; segments are joined.
-- All recognizer calls, loading and closing included, run on the single `voxnexus-asr` thread; `AsrRepository` keeps
-  the last used model loaded and preloads the one of the source language.
-- The JNI binding is plain C and links no C++ runtime: the prebuilt VoxNexus-sherpa-mnn libraries (16 KB aligned,
-  `tools/asr/fetch_sherpa_mnn.py`) carry their own static libc++, and the C API is the only boundary. Text crosses as
-  UTF-8 bytes.
-- Speech models (`model/AsrModelStore.kt`): debug-pushed files, an imported zip (only the six expected files are
-  taken, by name, so paths in the zip never matter; the runtime must load the model before it replaces the old one),
-  or the zips bundled at build time (`prepareAsrAssets`, with sizes and SHA-256, copied once to private storage).
-
-## Debug test hook
-
-Debug builds accept `am start -n ai.voxnexus.mt.demo/.MainActivity --es vnmt.cases <file>`, where `<file>` is a TSV
-in the app's external files directory (`id`, `source`, `target`, `text` with `\n` for line breaks, optional
-`cancel_after_ms`). Each case runs through the same path as the Translate button and is logged as
-`VNMT_RESULT {json}`, followed by `VNMT_DONE`; model loading logs `VNMT_READY {json}`.
-
-`--es vnmt.speech <file.wav> --es vnmt.pair zh-Hans:en` runs a WAV file (16 kHz, mono, 16-bit, in the same
-directory) through `SpeechInput` as a hold would, logs `VNMT_SPEECH {json}` with the recognized text, then translates
-it like the Translate button (`VNMT_RESULT`, `VNMT_DONE`).
+EPUB processing is not part of the current app. EPUB remains a future milestone; this architecture does not implement or imply any EPUB support.

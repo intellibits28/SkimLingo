@@ -38,7 +38,7 @@ data class OssComponent(val name: String, val license: String, val file: String)
 
 /** Everything in the APK besides the app itself; the texts are copied in by the prepareLicenses Gradle task. */
 val OSS_COMPONENTS = listOf(
-    OssComponent("VoxNexus MT for Android", "MIT License", "voxnexus-mt-android.txt"),
+    OssComponent("SkimLingo", "MIT License", "voxnexus-mt-android.txt"),
     OssComponent("voxnexus-mt.cpp, llama.cpp and ggml", "MIT License", "voxnexus-mt-cpp.txt"),
     OssComponent(
         "Code in ggml and llama.cpp from YaRN, ggllm.cpp, FP16, Arm Optimized Routines and OpenVINO",

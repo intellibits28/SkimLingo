@@ -117,7 +117,15 @@ fun HomeScreen(
                 Spacer(Modifier.height(4.dp))
             }
 
-            LanguageCard(ui.pair.source, ui.pair.target, enabled = ready && !ui.busy, onPickSource, onSwap, onPickTarget)
+            LanguageCard(
+                ui.pair.source,
+                ui.pair.target,
+                enabled = ready && !ui.busy,
+                swapEnabled = ready && !ui.busy && ui.pair.canSwap,
+                onPickSource,
+                onSwap,
+                onPickTarget,
+            )
             Spacer(Modifier.height(12.dp))
             InputCard(
                 ui, ready, onInput, onClear, onPaste, onTranslate,
@@ -163,6 +171,7 @@ private fun LanguageCard(
     source: String,
     target: String,
     enabled: Boolean,
+    swapEnabled: Boolean,
     onPickSource: () -> Unit,
     onSwap: () -> Unit,
     onPickTarget: () -> Unit,
@@ -188,7 +197,7 @@ private fun LanguageCard(
             background = c.stone,
             tint = c.primaryText,
             iconSize = 20.dp,
-            enabled = enabled,
+            enabled = swapEnabled,
             onClick = onSwap,
         )
         Spacer(Modifier.width(8.dp))

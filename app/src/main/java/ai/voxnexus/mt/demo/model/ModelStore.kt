@@ -36,7 +36,7 @@ class ModelException(val kind: Kind, val bytes: Long = 0, cause: Throwable? = nu
 /**
  * Finds the model to load, in this order:
  * 1. debug builds only: `model.gguf` pushed to the app's external files dir, to try another model without
- *    rebuilding: `adb push model.gguf /sdcard/Android/data/ai.voxnexus.mt.demo/files/model.gguf`
+ *    rebuilding: `adb push model.gguf /sdcard/Android/data/ai.skimlingo.app/files/model.gguf`
  * 2. a model the user imported through the system file picker ([import])
  * 3. the model bundled in the APK (assets/models), copied once to private storage because the engine maps
  *    files by path

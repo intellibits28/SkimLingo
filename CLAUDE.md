@@ -2,31 +2,32 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Commands
+## Termux checks
 
-Gradle needs JDK 17-27 and an SDK with platform android-37.1, NDK 29.0.14206865 and CMake 3.31.6. `local.properties` (not
-committed) holds `sdk.dir` and optionally `voxnexusMt.model` (GGUF bundled into the APK) and `voxnexusMt.asrModels`
-(directory with the speech model zips to bundle).
+Use Termux for supported source, JVM, lint, Python, and dependency checks. Do not run APK assembly or Android SDK CMake tasks here. GitHub Actions is authoritative for APK builds and CI validation.
 
 ```sh
-git submodule update --init                       # engine sources in third_party/voxnexus-mt.cpp
-python tools/asr/fetch_sherpa_mnn.py              # prebuilt speech runtime in third_party/sherpa-mnn (pinned SHA-256)
-./gradlew :app:assembleDebug                      # APK in app/build/outputs/apk/debug/
-./gradlew :app:assembleDebug -PvoxnexusMt.model=  # build without a model (the app then asks to import one)
-./gradlew :app:testDebugUnitTest                  # JVM tests (Robolectric for the screens), no phone
-./gradlew :app:testDebugUnitTest --tests '*TranslatorTest*'   # one test class
-./gradlew :app:lintDebug
+./gradlew --no-daemon :app:testDebugUnitTest
+./gradlew --no-daemon :app:testDebugUnitTest --tests '*TranslatorTest*'
+./gradlew --no-daemon :app:lintDebug
+./gradlew --no-daemon :app:releaseDependencies -PvoxnexusMt.model=
 flake8 tools/
 python tools/brand/make_brand.py --res app/src/main/res --check   # title font covers the UI strings
-./gradlew :app:assembleRelease :app:releaseDependencies -PvoxnexusMt.model=
-python tools/release/sbom.py --apk app/build/outputs/apk/release/app-release-unsigned.apk --check   # licenses, SBOM
-python tools/release/make_release.py              # at a vX.Y.Z tag, with the signing key: build/release/vX.Y.Z/
+python -m py_compile tools/release/sbom.py tools/release/make_release.py tools/cloud/run_device.py
+git diff --check
 ```
 
-The same checks run in `.github/workflows/ci.yml`, plus ASCII-only, no INTERNET permission and 16 KB alignment.
-Releases: CONTRIBUTING.md (release APKs never bundle a model; the signing key is never in the repository).
-On-device testing: `tools/cloud/run_device.py --serial <phone>` (USB) or `--device <model id>` (Google Cloud Device
-Streaming); it runs `tools/cloud/cases.tsv` through the debug-only `vnmt.cases` hook and saves results and screenshots.
+Termux host-library failures in Robolectric are environment limitations; rerun the full test task in Actions. The workflows build and inspect the actual APKs, including package ID, permissions, GGUF contents, and 16 KB native alignment, then upload artifacts. Use the exact downloaded artifact for physical-device validation.
+
+Do not use `tools/release/make_release.py` as a Termux validation command; it invokes release APK assembly. The current CI workflow produces an unsigned release APK and does not automate signed release publication.
+
+### Manual M1 device validation
+
+Download the no-model debug APK from a successful M1 Actions run, install it on an arm64 phone, and import a compatible GGUF manually through the app's import UI and Android system document picker. Wait until the app reaches its model-ready state, then manually test English to Myanmar and a supported non-English to English pair. The M1 workflow builds and inspects an APK; it does not perform device validation.
+
+### Automated model-ready validation
+
+`tools/cloud/run_device.py` runs translation cases only when the supplied `--apk` can reach `VNMT_READY` without an interactive model-import step. The script does not pause for manual import. Do not pass a freshly installed no-model M1 APK to its normal automated flow: the model-ready requirement must be met first. Use the script only when the supplied APK and device state already satisfy that requirement.
 
 ## Architecture
 
@@ -42,14 +43,8 @@ Read [docs/architecture.md](docs/architecture.md) first. The things that are eas
 - `Translator` translates line by line and splits lines the engine rejects as too long (`Segmenter`); keep that logic
   behind `TranslationBackend` so the JVM tests cover it.
 - Model sources (`ModelStore`): pushed `model.gguf` (debug builds only), imported file, bundled asset.
-- Speech input (`speech/`): hold to speak, release to translate, zh-Hans and en only (`SpeechLanguages`; other
-  sources open the VoxHub SDK dialog). `SpeechInput` runs one hold on the single `voxnexus-asr` thread, which also
-  loads and closes recognizers (`AsrRepository`); the logic is behind `SpeechRecognizer` and `AudioSource` so the JVM
-  tests cover it. The JNI binding `voxnexus_asr_jni.c` is plain C on purpose (the prebuilt sherpa-mnn libraries carry
-  their own static libc++); Gradle packages them from `third_party/sherpa-mnn/jniLibs`. Speech models
-  (`AsrModelStore`): pushed files (debug), imported zip, bundled `assets/asr/`; each keeps its LICENSE and NOTICE.
-- `VoxHoldButton` must report an end for every start (its pointerInput is keyed on nothing and ends in `finally`);
-  `MainActivity.onStop` ends a hold as well.
+- Target choices are limited to model-supported Myanmar (`my`) and English (`en`). Keep every model-supported
+  language available as a source.
 - UI strings: every string in `values/strings.xml` (ASCII, `\uXXXX` escapes), `values-zh/strings.xml` and
   `values-b+zh+Hant/strings.xml`. Titles use the font subset `res/font/song_serif.otf`; after editing strings rerun
   `tools/brand/make_brand.py --serif ... --bold ...`
@@ -66,9 +61,8 @@ Read [docs/architecture.md](docs/architecture.md) first. The things that are eas
 - External contributors disclose AI use in the pull request (CONTRIBUTING.md).
 - The model weights fall under the VoxNexus MT Community License 1.0 and the Gemma Terms of Use (NOTICE, README). A
   bundled model needs `LICENSE`, `NOTICE` and `GEMMA_TERMS` of the model repository next to the GGUF; the build copies
-  them unchanged to `assets/models/` and fails without them. Speech models (VoxNexus ASR Community License 1.0) keep
-  the LICENSE and NOTICE of their zip. Release APKs bundle neither (make_release.py and sbom.py check).
-- The app's only permission is RECORD_AUDIO; CI fails on any other (INTERNET above all).
+  them unchanged to `assets/models/` and fails without them. CI APKs do not bundle model files.
+- The app requests no network or microphone permission. CI checks the permissions and ZIP entries in the built APK.
 - A new dependency, native library, font or asset needs its license notice in `licenses/`, NOTICE and `OSS_COMPONENTS`
   (LicensesScreen.kt), and an entry in `tools/release/sbom.py` unless it is an Apache-2.0 Maven module; the CI license
   check fails otherwise. Keep PRIVACY.md true when the app starts storing or logging anything new.

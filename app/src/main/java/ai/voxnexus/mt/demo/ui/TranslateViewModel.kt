@@ -92,7 +92,7 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
     }
 
     fun swap() {
-        if (_ui.value.busy) return
+        if (_ui.value.busy || !_ui.value.pair.canSwap) return
         // the translation becomes the new input, like a conversation turning around
         val s = _ui.value
         if (s.output.isNotBlank() && s.error == null) setInput(s.output)

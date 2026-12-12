@@ -11,8 +11,3 @@
 -keep interface ai.voxnexus.mt.demo.engine.PartialListener {
     boolean onPartial(java.lang.String);
 }
-
-# JNI: app/src/main/cpp/voxnexus_asr_jni.c exports these by name.
--keepclasseswithmembernames,includedescriptorclasses class ai.voxnexus.mt.demo.speech.AsrBridge {
-    native <methods>;
-}

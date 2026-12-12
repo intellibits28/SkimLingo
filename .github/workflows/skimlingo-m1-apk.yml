@@ -30,6 +30,39 @@ jobs:
             "cmake;3.31.6" "ndk;${NDK_VERSION}"
       - name: Build M1 debug APK without bundling a model
         run: ./gradlew --no-daemon :app:assembleDebug -PvoxnexusMt.model=
+      - name: Check APK permissions and confirm no model is bundled
+        run: |
+          aapt2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          apk_path=app/build/outputs/apk/debug/app-debug.apk
+          badging=$("$aapt2" dump badging "$apk_path")
+          if ! printf '%s\n' "$badging" | grep -Fq "package: name='ai.skimlingo.app'"; then
+            echo "::error::unexpected application ID in debug APK; expected ai.skimlingo.app"
+            exit 1
+          fi
+          permissions=$("$aapt2" dump permissions "$apk_path")
+          printf '%s\n' "$permissions"
+          if printf '%s\n' "$permissions" | grep -Eq "name='android.permission.(INTERNET|RECORD_AUDIO)'"; then
+            echo "::error::the APK must not request network or microphone access"
+            exit 1
+          fi
+          others=$(printf '%s\n' "$permissions" \
+              | sed -n "s/^uses-permission: name='\([^']*\)'.*/\1/p" \
+              | grep -v -x -e 'ai.skimlingo.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION' || true)
+          if [ -n "$others" ]; then
+            echo "::error::unexpected APK permissions: $others"
+            exit 1
+          fi
+          python3 - "$apk_path" <<'PY'
+          import sys
+          import zipfile
+
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk) as archive:
+              models = [name for name in archive.namelist() if name.lower().endswith(".gguf")]
+          if models:
+              raise SystemExit(f"::error::GGUF model files must not be packaged: {models}")
+          print("No GGUF model files are packaged.")
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: skimlingo-m1-debug-apk

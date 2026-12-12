@@ -1,4 +1,4 @@
-VoxNexus MT for Android
+SkimLingo
 Copyright (c) 2026 VoxNexus. Licensed under the MIT License (see LICENSE).
 VoxNexus is a trademark of CYBERNEXUS TECHNOLOGY PTE. LTD.
 
@@ -24,16 +24,7 @@ kotlinx.coroutines, kotlinx.serialization, Guava ListenableFuture, JetBrains Jav
   JetBrains s.r.o. and Kotlin Programming Language contributors, The Guava Authors, and the JSpecify authors.
   The full list with versions is the SBOM attached to each release (tools/release/sbom.py).
   app/src/main/res/drawable/ic_content_copy.xml, ic_content_paste.xml, ic_dark_mode.xml,
-  ic_light_mode.xml, ic_mic.xml and ic_swap_horiz.xml are Material Icons (github.com/google/material-design-icons).
-
-VoxNexus-sherpa-mnn (lib/arm64-v8a/libMNN.so and libsherpa-mnn-c-api.so), the speech recognition runtime
-  Apache License 2.0. Copyright (c) 2026 VoxNexus. The prebuilt release package v0.1.1 of
-  github.com/VoxNexusAI/VoxNexus-sherpa-mnn (tools/asr/fetch_sherpa_mnn.py). Its NOTICE and third-party notices are
-  in licenses/sherpa-mnn.txt: MNN (Copyright (c) 2018 Alibaba Group Holding Limited), sherpa-onnx and sherpa-mnn
-  (Copyright (c) 2022-2025 Xiaomi Corporation and others, Copyright (c) 2025 MNN Team), kaldi-native-fbank,
-  kaldi-decoder, kaldifst, OpenFst and simple-sentencepiece, all Apache License 2.0; KissFFT, BSD 3-Clause License,
-  Copyright (c) 2003-2010, Mark Borgerding; Eigen, Mozilla Public License 2.0 (licenses/MPL-2.0.txt; the source is
-  at gitlab.com/libeigen/eigen).
+  ic_light_mode.xml and ic_swap_horiz.xml are Material Icons (github.com/google/material-design-icons).
 
 LLVM libc++ (libc++_shared.so, from the Android NDK)
   Apache License 2.0 with LLVM Exceptions (licenses/LLVM-Apache-2.0-with-LLVM-exceptions.txt).
@@ -62,8 +53,3 @@ Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/
 Use of the model must follow the Gemma Prohibited Use Policy: gemma.ai/resources/prohibited-use
 APKs with a bundled model carry, in assets/models/, the license (LICENSE), the Gemma Terms of Use
 (GEMMA_TERMS) and the unmodified NOTICE of the model repository.
-
-The speech models VoxNexus-ASR-zh-28M-v1 and VoxNexus-ASR-en-24M-v1 (huggingface.co/voxnexusai), which APKs built
-from this repository may bundle or import, are not part of this repository either. They are licensed under the
-VoxNexus ASR Community License 1.0 (the LICENSE file of the model repositories). The app keeps the LICENSE and
-NOTICE of a model's zip next to the model files (in APKs with bundled speech models, in assets/asr/).

@@ -14,21 +14,40 @@ class LanguagePairTest {
     @Test
     fun picksASide() {
         assertEquals(LanguagePair("ja", "en"), pair.pick(LanguagePair.Side.SOURCE, "ja"))
-        assertEquals(LanguagePair("zh-Hans", "ja"), pair.pick(LanguagePair.Side.TARGET, "ja"))
+        assertEquals(LanguagePair("zh-Hans", "my"), pair.pick(LanguagePair.Side.TARGET, "my"))
     }
 
     @Test
     fun pickingTheOtherSidesLanguageSwaps() {
-        assertEquals(LanguagePair("en", "zh-Hans"), pair.pick(LanguagePair.Side.SOURCE, "en"))
-        assertEquals(LanguagePair("en", "zh-Hans"), pair.pick(LanguagePair.Side.TARGET, "zh-Hans"))
+        val bilingual = LanguagePair("en", "my")
+        assertEquals(LanguagePair("my", "en"), bilingual.pick(LanguagePair.Side.SOURCE, "my"))
+        assertEquals(LanguagePair("my", "en"), bilingual.pick(LanguagePair.Side.TARGET, "en"))
     }
 
     @Test
     fun fallsBackToASupportedPair() {
         assertEquals(pair, pair.supportedBy(listOf("en", "zh-Hans", "ja")))
         assertEquals(LanguagePair.DEFAULT, LanguagePair("xx", "en").supportedBy(listOf("en", "zh-Hans")))
-        assertEquals(LanguagePair("de", "fr"), LanguagePair("xx", "yy").supportedBy(listOf("de", "fr")))
+        assertEquals(LanguagePair("de", "en"), LanguagePair("xx", "yy").supportedBy(listOf("de", "fr", "en")))
         assertEquals(LanguagePair("xx", "yy"), LanguagePair("xx", "yy").supportedBy(emptyList()))
+    }
+
+    @Test
+    fun targetsAreOnlySupportedMyanmarOrEnglish() {
+        val modelLanguages = listOf("ru", "my", "en", "ja")
+        assertEquals(listOf("my", "en"), LanguagePair.choices(LanguagePair.Side.TARGET, modelLanguages))
+        assertEquals(modelLanguages, LanguagePair.choices(LanguagePair.Side.SOURCE, modelLanguages))
+        assertTrue(LanguagePair.choices(LanguagePair.Side.TARGET, listOf("ru", "ja")).isEmpty())
+    }
+
+    @Test
+    fun pickingTargetCannotSetAnUnsupportedTarget() {
+        assertEquals(pair, pair.pick(LanguagePair.Side.TARGET, "ja"))
+        assertEquals(LanguagePair("ja", "en"), LanguagePair("ru", "en").pick(LanguagePair.Side.SOURCE, "ja"))
+        assertEquals(LanguagePair("ru", "en"), LanguagePair("ru", "en").pick(LanguagePair.Side.SOURCE, "en"))
+        assertFalse(LanguagePair("ru", "en").canSwap)
+        assertEquals(LanguagePair("ru", "en"), LanguagePair("ru", "en").swapped())
+        assertTrue(LanguagePair("my", "en").canSwap)
     }
 }
 

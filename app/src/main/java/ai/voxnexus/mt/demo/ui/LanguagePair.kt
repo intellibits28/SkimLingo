@@ -4,26 +4,46 @@ package ai.voxnexus.mt.demo.ui
 data class LanguagePair(val source: String, val target: String) {
     enum class Side { SOURCE, TARGET }
 
-    fun swapped() = LanguagePair(target, source)
+    val canSwap: Boolean get() = source in TARGET_LANGUAGES
+
+    fun swapped() = if (canSwap) LanguagePair(target, source) else this
 
     /** Picks [code] for one side; picking the language of the other side swaps the pair. */
     fun pick(side: Side, code: String): LanguagePair = when (side) {
-        Side.SOURCE -> if (code == target) LanguagePair(code, source) else copy(source = code)
-        Side.TARGET -> if (code == source) LanguagePair(target, code) else copy(target = code)
+        Side.SOURCE -> when {
+            code != target -> copy(source = code)
+            source in TARGET_LANGUAGES -> LanguagePair(code, source)
+            else -> this
+        }
+        Side.TARGET -> when {
+            code !in TARGET_LANGUAGES -> this
+            code == source -> LanguagePair(target, code)
+            else -> copy(target = code)
+        }
     }
 
-    /** This pair if the model supports it, else the default pair, else the first two languages. */
+    /** Keep a supported pair or choose a model-supported source with an allowed target. */
     fun supportedBy(languages: List<String>): LanguagePair {
-        if (source in languages && target in languages && source != target) return this
-        if (DEFAULT.source in languages && DEFAULT.target in languages) return DEFAULT
-        return when (languages.size) {
-            0 -> this
-            1 -> LanguagePair(languages[0], languages[0])
-            else -> LanguagePair(languages[0], languages[1])
-        }
+        if (languages.isEmpty()) return this
+        val targets = supportedTargets(languages)
+        if (source in languages && target in targets && source != target) return this
+        val nextTarget = DEFAULT.target.takeIf { it in targets } ?: targets.firstOrNull() ?: DEFAULT.target
+        val nextSource = DEFAULT.source.takeIf { it in languages && it != nextTarget }
+            ?: languages.firstOrNull { it != nextTarget }
+            ?: nextTarget
+        return LanguagePair(nextSource, nextTarget)
     }
 
     companion object {
         val DEFAULT = LanguagePair("zh-Hans", "en")
+        val TARGET_LANGUAGES = setOf("my", "en")
+
+        /** Only model-supported Myanmar and English choices may be targets. */
+        fun supportedTargets(languages: List<String>): List<String> =
+            TARGET_LANGUAGES.filter { it in languages }
+
+        /** Keep every model language available as a source, while filtering target choices. */
+        fun choices(side: Side, languages: List<String>): List<String> =
+            if (side == Side.TARGET) supportedTargets(languages) else languages
     }
 }

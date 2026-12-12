@@ -2,6 +2,7 @@ package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.ui.Languages
+import ai.voxnexus.mt.demo.ui.LanguagePair
 import ai.voxnexus.mt.demo.ui.LanguagePair.Side
 import ai.voxnexus.mt.demo.ui.components.VoxLabel
 import ai.voxnexus.mt.demo.ui.components.VoxPageHeader
@@ -122,7 +123,10 @@ fun LanguagePickerScreen(
             )
             LazyColumn(Modifier.fillMaxSize()) {
                 items(shown, key = { it }) { code ->
-                    LanguageRow(code, code == selected, code == other) { onPick(code) }
+                    val canSwap = side != Side.SOURCE || selected in LanguagePair.TARGET_LANGUAGES
+                    LanguageRow(code, code == selected, code == other && canSwap, enabled = code != other || canSwap) {
+                        onPick(code)
+                    }
                 }
             }
         }
@@ -130,7 +134,7 @@ fun LanguagePickerScreen(
 }
 
 @Composable
-private fun LanguageRow(code: String, selected: Boolean, isOther: Boolean, onClick: () -> Unit) {
+private fun LanguageRow(code: String, selected: Boolean, isOther: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val c = LocalVox.current
     Row(
         Modifier
@@ -138,7 +142,7 @@ private fun LanguageRow(code: String, selected: Boolean, isOther: Boolean, onCli
             .heightIn(min = VoxDimens.pickerRow)
             .clip(RoundedCornerShape(VoxDimens.buttonRadius))
             .background(if (selected) c.soft else c.card)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag("vnmt.lang.$code"),
         verticalAlignment = Alignment.CenterVertically,

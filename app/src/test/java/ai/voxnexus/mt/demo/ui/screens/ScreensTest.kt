@@ -11,6 +11,7 @@ import ai.voxnexus.mt.demo.engine.Translator
 import ai.voxnexus.mt.demo.model.ModelException
 import ai.voxnexus.mt.demo.model.PreparedModel
 import ai.voxnexus.mt.demo.ui.LanguagePair
+import ai.voxnexus.mt.demo.ui.Languages
 import ai.voxnexus.mt.demo.ui.Links
 import ai.voxnexus.mt.demo.ui.UiState
 import ai.voxnexus.mt.demo.ui.UiText
@@ -87,12 +88,12 @@ class HomeScreenTest {
         }
     }
 
-    private val pair = LanguagePair("en", "zh-Hans")
+    private val pair = LanguagePair("my", "en")
 
     @Test
     fun readyWithInputTranslates() {
         home(UiState(pair, input = "Good morning"))
-        compose.onNodeWithTag("vnmt.from").assertTextContains("English")
+        compose.onNodeWithTag("vnmt.from").assertTextContains(Languages.localName("my"))
         compose.onNodeWithTag("vnmt.translate").assertIsEnabled().performClick()
         compose.onNodeWithTag("vnmt.swap").performClick()
         assertEquals(listOf("translate", "swap"), calls)
@@ -113,6 +114,12 @@ class HomeScreenTest {
         compose.onNodeWithTag("vnmt.swap").assertIsNotEnabled()
         compose.onNodeWithTag("vnmt.clear").assertIsNotEnabled()
         compose.onNodeWithTag("vnmt.output").assertTextContains("\u65e9")
+    }
+
+    @Test
+    fun reverseDirectionIsDisabledWhenItsTargetWouldBeUnsupported() {
+        home(UiState(LanguagePair("ru", "en"), input = "Hello"))
+        compose.onNodeWithTag("vnmt.swap").assertIsNotEnabled()
     }
 
     @Test
@@ -160,14 +167,14 @@ class HomeScreenTest {
     @Test
     @Config(qualifiers = "zh-rCN-w411dp-h891dp")
     fun simplifiedChineseUi() {
-        home(UiState(pair, input = "Hello"))
+        home(UiState(LanguagePair("en", "zh-Hans"), input = "Hello"))
         compose.onNodeWithTag("vnmt.translate").assertTextContains("\u7ffb\u8bd1")
     }
 
     @Test
     @Config(qualifiers = "zh-rTW-w411dp-h891dp")
     fun traditionalChineseUi() {
-        home(UiState(pair, input = "Hello"))
+        home(UiState(LanguagePair("en", "zh-Hans"), input = "Hello"))
         compose.onNodeWithTag("vnmt.translate").assertTextContains("\u7ffb\u8b6f")
         // the language card shows endonyms; the card labels name the language in the UI language
         compose.onNodeWithTag("vnmt.to").assertTextContains("\u7b80\u4f53\u4e2d\u6587")
@@ -175,8 +182,6 @@ class HomeScreenTest {
     }
 }
 
-@RunWith(RobolectricTestRunner::class)
-@Config(qualifiers = "w411dp-h891dp")
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp")
 class LanguagePickerScreenTest {

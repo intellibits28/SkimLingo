@@ -68,7 +68,7 @@
 
     <string name="about">关于</string>
     <string name="about_title">小模型，随处可用。</string>
-    <string name="about_subtitle">voxnexus-mt 翻译引擎演示。</string>
+    <string name="about_subtitle">离线翻译，由 VoxNexus 提供支持。</string>
     <string name="about_engine">引擎</string>
     <string name="about_app_version">应用版本</string>
     <string name="about_engine_version">引擎</string>
@@ -94,47 +94,4 @@
     <string name="licenses_intro">本应用包含的软件及其许可。点按条目可查看许可全文。</string>
     <string name="about_motto">随身的翻译。</string>
 
-    <!-- hold to speak -->
-    <string name="hold_to_speak">按住说话</string>
-    <string name="release_to_translate">松开翻译</string>
-    <string name="speak_hint">按住说话 · 松开翻译</string>
-    <string name="speak_unsupported">语音仅支持中文、英文</string>
-    <string name="speak_unsupported_hint">其他语言请申请 VoxHub SDK</string>
-    <string name="speak_start">开始说话</string>
-    <string name="speak_stop">停止并翻译</string>
-    <string name="listening">正在听…</string>
-    <string name="status_listening">正在听…</string>
-    <string name="status_recognizing">识别中…</string>
-    <string name="input_hint_speech">输入、粘贴，或按住说话</string>
-    <string name="speech_too_short">说话时请一直按住按钮。</string>
-    <string name="speech_no_speech">没有听清，请按住再说一次。</string>
-    <string name="speech_permission">语音输入需要使用麦克风。再按住按钮一次即可授权。</string>
-    <string name="speech_mic">无法使用麦克风，可能有其他应用正在录音。</string>
-    <string name="speech_failed">语音识别失败（%1$s）。</string>
-    <string name="speech_no_model">缺少语音模型。</string>
-    <string name="voxhub_title">%1$s语音输入</string>
-    <string name="voxhub_body">本应用使用的开源语音模型只支持中文（简体）和英文。如需%1$s等其他语言的语音输入，请申请 VoxHub SDK。</string>
-    <string name="voxhub_apply">申请 VoxHub SDK</string>
-    <string name="voxhub_no_browser">无法打开，已复制网址 %1$s。</string>
-    <string name="close">关闭</string>
-    <string name="no_asr_title">还没有语音模型</string>
-    <string name="no_asr_body">%1$s语音输入需要对应的开源 VoxNexus ASR 模型。从 %3$s 下载 %2$s 后导入即可。</string>
-    <string name="import_speech_model">导入语音模型</string>
-    <string name="mic_title">麦克风权限已关闭</string>
-    <string name="mic_body">如需用语音代替打字，请在应用设置中允许 VoxNexus MT 使用麦克风。</string>
-    <string name="open_settings">打开设置</string>
-    <string name="about_speech">语音输入</string>
-    <string name="about_speech_engine">语音引擎</string>
-    <string name="about_speech_model">语音模型 · %1$s</string>
-    <string name="about_speech_missing">未安装</string>
-    <string name="about_speech_value">%1$s · %2$s</string>
-    <string name="about_source_pushed_files">推送的文件（调试）</string>
-    <string name="about_import_speech">导入语音模型</string>
-    <string name="status_importing_speech">正在导入 %1$d%%</string>
-    <string name="speech_imported">%1$s语音模型已导入。</string>
-    <string name="error_asr_import">语音模型导入失败。</string>
-    <string name="error_not_asr_model">这个文件不是 VoxNexus ASR 模型压缩包（VoxNexus-ASR-zh-mnn.zip 或 VoxNexus-ASR-en-mnn.zip）。</string>
-    <string name="error_asr_io">无法读取语音模型。</string>
-    <string name="error_asr_load">语音模型加载失败。</string>
-    <string name="speech_model_license">VoxNexus ASR 语音模型以 VoxNexus ASR Community License 1.0 发布：%1$s</string>
 </resources>

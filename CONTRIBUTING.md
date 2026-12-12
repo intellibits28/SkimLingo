@@ -2,8 +2,8 @@
 
 ## What this repository is
 
-VoxNexus MT for Android is the demo app of [voxnexus-mt.cpp](https://github.com/VoxNexusAI/voxnexus-mt.cpp), the
-on-device inference engine of the voxnexus-mt translation model. The app is Kotlin and Jetpack Compose with a small
+SkimLingo is an offline Android text translator built on [voxnexus-mt.cpp](https://github.com/VoxNexusAI/voxnexus-mt.cpp), the
+on-device inference engine used by the VoxNexus translation model. The app is Kotlin and Jetpack Compose with a small
 JNI bridge; the engine is a git submodule in `third_party/voxnexus-mt.cpp` and is built from source by Gradle.
 [docs/architecture.md](docs/architecture.md) explains how the pieces fit together.
 
@@ -59,18 +59,29 @@ On Debian and Ubuntu both fonts are in the `fonts-noto-cjk` package
 
 ## Tests to run before a pull request
 
+Run supported local checks in Termux:
+
 ```sh
-python3 tools/asr/fetch_sherpa_mnn.py     # once: the prebuilt speech recognition runtime
-./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+./gradlew --no-daemon :app:testDebugUnitTest
+./gradlew --no-daemon :app:lintDebug
+./gradlew --no-daemon :app:releaseDependencies -PvoxnexusMt.model=
+python -m py_compile tools/release/sbom.py tools/release/make_release.py tools/cloud/run_device.py
+git diff --check
 ```
 
-The unit tests run on the JVM: the translation logic with a fake engine, and the screens with Robolectric
-(`app/src/test/.../ui/screens/ScreensTest.kt`). For changes that touch the engine bridge, translation or layout,
-also run the app on a phone. `tools/cloud/run_device.py --serial <adb serial>` installs a debug build on a phone
-connected over USB, runs the test sentences of `tools/cloud/cases.tsv`, and saves results and screenshots in light,
-dark, landscape and with the keyboard open; `--speech file.wav=zh-Hans:en` also recognizes WAV files (16 kHz, mono,
-16-bit) through the speech path, with a debug APK built with `voxnexusMt.asrModels`. Attach screenshots of UI
-changes to the pull request.
+Do not run `assembleDebug`, `assembleRelease`, or Android SDK CMake tasks in Termux. Robolectric tests that fail due to
+Termux host native-library incompatibility must be rerun in GitHub Actions; this is an environment limitation unless
+the compatible Actions run also fails. Actions is authoritative for APK builds, JVM/UI tests, lint, APK permissions,
+GGUF exclusion, and native packaging checks. The dedicated M1 workflow uploads a debug APK with no bundled GGUF and
+does not run device validation. For manual phone testing, download that artifact, install it on an arm64 phone, import
+a compatible GGUF through the app's import UI and Android system document picker, wait for the model-ready state, and
+then perform the required translation checks manually. A GGUF header alone does not establish engine compatibility.
+
+`tools/cloud/run_device.py` is an automated case runner, not an interactive import flow. Its normal `--apk` path waits
+for `VNMT_READY` before running `tools/cloud/cases.tsv`; it does not pause for a user to import a model. Do not present
+it as the direct automated path for a fresh no-model M1 installation. It can still install a supplied APK and save
+results and screenshots when the model-ready requirement is already met. Attach screenshots of UI changes to the pull
+request.
 
 The app only runs on arm64 phones (`arm64-v8a`); the usual x86_64 emulator images cannot load the engine.
 
@@ -81,13 +92,10 @@ Maintainers release from main:
 1. Give the top section of CHANGELOG.md its version and date (`## X.Y.Z - YYYY-MM-DD`) and commit it.
 2. Tag the commit `vX.Y.Z` (`git tag -a`). The app version is derived from the tag (see the README), so there is no
    version number to edit.
-3. With the release signing key in `keystore.properties`, run `python tools/release/make_release.py`. It builds the
-   APK without a model; checks the signature, version, permissions, 16 KB alignment and the license of every
-   component (`tools/release/sbom.py`); and writes the APK, the SBOM, the native symbols with the R8 mapping,
-   `SHA256SUMS` and the release notes (the CHANGELOG section plus download notes) to `build/release/vX.Y.Z/`.
-4. Push main and the tag, then publish with the `gh release create` command the script prints.
+3. CI builds and validates an unsigned release APK. The current Actions workflows do not sign or publish releases.
+   Do not run local APK assembly in Termux.
 
-Release APKs never bundle a model, neither the translation model nor a speech model. The signing key stays outside the repository and must be backed up: every update
+Release APKs never bundle a model. The signing key stays outside the repository and must be backed up: every update
 has to be signed with the same key.
 
 A new dependency with a license other than Apache-2.0, or a new native library, font or asset, fails the license

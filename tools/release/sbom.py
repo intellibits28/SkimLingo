@@ -3,8 +3,7 @@
 
 Inputs: the Maven modules of the release build (./gradlew :app:releaseDependencies), the Gradle cache for their
 artifacts and POMs (POMs that Gradle did not need are downloaded from Google Maven or Maven Central), the engine
-submodule, the speech recognition runtime (third_party/sherpa-mnn, tools/asr/fetch_sherpa_mnn.py), and optionally the
-APK itself. Only the Python standard library is used.
+submodule, and optionally the APK itself. Only the Python standard library is used.
 
 The check fails when
   - a Maven module has no license, or one that is not Apache-2.0 (any other license needs its notice bundled and
@@ -36,10 +35,9 @@ DEPS = ROOT / "app/build/outputs/sbom/release-dependencies.txt"
 POM_CACHE = ROOT / "app/build/outputs/sbom/poms"
 # where POMs come from when Gradle did not download them (modules with Gradle module metadata)
 REPOSITORIES = ["https://dl.google.com/dl/android/maven2", "https://repo.maven.apache.org/maven2"]
-APP_ID = "ai.voxnexus.mt.demo"
-REPO = "VoxNexusAI/voxnexus-mt-android"
+APP_ID = "ai.skimlingo.app"
+REPO = "intellibits28/SkimLingo"
 ENGINE_REPO = "VoxNexusAI/voxnexus-mt.cpp"
-SHERPA_REPO = "VoxNexusAI/VoxNexus-sherpa-mnn"
 
 # Licenses a Maven module may have without a review: the APK bundles their full text.
 MAVEN_ALLOWED = {"Apache-2.0"}
@@ -60,30 +58,6 @@ ENGINE_PARTS = [
     {"name": "OpenVINO", "url": "https://github.com/openvinotoolkit/openvino", "license": "Apache-2.0",
      "copyright": "Copyright (C) 2018-2026 Intel Corporation"},
 ]
-# What the prebuilt VoxNexus-sherpa-mnn libraries contain, from the CycloneDX SBOM of its release (the optional Silero
-# VAD model is not in the app); the texts are in licenses/sherpa-mnn.txt and licenses/MPL-2.0.txt.
-SHERPA_PARTS = [
-    {"name": "MNN", "version": "3.6.2", "url": "https://github.com/alibaba/MNN", "license": "Apache-2.0",
-     "copyright": "Copyright (c) 2018 Alibaba Group Holding Limited"},
-    {"name": "sherpa-onnx and sherpa-mnn", "version": "1.10.46", "url": "https://github.com/k2-fsa/sherpa-onnx",
-     "license": "Apache-2.0",
-     "copyright": "Copyright (c) 2022-2025 Xiaomi Corporation, Copyright (c) 2023 Pingfeng Luo, "
-                  "Copyright (c) 2023 Jingzhao Ou, Copyright (c) 2025 MNN Team"},
-    {"name": "kaldi-native-fbank", "version": "1.21.1", "url": "https://github.com/csukuangfj/kaldi-native-fbank",
-     "license": "Apache-2.0", "copyright": "Copyright (c) 2022-2024 Fangjun Kuang (csukuangfj) and contributors"},
-    {"name": "KissFFT", "version": "131.1.0", "url": "https://github.com/mborgerding/kissfft", "license": "BSD-3-Clause",
-     "copyright": "Copyright (c) 2003-2010, Mark Borgerding"},
-    {"name": "kaldi-decoder", "version": "0.2.6", "url": "https://github.com/k2-fsa/kaldi-decoder", "license": "Apache-2.0",
-     "copyright": "Copyright (c) 2022-2024 Xiaomi Corporation and Next-gen Kaldi contributors"},
-    {"name": "kaldifst", "version": "1.7.11", "url": "https://github.com/k2-fsa/kaldifst", "license": "Apache-2.0",
-     "copyright": "Copyright (c) 2022-2024 Xiaomi Corporation and Next-gen Kaldi contributors"},
-    {"name": "OpenFst", "version": "sherpa-onnx-2024-06-19", "url": "https://www.openfst.org", "license": "Apache-2.0",
-     "copyright": "Copyright 2005-2020 Google Inc."},
-    {"name": "simple-sentencepiece", "version": "0.7", "url": "https://github.com/pkufool/simple-sentencepiece",
-     "license": "Apache-2.0", "copyright": "Copyright (c) 2023 Xiaomi Corporation (Author: Wei Kang)"},
-    {"name": "Eigen", "version": "3.4.0", "url": "https://gitlab.com/libeigen/eigen", "license": "MPL-2.0",
-     "copyright": "Copyright (C) Eigen contributors"},
-]
 LICENSE_TEXTS = {
     # SPDX expression -> file in the APK's assets/licenses/ that holds the text
     "MIT": "voxnexus-mt-android.txt",
@@ -91,13 +65,11 @@ LICENSE_TEXTS = {
     "Apache-2.0 WITH LLVM-exception": "LLVM-Apache-2.0-with-LLVM-exceptions.txt",
     "MIT OR Apache-2.0 WITH LLVM-exception": "ggml-third-party.txt",
     "OFL-1.1": "NotoSerifCJK-OFL.txt",
-    "BSD-3-Clause": "sherpa-mnn.txt",
-    "MPL-2.0": "MPL-2.0.txt",
 }
 # APK paths that belong to the app itself or to the Android build, not to a third-party component
 APP_FILES = [
     r"AndroidManifest\.xml", r"classes\d*\.dex", r"resources\.arsc", r"res/.*\.(xml|png|webp)",
-    r"lib/arm64-v8a/libvoxnexus_mt_jni\.so", r"lib/arm64-v8a/libvoxnexus_asr_jni\.so", r"assets/licenses/.*",
+    r"lib/arm64-v8a/libvoxnexus_mt_jni\.so", r"assets/licenses/.*",
     r"assets/dexopt/.*",
     r"META-INF/.*", r"kotlin/.*\.kotlin_builtins", r"DebugProbesKt\.bin", r"[^/]+\.properties",
     r"kotlin-tooling-metadata\.json",
@@ -262,24 +234,6 @@ def other_components():
     engine_version = re.search(r'#define VOXNEXUS_MT_VERSION "([^"]+)"', header).group(1)
     ndk = re.search(r'ndkVersion = "([^"]+)"', (ROOT / "app/build.gradle.kts").read_text()).group(1)
     font = ROOT / "app/src/main/res/font/song_serif.otf"
-    sherpa_version = (ROOT / "third_party/sherpa-mnn/VERSION").read_text().strip()
-    sherpa = {
-        "type": "library", "bom-ref": "VoxNexus-sherpa-mnn", "name": "VoxNexus-sherpa-mnn",
-        "version": sherpa_version.removeprefix("v"),
-        "description": "Speech recognition runtime; prebuilt release package, pinned by SHA-256 in "
-                       "tools/asr/fetch_sherpa_mnn.py",
-        "licenses": lic("Apache-2.0"), "copyright": "Copyright (c) 2026 VoxNexus",
-        "purl": f"pkg:github/{SHERPA_REPO}@{sherpa_version}",
-        "externalReferences": [{"type": "vcs", "url": f"https://github.com/{SHERPA_REPO}"}],
-        "components": [{
-            "type": "library", "bom-ref": f"VoxNexus-sherpa-mnn/{p['name']}", "name": p["name"], "version": p["version"],
-            "licenses": lic(p["license"]), "copyright": p["copyright"],
-            "externalReferences": [{"type": "vcs", "url": p["url"]}],
-        } for p in SHERPA_PARTS],
-        "hashes": [{"alg": "SHA-256", "content": sha256(ROOT / "third_party/sherpa-mnn/jniLibs/arm64-v8a" / so)}
-                   for so in ("libsherpa-mnn-c-api.so",)],
-        "files": [r"lib/arm64-v8a/lib(MNN|sherpa-mnn-c-api)\.so"],
-    }
     engine = {
         "type": "library", "bom-ref": "voxnexus-mt.cpp", "name": "voxnexus-mt.cpp", "version": engine_version,
         "description": "Translation engine, a downstream of llama.cpp and ggml; built from source",
@@ -295,7 +249,6 @@ def other_components():
     }
     return [
         engine,
-        sherpa,
         {"type": "library", "bom-ref": "libc++", "name": "LLVM libc++ (libc++_shared.so)", "version": f"NDK {ndk}",
          "licenses": lic("Apache-2.0 WITH LLVM-exception"), "files": [r"lib/arm64-v8a/libc\+\+_shared\.so"]},
         {"type": "library", "bom-ref": "noto-serif-cjk", "name": "Noto Serif CJK SC (subset)",
@@ -324,7 +277,7 @@ def check_apk(apk, comps, allow_model, problems):
         patterns += MAVEN_FILES.get(f"{c.get('group')}:{c['name']}", [])
         hashes |= set(c.pop("file_hashes", []))
     if allow_model:
-        patterns += [r"assets/models/.*", r"assets/asr/.*"]
+        patterns += [r"assets/models/.*"]
     for n in names:
         if n.endswith("/"):
             continue
@@ -365,7 +318,7 @@ def main():
             c.pop("file_hashes", None)
 
     used = {e for c in maven + others for x in c.get("licenses", []) for e in [x.get("expression") or x["license"]["id"]]}
-    used |= {p["license"] for p in ENGINE_PARTS + SHERPA_PARTS}
+    used |= {p["license"] for p in ENGINE_PARTS}
     for expr in sorted(used - set(LICENSE_TEXTS)):
         problems.append(f"license {expr} has no bundled text (LICENSE_TEXTS)")
 
@@ -374,7 +327,7 @@ def main():
     commit = git("rev-parse", "HEAD")
     when = git("show", "-s", "--format=%cI", "HEAD")
     app = {
-        "type": "application", "bom-ref": APP_ID, "name": "VoxNexus MT for Android", "version": version,
+        "type": "application", "bom-ref": APP_ID, "name": "SkimLingo", "version": version,
         "licenses": lic("MIT"), "purl": f"pkg:github/{REPO}@{commit}",
         "externalReferences": [{"type": "vcs", "url": f"https://github.com/{REPO}"}],
     }
