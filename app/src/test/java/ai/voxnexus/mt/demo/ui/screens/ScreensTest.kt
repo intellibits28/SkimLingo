@@ -93,7 +93,7 @@ class HomeScreenTest {
     @Test
     fun readyWithInputTranslates() {
         home(UiState(pair, input = "Good morning"))
-        compose.onNodeWithTag("vnmt.from").assertTextContains(Languages.localName("my"))
+        compose.onNodeWithTag("vnmt.from").assertTextContains(Languages.nativeName(pair.source))
         compose.onNodeWithTag("vnmt.translate").assertIsEnabled().performClick()
         compose.onNodeWithTag("vnmt.swap").performClick()
         assertEquals(listOf("translate", "swap"), calls)
