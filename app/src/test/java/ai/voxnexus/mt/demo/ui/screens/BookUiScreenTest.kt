@@ -1,0 +1,153 @@
+package ai.voxnexus.mt.demo.ui.screens
+
+import ai.voxnexus.mt.demo.R
+import ai.voxnexus.mt.demo.engine.EngineInfo
+import ai.voxnexus.mt.demo.engine.ModelState
+import ai.voxnexus.mt.demo.engine.NativeResult
+import ai.voxnexus.mt.demo.engine.PartialListener
+import ai.voxnexus.mt.demo.engine.TranslationBackend
+import ai.voxnexus.mt.demo.engine.Translator
+import ai.voxnexus.mt.demo.epub.EpubExportStats
+import ai.voxnexus.mt.demo.model.PreparedModel
+import ai.voxnexus.mt.demo.ui.EpubChapterUiItem
+import ai.voxnexus.mt.demo.ui.EpubPhase
+import ai.voxnexus.mt.demo.ui.EpubUiState
+import ai.voxnexus.mt.demo.ui.LanguagePair
+import ai.voxnexus.mt.demo.ui.Links
+import ai.voxnexus.mt.demo.ui.UiText
+import ai.voxnexus.mt.demo.ui.theme.VoxTheme
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+private object BookUiFakeBackend : TranslationBackend {
+    override val languages = listOf("en", "my")
+    override fun translate(text: String, source: String, target: String, listener: PartialListener?): NativeResult =
+        throw UnsupportedOperationException()
+    override fun cancel() {}
+    override fun close() {}
+}
+
+private val BOOK_UI_READY = ModelState.Ready(
+    Translator(BookUiFakeBackend),
+    EngineInfo(
+        modelName = "VoxNexus-MT-0.6B-Q4_0.gguf",
+        modelBytes = 362_850_848,
+        modelSource = PreparedModel.Source.IMPORTED,
+        engineVersion = "0.1.0",
+        cpuVariant = "android_armv8.6_1",
+        languages = BookUiFakeBackend.languages,
+        copyMs = 0,
+        initMs = 100,
+    ),
+)
+
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w411dp-h891dp")
+class BookUiScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val calls = mutableListOf<String>()
+
+    private fun render(
+        epub: EpubUiState,
+        model: ModelState = BOOK_UI_READY,
+        textBusy: Boolean = false,
+    ) {
+        calls.clear()
+        compose.setContent {
+            VoxTheme(dark = false) {
+                EpubScreen(
+                    epub = epub,
+                    pair = LanguagePair("en", "my"),
+                    model = model,
+                    textBusy = textBusy,
+                    onBack = { calls += "back" },
+                    onPickSource = { calls += "pickSource" },
+                    onPickTarget = { calls += "pickTarget" },
+                    onSwap = { calls += "swap" },
+                    onOpenEpub = { calls += "openEpub" },
+                    onClearBook = { calls += "clearBook" },
+                    onCancelOperation = { calls += "cancel" },
+                    onSelectMode = { calls += "mode:${it.name}" },
+                    onToggleChapter = { calls += "toggle:$it" },
+                    onSelectAllChapters = { calls += "selectAll:$it" },
+                    onTranslateOrStop = { calls += "translateOrStop" },
+                    onExport = { calls += "export" },
+                    onImportModel = { calls += "importModel" },
+                    onRetryModel = { calls += "retryModel" },
+                )
+            }
+        }
+    }
+
+    @Test
+    fun emptyStateOffersOpenEpubAndShowsModelLinkWhenNoModel() {
+        render(EpubUiState(), model = ModelState.NoModel)
+        compose.onNodeWithTag("vnmt.epub.modelUrl").assertTextContains(Links.MODEL_URL, substring = true)
+        compose.onNodeWithTag("vnmt.epub.importModel").performClick()
+        compose.onNodeWithTag("vnmt.epub.open").performClick()
+        assertEquals(listOf("importModel", "openEpub"), calls)
+    }
+
+    @Test
+    fun loadedBookAllowsModeAndChapterTogglesAndTranslate() {
+        val loaded = EpubUiState(
+            phase = EpubPhase.READY,
+            displayName = "sample.epub",
+            bookTitle = "Sample EPUB",
+            chapters = listOf(
+                EpubChapterUiItem("OEBPS/ch1.xhtml", 0, "Chapter One", blockCount = 4, completedBlocks = 0, selected = true),
+                EpubChapterUiItem("OEBPS/ch2.xhtml", 1, "Chapter Two", blockCount = 2, completedBlocks = 0, selected = true),
+            ),
+            totalBlocks = 6,
+            selectedTotalBlocks = 6,
+        )
+        render(loaded)
+        compose.onNodeWithTag("vnmt.epub.bookTitle").assertTextContains("Sample EPUB")
+        compose.onNodeWithTag("vnmt.epub.mode.translationOnly").performClick()
+        compose.onNodeWithTag("vnmt.epub.chapter.1").performScrollTo().performClick()
+        compose.onNodeWithTag("vnmt.epub.translate").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithTag("vnmt.epub.export").performScrollTo().assertIsNotEnabled()
+        assertEquals(
+            listOf("mode:TRANSLATION_ONLY", "toggle:OEBPS/ch2.xhtml", "translateOrStop"),
+            calls,
+        )
+    }
+
+    @Test
+    fun exportingAndRejectedStatesShowProgressSummaryAndError() {
+        val exported = EpubUiState(
+            phase = EpubPhase.EXPORTED,
+            displayName = "sample.epub",
+            bookTitle = "Sample EPUB",
+            chapters = listOf(
+                EpubChapterUiItem("OEBPS/ch1.xhtml", 0, "Chapter One", blockCount = 2, completedBlocks = 2, selected = true),
+            ),
+            totalBlocks = 2,
+            completedBlocks = 2,
+            selectedTotalBlocks = 2,
+            exportedFileName = "sample.my.bilingual.epub",
+            exportStats = EpubExportStats(2, 2, 0, 0, 1, 5, 1024, 2048),
+            error = UiText(R.string.epub_error_fixed_layout),
+        )
+        render(exported)
+        compose.onNodeWithTag("vnmt.epub.exportSummary").performScrollTo()
+            .assertTextContains("sample.my.bilingual.epub", substring = true)
+        compose.onNodeWithTag("vnmt.epub.export").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithTag("vnmt.epub.error").performScrollTo()
+            .assertTextContains("Fixed-layout (pre-paginated) EPUBs are not supported yet.")
+        assertEquals(listOf("export"), calls)
+    }
+}

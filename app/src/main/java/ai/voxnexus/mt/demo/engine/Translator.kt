@@ -1,5 +1,6 @@
 package ai.voxnexus.mt.demo.engine
 
+import ai.voxnexus.mt.demo.translation.TranslationProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -46,6 +47,8 @@ class Translator(
     private val maxChars: Int = Segmenter.DEFAULT_MAX_CHARS,
 ) {
     val languages: List<String> get() = backend.languages
+
+    fun asProvider(): TranslationProvider = VoxNexusTranslationProvider(backend, dispatcher, clock)
 
     /** The running call's cancel flag; created on the caller's thread so an early cancel is never lost. */
     private val current = AtomicReference<AtomicBoolean?>(null)

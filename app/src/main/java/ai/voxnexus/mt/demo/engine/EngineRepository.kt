@@ -3,6 +3,7 @@ package ai.voxnexus.mt.demo.engine
 import ai.voxnexus.mt.demo.model.ModelException
 import ai.voxnexus.mt.demo.model.ModelStore
 import ai.voxnexus.mt.demo.model.PreparedModel
+import ai.voxnexus.mt.demo.translation.TranslationProvider
 import android.app.Application
 import android.net.Uri
 import android.os.SystemClock
@@ -42,7 +43,11 @@ sealed interface ModelState {
     /** Copying a model the user picked, [progress] in 0..1. */
     data class Importing(val progress: Float) : ModelState
     data object Loading : ModelState
-    data class Ready(val translator: Translator, val info: EngineInfo) : ModelState
+    data class Ready(
+        val translator: Translator,
+        val info: EngineInfo,
+        val provider: TranslationProvider = translator.asProvider(),
+    ) : ModelState
     /** No bundled, imported or pushed model: the user has to import one. */
     data object NoModel : ModelState
     data class Failed(val error: Throwable) : ModelState

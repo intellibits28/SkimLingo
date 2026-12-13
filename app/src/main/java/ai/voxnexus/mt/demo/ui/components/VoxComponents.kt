@@ -111,20 +111,26 @@ fun VoxIconButton(
 
 /** Secondary action: outlined, malachite text. */
 @Composable
-fun VoxSecondaryButton(text: String, tag: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun VoxSecondaryButton(
+    text: String,
+    tag: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val c = LocalVox.current
     val shape = RoundedCornerShape(VoxDimens.buttonRadius)
     Box(
         modifier
             .heightIn(min = VoxDimens.touch)
             .clip(shape)
-            .border(VoxDimens.hairline, c.primaryText, shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .border(VoxDimens.hairline, if (enabled) c.primaryText else c.line, shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp)
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, style = VoxType.button, color = c.primaryText)
+        Text(text, style = VoxType.button, color = if (enabled) c.primaryText else c.muted)
     }
 }
 

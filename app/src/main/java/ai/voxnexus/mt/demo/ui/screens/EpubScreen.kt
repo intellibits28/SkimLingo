@@ -1,0 +1,575 @@
+package ai.voxnexus.mt.demo.ui.screens
+
+import ai.voxnexus.mt.demo.R
+import ai.voxnexus.mt.demo.document.EpubOutputMode
+import ai.voxnexus.mt.demo.engine.ModelState
+import ai.voxnexus.mt.demo.ui.EpubPhase
+import ai.voxnexus.mt.demo.ui.EpubUiState
+import ai.voxnexus.mt.demo.ui.LanguagePair
+import ai.voxnexus.mt.demo.ui.Languages
+import ai.voxnexus.mt.demo.ui.Links
+import ai.voxnexus.mt.demo.ui.Messages
+import ai.voxnexus.mt.demo.ui.components.VoxCard
+import ai.voxnexus.mt.demo.ui.components.VoxCompactButton
+import ai.voxnexus.mt.demo.ui.components.VoxDivider
+import ai.voxnexus.mt.demo.ui.components.VoxIconButton
+import ai.voxnexus.mt.demo.ui.components.VoxLabel
+import ai.voxnexus.mt.demo.ui.components.VoxLinkText
+import ai.voxnexus.mt.demo.ui.components.VoxPageHeader
+import ai.voxnexus.mt.demo.ui.components.VoxPrimaryButton
+import ai.voxnexus.mt.demo.ui.components.VoxSecondaryButton
+import ai.voxnexus.mt.demo.ui.theme.LocalVox
+import ai.voxnexus.mt.demo.ui.theme.VoxDimens
+import ai.voxnexus.mt.demo.ui.theme.VoxType
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun EpubScreen(
+    epub: EpubUiState,
+    pair: LanguagePair,
+    model: ModelState,
+    textBusy: Boolean,
+    onBack: () -> Unit,
+    onPickSource: () -> Unit,
+    onPickTarget: () -> Unit,
+    onSwap: () -> Unit,
+    onOpenEpub: () -> Unit,
+    onClearBook: () -> Unit,
+    onCancelOperation: () -> Unit,
+    onSelectMode: (EpubOutputMode) -> Unit,
+    onToggleChapter: (String) -> Unit,
+    onSelectAllChapters: (Boolean) -> Unit,
+    onTranslateOrStop: () -> Unit,
+    onExport: () -> Unit,
+    onImportModel: () -> Unit,
+    onRetryModel: () -> Unit,
+) {
+    val c = LocalVox.current
+    val ready = model is ModelState.Ready
+    val pairLocked = !ready || epub.busy || textBusy
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = VoxDimens.pageHorizontal, vertical = VoxDimens.pageVertical),
+    ) {
+        VoxPageHeader(
+            title = stringResource(R.string.epub_title),
+            backDescription = stringResource(R.string.back),
+            onBack = onBack,
+        )
+        Spacer(Modifier.height(8.dp))
+
+        EpubLanguageCard(
+            source = pair.source,
+            target = pair.target,
+            enabled = !pairLocked,
+            swapEnabled = !pairLocked && pair.canSwap,
+            onPickSource = onPickSource,
+            onSwap = onSwap,
+            onPickTarget = onPickTarget,
+        )
+
+        if (!ready) {
+            Spacer(Modifier.height(12.dp))
+            EpubModelCard(model = model, onImportModel = onImportModel, onRetryModel = onRetryModel)
+        }
+
+        Spacer(Modifier.height(12.dp))
+        EpubBookCard(
+            epub = epub,
+            onOpenEpub = onOpenEpub,
+            onClearBook = onClearBook,
+            onCancelOperation = onCancelOperation,
+        )
+
+        if (epub.hasBook) {
+            Spacer(Modifier.height(12.dp))
+            EpubModeCard(
+                mode = epub.outputMode,
+                enabled = !epub.busy,
+                onSelectMode = onSelectMode,
+            )
+
+            Spacer(Modifier.height(12.dp))
+            EpubChaptersCard(
+                epub = epub,
+                enabled = !epub.busy,
+                onToggleChapter = onToggleChapter,
+                onSelectAllChapters = onSelectAllChapters,
+            )
+
+            Spacer(Modifier.height(12.dp))
+            EpubActionsCard(
+                epub = epub,
+                modelReady = ready,
+                textBusy = textBusy,
+                onTranslateOrStop = onTranslateOrStop,
+                onExport = onExport,
+            )
+        }
+
+        epub.error?.let { err ->
+            Spacer(Modifier.height(12.dp))
+            VoxCard(Modifier.fillMaxWidth()) {
+                Text(
+                    text = err.resolve(),
+                    modifier = Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("vnmt.epub.error"),
+                    style = VoxType.body,
+                    color = c.error,
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun EpubLanguageCard(
+    source: String,
+    target: String,
+    enabled: Boolean,
+    swapEnabled: Boolean,
+    onPickSource: () -> Unit,
+    onSwap: () -> Unit,
+    onPickTarget: () -> Unit,
+) {
+    val c = LocalVox.current
+    val shape = RoundedCornerShape(VoxDimens.cardRadius)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = VoxDimens.languageCard)
+            .clip(shape)
+            .background(c.card)
+            .border(VoxDimens.hairline, c.line, shape)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        EpubLanguageColumn(stringResource(R.string.from), source, "vnmt.epub.from", enabled, onPickSource)
+        Spacer(Modifier.width(8.dp))
+        VoxIconButton(
+            icon = painterResource(R.drawable.ic_swap_horiz),
+            contentDescription = stringResource(R.string.swap),
+            tag = "vnmt.epub.swap",
+            background = c.stone,
+            tint = c.primaryText,
+            iconSize = 20.dp,
+            enabled = swapEnabled,
+            onClick = onSwap,
+        )
+        Spacer(Modifier.width(8.dp))
+        EpubLanguageColumn(stringResource(R.string.to), target, "vnmt.epub.to", enabled, onPickTarget)
+    }
+}
+
+@Composable
+private fun RowScope.EpubLanguageColumn(
+    label: String,
+    code: String,
+    tag: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val c = LocalVox.current
+    Column(
+        Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(VoxDimens.buttonRadius))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag(tag),
+    ) {
+        VoxLabel(label)
+        Spacer(Modifier.height(2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                Languages.nativeName(code),
+                Modifier.weight(1f, fill = false),
+                style = VoxType.language,
+                color = c.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = c.muted)
+        }
+    }
+}
+
+@Composable
+private fun EpubModelCard(
+    model: ModelState,
+    onImportModel: () -> Unit,
+    onRetryModel: () -> Unit,
+) {
+    val c = LocalVox.current
+    VoxCard(Modifier.fillMaxWidth()) {
+        val statusText = when (model) {
+            is ModelState.Preparing -> stringResource(R.string.status_preparing, (model.progress * 100).toInt())
+            is ModelState.Importing -> stringResource(R.string.status_importing, (model.progress * 100).toInt())
+            is ModelState.Loading -> stringResource(R.string.status_loading)
+            is ModelState.NoModel -> stringResource(R.string.epub_no_model_hint)
+            is ModelState.Failed -> Messages.model(model.error).resolve()
+            is ModelState.Ready -> stringResource(R.string.status_ready)
+        }
+        Text(
+            statusText,
+            style = VoxType.body,
+            color = if (model is ModelState.Failed) c.error else c.muted,
+        )
+        if (model is ModelState.NoModel || model is ModelState.Failed) {
+            VoxLinkText(
+                text = stringResource(R.string.model_download_reference, Links.MODEL_URL),
+                link = Links.MODEL_URL,
+                style = VoxType.caption,
+                color = c.muted,
+                modifier = Modifier.padding(top = 8.dp).testTag("vnmt.epub.modelUrl"),
+                url = Links.MODEL_URL,
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (model is ModelState.Failed) {
+                    VoxSecondaryButton(stringResource(R.string.retry), "vnmt.epub.retryModel", onClick = onRetryModel)
+                }
+                VoxSecondaryButton(stringResource(R.string.import_model), "vnmt.epub.importModel", onClick = onImportModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpubBookCard(
+    epub: EpubUiState,
+    onOpenEpub: () -> Unit,
+    onClearBook: () -> Unit,
+    onCancelOperation: () -> Unit,
+) {
+    val c = LocalVox.current
+    VoxCard(Modifier.fillMaxWidth()) {
+        when {
+            epub.phase == EpubPhase.IMPORTING -> {
+                Text(
+                    stringResource(R.string.epub_importing, (epub.importProgress * 100).toInt()),
+                    Modifier.testTag("vnmt.epub.status"),
+                    style = VoxType.body,
+                    color = c.ink,
+                )
+                Spacer(Modifier.height(12.dp))
+                VoxSecondaryButton(stringResource(R.string.epub_cancel), "vnmt.epub.cancel", onClick = onCancelOperation)
+            }
+            !epub.hasBook -> {
+                Text(stringResource(R.string.epub_empty_title), style = VoxType.emptyTitle, color = c.ink)
+                Spacer(Modifier.height(6.dp))
+                Text(stringResource(R.string.epub_empty_subtitle), style = VoxType.subtitle, color = c.muted)
+                Spacer(Modifier.height(14.dp))
+                VoxPrimaryButton(stringResource(R.string.epub_open), "vnmt.epub.open", onClick = onOpenEpub)
+            }
+            else -> {
+                Text(
+                    epub.bookTitle.orEmpty(),
+                    Modifier.testTag("vnmt.epub.bookTitle"),
+                    style = VoxType.header,
+                    color = c.ink,
+                )
+                epub.author?.takeIf { it.isNotBlank() }?.let { author ->
+                    Spacer(Modifier.height(2.dp))
+                    Text(author, style = VoxType.caption, color = c.muted)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stringResource(
+                        R.string.epub_book_summary,
+                        epub.displayName ?: "",
+                        epub.chapters.size,
+                        epub.totalBlocks,
+                    ),
+                    Modifier.testTag("vnmt.epub.bookSummary"),
+                    style = VoxType.caption,
+                    color = c.muted,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    VoxCompactButton(
+                        text = stringResource(R.string.epub_open_another),
+                        tag = "vnmt.epub.open",
+                        enabled = !epub.busy,
+                        onClick = onOpenEpub,
+                    )
+                    VoxCompactButton(
+                        text = stringResource(R.string.epub_clear),
+                        tag = "vnmt.epub.clear",
+                        enabled = !epub.busy,
+                        onClick = onClearBook,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpubModeCard(
+    mode: EpubOutputMode,
+    enabled: Boolean,
+    onSelectMode: (EpubOutputMode) -> Unit,
+) {
+    VoxCard(Modifier.fillMaxWidth()) {
+        VoxLabel(stringResource(R.string.epub_mode_label))
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ModeChoice(
+                title = stringResource(R.string.epub_mode_bilingual),
+                description = stringResource(R.string.epub_mode_bilingual_desc),
+                selected = mode == EpubOutputMode.BILINGUAL,
+                enabled = enabled,
+                tag = "vnmt.epub.mode.bilingual",
+                onClick = { onSelectMode(EpubOutputMode.BILINGUAL) },
+            )
+            ModeChoice(
+                title = stringResource(R.string.epub_mode_translation_only),
+                description = stringResource(R.string.epub_mode_translation_only_desc),
+                selected = mode == EpubOutputMode.TRANSLATION_ONLY,
+                enabled = enabled,
+                tag = "vnmt.epub.mode.translationOnly",
+                onClick = { onSelectMode(EpubOutputMode.TRANSLATION_ONLY) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RowScope.ModeChoice(
+    title: String,
+    description: String,
+    selected: Boolean,
+    enabled: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val c = LocalVox.current
+    val shape = RoundedCornerShape(VoxDimens.buttonRadius)
+    Column(
+        Modifier
+            .weight(1f)
+            .clip(shape)
+            .background(if (selected) c.stone else c.card)
+            .border(VoxDimens.hairline, if (selected) c.primaryText else c.line, shape)
+            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(10.dp)
+            .testTag(tag),
+    ) {
+        Text(
+            title,
+            style = VoxType.body,
+            color = if (selected) c.primaryText else c.ink,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(description, style = VoxType.caption, color = c.muted)
+    }
+}
+
+@Composable
+private fun EpubChaptersCard(
+    epub: EpubUiState,
+    enabled: Boolean,
+    onToggleChapter: (String) -> Unit,
+    onSelectAllChapters: (Boolean) -> Unit,
+) {
+    val c = LocalVox.current
+    val allSelectableSelected = epub.chapters.filter { it.blockCount > 0 }.all { it.selected }
+    VoxCard(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            VoxLabel(
+                text = stringResource(
+                    R.string.epub_chapters_label,
+                    epub.selectedChapterCount,
+                    epub.chapters.size,
+                    epub.selectedTotalBlocks,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            VoxCompactButton(
+                text = stringResource(if (allSelectableSelected) R.string.epub_clear_all else R.string.epub_select_all),
+                tag = "vnmt.epub.selectAll",
+                enabled = enabled,
+                onClick = { onSelectAllChapters(!allSelectableSelected) },
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        epub.chapters.forEachIndexed { idx, chapter ->
+            if (idx > 0) VoxDivider()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = enabled && chapter.blockCount > 0, onClick = { onToggleChapter(chapter.path) })
+                    .padding(vertical = 6.dp)
+                    .testTag("vnmt.epub.chapter.${chapter.index}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = chapter.selected,
+                    onCheckedChange = { onToggleChapter(chapter.path) },
+                    enabled = enabled && chapter.blockCount > 0,
+                )
+                Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = chapter.title.ifBlank {
+                            stringResource(R.string.epub_chapter_fallback, chapter.index + 1)
+                        },
+                        style = VoxType.body,
+                        color = c.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(R.string.epub_chapter_progress, chapter.completedBlocks, chapter.blockCount),
+                        style = VoxType.caption,
+                        color = c.muted,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpubActionsCard(
+    epub: EpubUiState,
+    modelReady: Boolean,
+    textBusy: Boolean,
+    onTranslateOrStop: () -> Unit,
+    onExport: () -> Unit,
+) {
+    val c = LocalVox.current
+    VoxCard(Modifier.fillMaxWidth()) {
+        val showProgress = epub.phase == EpubPhase.TRANSLATING || epub.completedBlocks > 0
+        if (showProgress) {
+            Text(
+                text = stringResource(R.string.epub_progress, epub.completedBlocks, epub.selectedTotalBlocks),
+                modifier = Modifier.testTag("vnmt.epub.status"),
+                style = VoxType.body,
+                color = c.ink,
+            )
+            if (epub.activePreview.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = epub.activePreview,
+                    modifier = Modifier.testTag("vnmt.epub.preview"),
+                    style = VoxType.caption,
+                    color = c.muted,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        if (epub.stopped && epub.phase != EpubPhase.TRANSLATING) {
+            Text(stringResource(R.string.epub_status_stopped), style = VoxType.caption, color = c.muted)
+            Spacer(Modifier.height(6.dp))
+        }
+        if (epub.truncated) {
+            Text(stringResource(R.string.epub_status_truncated), style = VoxType.caption, color = c.error)
+            Spacer(Modifier.height(6.dp))
+        }
+        if (epub.failedBlocks > 0) {
+            Text(
+                stringResource(R.string.epub_status_failed_count, epub.failedBlocks),
+                style = VoxType.caption,
+                color = c.error,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+
+        val stats = epub.exportStats
+        if (stats != null) {
+            val summaryText = if (epub.exportWarningCount > 0) {
+                stringResource(
+                    R.string.epub_export_success_with_warnings,
+                    epub.exportedFileName ?: "",
+                    stats.translatedBlocksApplied,
+                    epub.exportWarningCount,
+                )
+            } else {
+                stringResource(
+                    R.string.epub_export_success,
+                    epub.exportedFileName ?: "",
+                    stats.translatedBlocksApplied,
+                    stats.chaptersModified,
+                )
+            }
+            Text(
+                text = summaryText,
+                modifier = Modifier.testTag("vnmt.epub.exportSummary"),
+                style = VoxType.body,
+                color = c.primaryText,
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+
+        val isTranslating = epub.phase == EpubPhase.TRANSLATING
+        VoxPrimaryButton(
+            text = stringResource(if (isTranslating) R.string.epub_stop else R.string.epub_translate),
+            tag = "vnmt.epub.translate",
+            enabled = if (isTranslating) true else (modelReady && !textBusy && epub.canTranslate),
+            onClick = onTranslateOrStop,
+        )
+
+        Spacer(Modifier.height(10.dp))
+        val isExporting = epub.phase == EpubPhase.EXPORTING
+        VoxSecondaryButton(
+            text = stringResource(if (isExporting) R.string.epub_exporting else R.string.epub_export),
+            tag = "vnmt.epub.export",
+            modifier = Modifier.fillMaxWidth(),
+            enabled = epub.canExport,
+            onClick = onExport,
+        )
+    }
+}

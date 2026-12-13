@@ -95,6 +95,7 @@ fun HomeScreen(
     onAbout: () -> Unit,
     onImport: () -> Unit,
     onRetry: () -> Unit,
+    onOpenEpub: () -> Unit = {},
 ) {
     val c = LocalVox.current
     val ready = model is ModelState.Ready
@@ -108,7 +109,7 @@ fun HomeScreen(
                 .then(if (scrolling) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(horizontal = VoxDimens.pageHorizontal, vertical = VoxDimens.pageVertical),
         ) {
-            TopBar(dark, onToggleTheme, onAbout)
+            TopBar(dark, onToggleTheme, onAbout, onOpenEpub)
             if (heading) {
                 Spacer(Modifier.height(4.dp))
                 Text(stringResource(R.string.home_title), style = VoxType.title, color = c.ink)
@@ -141,7 +142,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun TopBar(dark: Boolean, onToggleTheme: () -> Unit, onAbout: () -> Unit) {
+private fun TopBar(dark: Boolean, onToggleTheme: () -> Unit, onAbout: () -> Unit, onOpenEpub: () -> Unit) {
     val c = LocalVox.current
     Row(
         Modifier
@@ -155,6 +156,11 @@ private fun TopBar(dark: Boolean, onToggleTheme: () -> Unit, onAbout: () -> Unit
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.wordmark), style = VoxType.wordmark, color = c.ink, maxLines = 1)
         }
+        VoxCompactButton(
+            text = stringResource(R.string.epub_nav),
+            tag = "vnmt.epub",
+            onClick = onOpenEpub,
+        )
         VoxIconButton(
             painterResource(if (dark) R.drawable.ic_light_mode else R.drawable.ic_dark_mode),
             stringResource(if (dark) R.string.theme_light else R.string.theme_dark),

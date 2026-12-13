@@ -2,6 +2,7 @@ package ai.voxnexus.mt.demo.ui
 
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.VnmtApp
+import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.document.LanguagePair as DocumentLanguagePair
 import ai.voxnexus.mt.demo.document.TranslationDocument
 import ai.voxnexus.mt.demo.document.adapter.AdaptedDocument
@@ -14,6 +15,9 @@ import ai.voxnexus.mt.demo.engine.EngineRepository
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.engine.Translation
 import ai.voxnexus.mt.demo.engine.Translator
+import ai.voxnexus.mt.demo.epub.AndroidEpubExporter
+import ai.voxnexus.mt.demo.epub.AndroidEpubIntake
+import ai.voxnexus.mt.demo.translation.SequentialDocumentTranslator
 import android.app.Application
 import android.content.Context
 import android.net.Uri
@@ -34,6 +38,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class UiState(
     val pair: LanguagePair,
@@ -60,8 +65,22 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
     private val textTranslationCoordinator = TextTranslationCoordinator(textInputAdapter, textOutputAdapter)
     private var retainedTextResult: Pair<TranslationDocument, TextTranslationResult>? = null
 
+    private val epubIntake = AndroidEpubIntake(app)
+    private val epubExporter = AndroidEpubExporter(app)
+    private var epubIoCancel = AtomicBoolean(false)
+    private val epubController = EpubSessionController(
+        scope = viewModelScope,
+        pairProvider = { _ui.value.pair },
+        translatorFactory = {
+            val ready = engine.state.value as? ModelState.Ready ?: return@EpubSessionController null
+            SequentialDocumentTranslator(ready.provider)
+        },
+        workspaceCleaner = { epubIntake.deleteWorkspace(it) },
+    )
+
     val model: StateFlow<ModelState> = engine.state
     val importErrors: SharedFlow<Throwable> = engine.importErrors
+    val epubUi: StateFlow<EpubUiState> = epubController.state
 
     private val _ui = MutableStateFlow(
         UiState(
@@ -100,14 +119,14 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
     }
 
     fun clearInput() {
-        if (_ui.value.busy) return
+        if (_ui.value.busy || epubUi.value.busy) return
         setInput("")
         _ui.update { it.copy(output = "", result = null, error = null, outputLanguage = null) }
         discardRetainedTextResult()
     }
 
     fun swap() {
-        if (_ui.value.busy || !_ui.value.pair.canSwap) return
+        if (_ui.value.busy || epubUi.value.busy || !_ui.value.pair.canSwap) return
         // the translation becomes the new input, like a conversation turning around
         val s = _ui.value
         if (s.output.isNotBlank() && s.error == null) setInput(s.output)
@@ -117,7 +136,7 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
     }
 
     fun pick(side: LanguagePair.Side, code: String) {
-        if (_ui.value.busy) return
+        if (_ui.value.busy || epubUi.value.busy) return
         val updatedPair = _ui.value.pair.pick(side, code)
         if (updatedPair != _ui.value.pair) discardRetainedTextResult()
         _ui.update { it.copy(pair = updatedPair) }
@@ -135,9 +154,58 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
 
     fun importModel(uri: Uri) {
         if (_ui.value.running) translator?.cancel()
+        cancelEpub()
         engine.import(uri)
     }
 
+    fun importEpub(uri: Uri) {
+        if (_ui.value.busy || epubUi.value.busy) return
+        val cancelFlag = AtomicBoolean(false)
+        epubIoCancel = cancelFlag
+        epubController.importBook { onProgress, _ ->
+            epubIntake.importUri(uri, onProgress, cancelFlag)
+        }
+    }
+
+    fun exportEpub(destinationUri: Uri) {
+        if (_ui.value.busy || !epubUi.value.canExport) return
+        val cancelFlag = AtomicBoolean(false)
+        epubIoCancel = cancelFlag
+        epubController.exportBook { book, records, options, _ ->
+            epubExporter.exportToUri(
+                workspace = book.workspace,
+                document = book.document,
+                reconstruction = book.reconstruction,
+                records = records,
+                destinationUri = destinationUri,
+                options = options,
+                cancelled = cancelFlag,
+            )
+        }
+    }
+
+    fun setEpubOutputMode(mode: EpubOutputMode) = epubController.setOutputMode(mode)
+
+    fun toggleEpubChapter(chapterPath: String) = epubController.toggleChapter(chapterPath)
+
+    fun selectAllEpubChapters(selected: Boolean) = epubController.selectAllChapters(selected)
+
+    fun translateOrStopEpub() {
+        if (_ui.value.running && epubUi.value.phase != EpubPhase.TRANSLATING) return
+        epubController.translateOrStop()
+    }
+
+    fun cancelEpub() {
+        epubIoCancel.set(true)
+        epubController.cancelCurrentOperation()
+    }
+
+    fun clearEpub() {
+        epubIoCancel.set(true)
+        epubController.clearBook()
+    }
+
+    fun suggestedEpubExportFileName(): String = epubController.suggestedExportFileName()
 
     /** Translate, or stop the running translation. */
     fun translateOrStop() {
@@ -150,7 +218,7 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
 
     private fun translate() {
         val s = _ui.value
-        if (s.input.isBlank() || translator == null) return
+        if (s.input.isBlank() || translator == null || epubUi.value.busy) return
         job = viewModelScope.launch { run(s.input, s.pair, cancelAfterMs = null) }
     }
 
@@ -249,6 +317,8 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
 
     override fun onCleared() {
         translator?.cancel()
+        epubIoCancel.set(true)
+        epubController.clearBook()
         discardRetainedTextResult()
     }
 

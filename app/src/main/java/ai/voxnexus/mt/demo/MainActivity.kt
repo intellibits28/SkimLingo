@@ -8,6 +8,7 @@ import ai.voxnexus.mt.demo.ui.Messages
 import ai.voxnexus.mt.demo.ui.TranslateViewModel
 import ai.voxnexus.mt.demo.ui.UiText
 import ai.voxnexus.mt.demo.ui.screens.AboutScreen
+import ai.voxnexus.mt.demo.ui.screens.EpubScreen
 import ai.voxnexus.mt.demo.ui.screens.HomeScreen
 import ai.voxnexus.mt.demo.ui.screens.LanguagePickerScreen
 import ai.voxnexus.mt.demo.ui.screens.LicensesScreen
@@ -82,19 +83,46 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun App(dark: Boolean) {
         val ui by vm.ui.collectAsStateWithLifecycle()
+        val epubUi by vm.epubUi.collectAsStateWithLifecycle()
         val model by vm.model.collectAsStateWithLifecycle()
         var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+        var languagePickerReturn by rememberSaveable { mutableStateOf(Screen.HOME) }
         BackHandler(enabled = screen != Screen.HOME) {
-            screen = if (screen == Screen.LICENSES) Screen.ABOUT else Screen.HOME
+            screen = when (screen) {
+                Screen.LICENSES -> Screen.ABOUT
+                Screen.PICK_SOURCE, Screen.PICK_TARGET -> languagePickerReturn
+                else -> Screen.HOME
+            }
         }
 
         val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 vm.importModel(uri)
-                screen = Screen.HOME
             }
         }
         val pickModel = { importer.launch(arrayOf("application/octet-stream", "*/*")) }
+
+        val epubOpener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                vm.importEpub(uri)
+                screen = Screen.EPUB
+            }
+        }
+        val openEpub = {
+            epubOpener.launch(arrayOf("application/epub+zip", "application/octet-stream", "*/*"))
+        }
+
+        val epubCreator = rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("application/epub+zip"),
+        ) { uri ->
+            if (uri != null) {
+                vm.exportEpub(uri)
+            }
+        }
+        val exportEpub = {
+            epubCreator.launch(vm.suggestedEpubExportFileName())
+        }
+
         val importFailed = getString(R.string.error_import)
         LaunchedEffect(Unit) {
             vm.importErrors.collect { e ->
@@ -120,13 +148,54 @@ class MainActivity : ComponentActivity() {
                     onPaste = { clipboardText()?.let { vm.setInput(ui.input + it) } },
                     onCopy = { copy(ui.output) },
                     onSwap = vm::swap,
-                    onPickSource = { if (model is ModelState.Ready && !ui.running) screen = Screen.PICK_SOURCE },
-                    onPickTarget = { if (model is ModelState.Ready && !ui.running) screen = Screen.PICK_TARGET },
+                    onPickSource = {
+                        if (model is ModelState.Ready && !ui.busy && !epubUi.busy) {
+                            languagePickerReturn = Screen.HOME
+                            screen = Screen.PICK_SOURCE
+                        }
+                    },
+                    onPickTarget = {
+                        if (model is ModelState.Ready && !ui.busy && !epubUi.busy) {
+                            languagePickerReturn = Screen.HOME
+                            screen = Screen.PICK_TARGET
+                        }
+                    },
                     onTranslate = vm::translateOrStop,
                     onToggleTheme = { vm.toggleTheme() },
                     onAbout = { screen = Screen.ABOUT },
                     onImport = pickModel,
                     onRetry = vm::retryModel,
+                    onOpenEpub = { screen = Screen.EPUB },
+                )
+                Screen.EPUB -> EpubScreen(
+                    epub = epubUi,
+                    pair = ui.pair,
+                    model = model,
+                    textBusy = ui.busy,
+                    onBack = { screen = Screen.HOME },
+                    onPickSource = {
+                        if (model is ModelState.Ready && !ui.busy && !epubUi.busy) {
+                            languagePickerReturn = Screen.EPUB
+                            screen = Screen.PICK_SOURCE
+                        }
+                    },
+                    onPickTarget = {
+                        if (model is ModelState.Ready && !ui.busy && !epubUi.busy) {
+                            languagePickerReturn = Screen.EPUB
+                            screen = Screen.PICK_TARGET
+                        }
+                    },
+                    onSwap = vm::swap,
+                    onOpenEpub = openEpub,
+                    onClearBook = vm::clearEpub,
+                    onCancelOperation = vm::cancelEpub,
+                    onSelectMode = vm::setEpubOutputMode,
+                    onToggleChapter = vm::toggleEpubChapter,
+                    onSelectAllChapters = vm::selectAllEpubChapters,
+                    onTranslateOrStop = vm::translateOrStopEpub,
+                    onExport = exportEpub,
+                    onImportModel = pickModel,
+                    onRetryModel = vm::retryModel,
                 )
                 Screen.PICK_SOURCE, Screen.PICK_TARGET -> {
                     val side = if (screen == Screen.PICK_SOURCE) Side.SOURCE else Side.TARGET
@@ -135,8 +204,8 @@ class MainActivity : ComponentActivity() {
                         languages = LanguagePair.choices(side, (model as? ModelState.Ready)?.info?.languages.orEmpty()),
                         selected = if (side == Side.SOURCE) ui.pair.source else ui.pair.target,
                         other = if (side == Side.SOURCE) ui.pair.target else ui.pair.source,
-                        onPick = { vm.pick(side, it); screen = Screen.HOME },
-                        onBack = { screen = Screen.HOME },
+                        onPick = { vm.pick(side, it); screen = languagePickerReturn },
+                        onBack = { screen = languagePickerReturn },
                     )
                 }
                 Screen.ABOUT -> AboutScreen(
@@ -171,7 +240,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private enum class Screen { HOME, PICK_SOURCE, PICK_TARGET, ABOUT, LICENSES }
+    private enum class Screen { HOME, EPUB, PICK_SOURCE, PICK_TARGET, ABOUT, LICENSES }
 
     companion object {
         const val EXTRA_CASES = "vnmt.cases"

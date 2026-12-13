@@ -103,4 +103,61 @@
     <string name="licenses_intro">Software included in this app and the licenses it is used under. Tap an entry to read the license.</string>
     <string name="about_motto">Translation that stays with you.</string>
 
+    <string name="epub_nav">EPUB</string>
+    <string name="epub_title">EPUB translation</string>
+    <string name="epub_open">Open EPUB</string>
+    <string name="epub_open_another">Open another EPUB</string>
+    <string name="epub_clear">Close book</string>
+    <string name="epub_cancel">Cancel</string>
+    <string name="epub_importing">Validating EPUB\u2026 %1$d%%</string>
+    <string name="epub_empty_title">Translate reflowable EPUBs offline</string>
+    <string name="epub_empty_subtitle">Pick a DRM-free reflowable .epub file from your device. Your book stays in private app storage until you export it.</string>
+    <string name="epub_book_summary">%1$s \u00b7 %2$d chapters \u00b7 %3$d blocks</string>
+    <string name="epub_mode_label">Export mode</string>
+    <string name="epub_mode_bilingual">Bilingual</string>
+    <string name="epub_mode_bilingual_desc">Keep original text and add translated blocks below.</string>
+    <string name="epub_mode_translation_only">Translation only</string>
+    <string name="epub_mode_translation_only_desc">Replace source text with the translated text.</string>
+    <string name="epub_chapters_label">Chapters (%1$d/%2$d selected \u00b7 %3$d blocks)</string>
+    <string name="epub_select_all">Select all</string>
+    <string name="epub_clear_all">Clear all</string>
+    <string name="epub_chapter_fallback">Chapter %1$d</string>
+    <string name="epub_chapter_progress">%1$d/%2$d blocks</string>
+    <string name="epub_translate">Translate book</string>
+    <string name="epub_stop">Stop translation</string>
+    <string name="epub_export">Export EPUB</string>
+    <string name="epub_exporting">Exporting EPUB\u2026</string>
+    <string name="epub_progress">Translated %1$d of %2$d blocks</string>
+    <string name="epub_status_stopped">Translation stopped; completed blocks are kept for export.</string>
+    <string name="epub_status_truncated">Some blocks hit the output token limit; incomplete blocks kept original text.</string>
+    <string name="epub_status_failed_count">%1$d block(s) kept original text after translation or placeholder errors.</string>
+    <string name="epub_export_success">Exported %1$s (%2$d translated block(s), %3$d chapters updated).</string>
+    <string name="epub_export_success_with_warnings">Exported %1$s (%2$d translated, %3$d fallback/kept original warnings).</string>
+    <string name="epub_no_model_hint">Import a GGUF translation model to translate selected chapters.</string>
+
+    <string name="error_output_truncated">Translation stopped because the output limit was reached.</string>
+    <string name="error_placeholder_mismatch">Inline link or formatting placeholders could not be preserved accurately.</string>
+    <string name="error_cancelled">Translation was cancelled.</string>
+    <string name="error_internal">An internal translation error occurred.</string>
+
+    <string name="epub_error_not_zip">The selected file is not a valid ZIP or EPUB archive.</string>
+    <string name="epub_error_corrupt">The EPUB archive structure is corrupt or incomplete.</string>
+    <string name="epub_error_too_large">The EPUB archive exceeds the 50 MB size limit.</string>
+    <string name="epub_error_uncompressed_limit">The unpacked EPUB content exceeds the 150 MB safety limit.</string>
+    <string name="epub_error_entry_size">An entry inside the EPUB exceeds the allowed file size limit.</string>
+    <string name="epub_error_entry_count">The EPUB contains too many archive entries (limit: 2,000).</string>
+    <string name="epub_error_ratio">The EPUB failed compression-ratio safety checks.</string>
+    <string name="epub_error_storage">Not enough free storage space to process or export this EPUB safely.</string>
+    <string name="epub_error_unsafe_path">The EPUB contains an unsafe or path-traversal entry path.</string>
+    <string name="epub_error_duplicate_path">The EPUB contains duplicate normalized archive paths.</string>
+    <string name="epub_error_drm">Encrypted or DRM-protected EPUBs are not supported.</string>
+    <string name="epub_error_missing_container">The EPUB is missing META-INF/container.xml.</string>
+    <string name="epub_error_missing_opf">The EPUB package (.opf) file is missing.</string>
+    <string name="epub_error_unsafe_xml">The EPUB contains unsafe XML entities or disallowed DTD declarations.</string>
+    <string name="epub_error_malformed_xml">An XML or XHTML document inside the EPUB is malformed.</string>
+    <string name="epub_error_fixed_layout">Fixed-layout (pre-paginated) EPUBs are not supported yet.</string>
+    <string name="epub_error_empty_spine">The EPUB has no readable chapters in its spine.</string>
+    <string name="epub_error_cancelled">The EPUB operation was cancelled.</string>
+    <string name="epub_error_io">Could not read or write the EPUB file.</string>
+
 </resources>
