@@ -23,6 +23,7 @@ private class TextAdapterFakeBackend(
 ) : TranslationBackend {
     override val languages = listOf("en", "zh-Hans", "ja", "my")
     var onCall: (String) -> Unit = {}
+    var afterFullOutput: (String) -> Unit = {}
 
     override fun translate(text: String, source: String, target: String, listener: PartialListener?): NativeResult {
         onCall(text)
@@ -36,6 +37,7 @@ private class TextAdapterFakeBackend(
                     1.0, 2.0, 3.0, 4.0)
             }
         }
+        afterFullOutput(text)
         return NativeResult(result, text.length, result.length, text == truncateOn, false,
             1.0, 2.0, 3.0, 4.0)
     }
@@ -101,7 +103,7 @@ class TextTranslationCoordinatorTest {
     }
 
     @Test
-    fun cancellationBeforeAnInteriorBlankLineDoesNotInventASeparator() = runTest {
+    fun cancellationDuringFirstLinePartialKeepsAcceptedTextWithoutASeparator() = runTest {
         val backend = TextAdapterFakeBackend()
         val translator = translator(backend)
         backend.onCall = { text -> if (text == "first") translator.cancel() }
@@ -110,7 +112,25 @@ class TextTranslationCoordinatorTest {
         val adapted = input.adapt("first\n\nlast")
         val result = coordinator(input, TextOutputAdapter(sessions)).translate(adapted, translator, pair)
         assertTrue(result.translation.cancelled)
+        assertEquals("F", result.translation.text)
+        assertEquals(BlockStatus.CANCELLED, result.records.single().status)
+        assertTrue(result.outputAdapterMatchedLegacy)
+        input.release(adapted)
+    }
+
+    @Test
+    fun cancellationAfterFirstLineBeforeInteriorBlankDoesNotInventASeparator() = runTest {
+        val backend = TextAdapterFakeBackend()
+        val translator = translator(backend)
+        backend.afterFullOutput = { text -> if (text == "first") translator.cancel() }
+        val sessions = TextAdapterSessions()
+        val input = TextInputAdapter(sessions)
+        val adapted = input.adapt("first\n\nlast")
+        val result = coordinator(input, TextOutputAdapter(sessions)).translate(adapted, translator, pair)
+
+        assertTrue(result.translation.cancelled)
         assertEquals("FIRST", result.translation.text)
+        assertEquals(listOf(BlockStatus.COMPLETED), result.records.map { it.status })
         assertTrue(result.outputAdapterMatchedLegacy)
         input.release(adapted)
     }

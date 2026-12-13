@@ -1,6 +1,7 @@
 package ai.voxnexus.mt.demo.document.text
 
 import ai.voxnexus.mt.demo.document.BlockId
+import ai.voxnexus.mt.demo.document.BlockStructure
 import ai.voxnexus.mt.demo.document.BlockStatus
 import ai.voxnexus.mt.demo.document.ContentBlock
 import ai.voxnexus.mt.demo.document.ContentKind

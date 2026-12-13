@@ -2,6 +2,7 @@ package ai.voxnexus.mt.demo.document.text
 
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.TranslationDocument
+import ai.voxnexus.mt.demo.document.adapter.AdaptedDocument
 import ai.voxnexus.mt.demo.document.adapter.AdapterSessionRef
 import java.util.UUID
 
