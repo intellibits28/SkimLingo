@@ -148,6 +148,27 @@ class SequentialDocumentTranslator(
         val blockMetrics = MetricsAccumulator(blockStart, clock)
         val wholeText = block.sourceText.trim()
 
+        val plainBudget = options.maxPlainBlockChunkChars
+        if (plainBudget != null &&
+            wholeText.length > plainBudget &&
+            TextSegmenter.isPlainChunkableText(wholeText, block.expectedPlaceholders)
+        ) {
+            val proactiveChunks = TextSegmenter.plainBlockChunks(wholeText, pair.source, plainBudget)
+            if (proactiveChunks.size > 1) {
+                return translateSegmentsSequentially(
+                    document = document,
+                    block = block,
+                    segments = proactiveChunks,
+                    pair = pair,
+                    stop = stop,
+                    blockMetrics = blockMetrics,
+                    runMetrics = runMetrics,
+                    stopEarlyOnTruncated = true,
+                    onPartialText = onPartialText,
+                )
+            }
+        }
+
         val wholeCallStart = clock()
         val wholeResult = provider.translate(TranslationRequest(wholeText, pair)) { partial ->
             onPartialText(block.id, partial.text)
@@ -254,6 +275,30 @@ class SequentialDocumentTranslator(
             )
         }
 
+        return translateSegmentsSequentially(
+            document = document,
+            block = block,
+            segments = segments,
+            pair = pair,
+            stop = stop,
+            blockMetrics = blockMetrics,
+            runMetrics = runMetrics,
+            stopEarlyOnTruncated = false,
+            onPartialText = onPartialText,
+        )
+    }
+
+    private suspend fun translateSegmentsSequentially(
+        document: TranslationDocument,
+        block: ContentBlock,
+        segments: List<String>,
+        pair: LanguagePair,
+        stop: AtomicBoolean,
+        blockMetrics: MetricsAccumulator,
+        runMetrics: MetricsAccumulator,
+        stopEarlyOnTruncated: Boolean,
+        onPartialText: (BlockId, String) -> Unit,
+    ): BlockOutcome {
         val joiner = TextSegmenter.joiner(pair.target)
         val assembledByKey = LinkedHashMap<SegmentKey, String>(segments.size)
         val prefix = StringBuilder()
@@ -280,7 +325,10 @@ class SequentialDocumentTranslator(
                     runMetrics.add(segResult.metrics, segStart)
                     assembledByKey[key] = segResult.text
                     prefix.append(sep).append(segResult.text)
-                    if (segResult.truncated) anyTruncated = true
+                    if (segResult.truncated) {
+                        anyTruncated = true
+                        if (stopEarlyOnTruncated) break
+                    }
                 }
                 is ProviderResult.Cancelled -> {
                     blockMetrics.add(segResult.metrics, segStart)

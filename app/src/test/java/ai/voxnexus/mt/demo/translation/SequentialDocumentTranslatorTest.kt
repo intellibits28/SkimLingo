@@ -393,6 +393,135 @@ class SequentialDocumentTranslatorTest {
     }
 
     @Test
+    fun shortPlainBlockRemainsUnsplitWhenPlainBudgetConfigured() = runTest {
+        val doc = docOf("Short plain sentence. Still within budget.")
+        val provider = FakeOrchestratorProvider()
+        val result = SequentialDocumentTranslator(provider, clock = { 0L }).translate(
+            document = doc,
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(maxPlainBlockChunkChars = 240),
+        )
+
+        assertEquals(listOf("Short plain sentence. Still within budget."), provider.calls)
+        assertEquals(BlockStatus.COMPLETED, result.records.single().status)
+        assertEquals("SHORT PLAIN SENTENCE. STILL WITHIN BUDGET.", result.records.single().translatedText)
+    }
+
+    @Test
+    fun longPlainBlockSplitsAtSentenceBoundariesAndClauseLimitsAndReassemblesInOrder() = runTest {
+        val s1 = "First sentence ends cleanly."
+        val s2 = "Second sentence also fits!"
+        val s3 = "Did the third sentence stay within budget?"
+        val longBlock = "$s1 $s2 $s3"
+        val doc = docOf(longBlock)
+
+        val myProvider = FakeOrchestratorProvider()
+        val myResult = SequentialDocumentTranslator(myProvider, clock = { 0L }).translate(
+            document = doc,
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(maxPlainBlockChunkChars = 60),
+        )
+
+        assertEquals(listOf("$s1 $s2", s3), myProvider.calls)
+        assertTrue(myProvider.calls.all { it.length <= 60 })
+        assertEquals(1, myProvider.maxActiveCalls.get())
+        assertEquals(BlockStatus.COMPLETED, myResult.records.single().status)
+        assertEquals("${s1.uppercase()} ${s2.uppercase()}${s3.uppercase()}", myResult.records.single().translatedText)
+
+        val enProvider = FakeOrchestratorProvider()
+        val enResult = SequentialDocumentTranslator(enProvider, clock = { 0L }).translate(
+            document = doc,
+            pair = LanguagePair("en", "en"),
+            options = DocumentTranslationOptions(maxPlainBlockChunkChars = 60),
+        )
+        assertEquals("${s1.uppercase()} ${s2.uppercase()} ${s3.uppercase()}", enResult.records.single().translatedText)
+
+        val overlongSentence =
+            "Although the harbor wind kept blowing across the northern pier, every sailor checked the ropes carefully; nobody went ashore before dawn."
+        val clauseChunks = TextSegmenter.plainBlockChunks(overlongSentence, "en", maxChars = 65)
+        assertTrue(clauseChunks.size >= 2)
+        assertTrue(clauseChunks.all { it.isNotEmpty() && it.length <= 65 })
+    }
+
+    @Test
+    fun longBlockWithInlinePlaceholdersBypassesProactiveChunking() = runTest {
+        val longInline =
+            "First sentence stays intact. " +
+                "Here is XEM1X an emphasized link XEMEND1X followed by XA1X reference text XAEND1X that spans well past the plain budget."
+        val block = ContentBlock(
+            id = BlockId("b-inline"),
+            order = 0,
+            kind = ContentKind.PARAGRAPH,
+            sourceText = longInline,
+            sourceLocation = SourceLocation("ch1.xhtml#p[0]"),
+            structure = BlockStructure(Separation.PARAGRAPH, parentKey = "ch1", ordinalWithinParent = 0),
+            expectedPlaceholders = listOf("XEM1X", "XEMEND1X", "XA1X", "XAEND1X"),
+        )
+        val doc = TranslationDocument(
+            DocumentId("epub:inline"),
+            SourceRevision("epub-v1:1:inline"),
+            "epub",
+            listOf(block),
+        )
+
+        val provider = FakeOrchestratorProvider()
+        val result = SequentialDocumentTranslator(provider, clock = { 0L }).translate(
+            document = doc,
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(maxPlainBlockChunkChars = 50),
+        )
+
+        assertEquals(listOf(longInline), provider.calls)
+        assertEquals(BlockStatus.COMPLETED, result.records.single().status)
+    }
+
+    @Test
+    fun outputTruncatedChunkStopsCurrentBlockAndContinuesNextBlocksUnderContinuePolicy() = runTest {
+        val chunk1 = "Sentence one fits."
+        val chunk2 = "Sentence two truncates."
+        val chunk3 = "Sentence three skipped."
+        val doc = docOf("$chunk1 $chunk2 $chunk3", "Next chapter block.")
+
+        val provider = FakeOrchestratorProvider(truncateOn = chunk2)
+        val result = SequentialDocumentTranslator(provider, clock = { 0L }).translate(
+            document = doc,
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(
+                errorPolicy = BlockErrorPolicy.CONTINUE_NEXT_BLOCK,
+                maxPlainBlockChunkChars = 25,
+            ),
+        )
+
+        // Chunk 3 is not wasted after chunk 2 truncated; block 1 still completes!
+        assertEquals(listOf(chunk1, chunk2, "Next chapter block."), provider.calls)
+        assertTrue(result.truncated)
+        assertEquals(listOf(BlockStatus.FAILED, BlockStatus.COMPLETED), result.records.map { it.status })
+        assertEquals(TranslationFailureKind.OUTPUT_TRUNCATED, result.records[0].failure?.kind)
+        assertEquals("NEXT CHAPTER BLOCK.", result.records[1].translatedText)
+    }
+
+    @Test
+    fun cancellationMidPlainChunkStopsCleanlyAndMarksCancelled() = runTest {
+        val chunk1 = "First chunk."
+        val chunk2 = "Second chunk."
+        val doc = docOf("$chunk1 $chunk2", "Untouched block.")
+        val provider = FakeOrchestratorProvider()
+        val translator = SequentialDocumentTranslator(provider, clock = { 0L })
+        provider.afterFullCall = { text -> if (text == chunk1) translator.cancel() }
+
+        val result = translator.translate(
+            document = doc,
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(maxPlainBlockChunkChars = 15),
+        )
+
+        assertTrue(result.cancelled)
+        assertEquals(listOf(chunk1), provider.calls)
+        assertEquals(1, result.records.size)
+        assertEquals(BlockStatus.CANCELLED, result.records.single().status)
+    }
+
+    @Test
     fun stage3TranslationClassesHaveZeroForbiddenDependencies() {
         val classes = listOf(
             SequentialDocumentTranslator::class.java,

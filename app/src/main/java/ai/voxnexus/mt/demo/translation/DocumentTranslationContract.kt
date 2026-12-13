@@ -50,9 +50,13 @@ data class DocumentTranslationOptions(
     val errorPolicy: BlockErrorPolicy = BlockErrorPolicy.CONTINUE_NEXT_BLOCK,
     val executionMode: ExecutionMode = ExecutionMode.USER_VISIBLE_FOREGROUND,
     val maxFallbackChars: Int = DEFAULT_MAX_FALLBACK_CHARS,
+    val maxPlainBlockChunkChars: Int? = null,
 ) {
     init {
         require(maxFallbackChars > 0) { "maxFallbackChars must be positive" }
+        require(maxPlainBlockChunkChars == null || maxPlainBlockChunkChars > 0) {
+            "maxPlainBlockChunkChars must be positive"
+        }
     }
 
     /**
@@ -78,6 +82,13 @@ data class DocumentTranslationOptions(
 
     companion object {
         const val DEFAULT_MAX_FALLBACK_CHARS: Int = 200
+
+        /**
+         * Conservative character budget (240 chars) for proactive sentence chunking of long
+         * plain-text blocks. Token-dense target scripts such as Burmese expand significantly
+         * beyond Latin character counts inside a ~512-token output limit.
+         */
+        const val DEFAULT_PLAIN_BLOCK_CHAR_BUDGET: Int = 240
     }
 }
 

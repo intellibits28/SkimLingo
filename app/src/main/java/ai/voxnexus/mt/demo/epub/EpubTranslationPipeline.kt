@@ -40,6 +40,7 @@ class EpubTranslationPipeline(
         pair: LanguagePair,
         selectedChapterPaths: Set<String>? = null,
         existingRecords: Map<BlockId, TranslationRecord> = emptyMap(),
+        plainBlockCharBudget: Int = DEFAULT_PLAIN_BLOCK_CHAR_BUDGET,
         onProgress: (BlockProgress) -> Unit = {},
         onPartialText: (BlockId, String) -> Unit = { _, _ -> },
         onRecord: BlockRecordSink = BlockRecordSink {},
@@ -59,6 +60,7 @@ class EpubTranslationPipeline(
                 existingRecords = existingRecords,
                 errorPolicy = BlockErrorPolicy.CONTINUE_NEXT_BLOCK,
                 executionMode = ExecutionMode.USER_VISIBLE_FOREGROUND,
+                maxPlainBlockChunkChars = plainBlockCharBudget,
             ),
             onProgress = onProgress,
             onPartialText = onPartialText,
@@ -109,5 +111,12 @@ class EpubTranslationPipeline(
 
     companion object {
         private const val DEFAULT_FILE_STEM = "book"
+
+        /**
+         * Conservative plain-block character budget for EPUB prose (240 chars) so token-heavy
+         * target languages such as Burmese fit safely within the ~512-token output budget.
+         */
+        const val DEFAULT_PLAIN_BLOCK_CHAR_BUDGET: Int =
+            DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET
     }
 }
