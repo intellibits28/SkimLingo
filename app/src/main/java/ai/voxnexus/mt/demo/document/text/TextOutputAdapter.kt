@@ -27,7 +27,7 @@ class TextOutputAdapter(private val sessions: TextAdapterSessions) {
             require(record.sourceRevision == adapted.document.sourceRevision) {
                 "Translation record has a stale source revision"
             }
-            require(record.sourceHash == TextInputAdapter.sourceHash(block)) {
+            require(record.sourceHash == block.sourceHash && record.sourceHash == TextInputAdapter.sourceHash(block)) {
                 "Translation record source does not match its block"
             }
             require(record.pair == pair) { "Translation record language pair does not match this output" }

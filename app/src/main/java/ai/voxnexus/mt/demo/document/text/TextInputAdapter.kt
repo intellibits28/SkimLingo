@@ -14,6 +14,10 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
 
+/**
+ * Text input adapter (Decision 1 / Option 1A): 1 non-blank canonical line = 1 [ContentBlock]
+ * with sparse monotonic `order = ordinal`, while blank lines remain separator slots in [sessions].
+ */
 class TextInputAdapter(private val sessions: TextAdapterSessions) {
     fun adapt(input: String): AdaptedDocument {
         val canonical = canonicalize(input)
@@ -38,6 +42,7 @@ class TextInputAdapter(private val sessions: TextAdapterSessions) {
                 sourceText = line,
                 sourceLocation = SourceLocation("line:$ordinal"),
                 structure = BlockStructure(Separation.LINE, ordinalWithinParent = ordinal),
+                sourceHash = sourceHash(ordinal, line),
             )
         }
         val document = TranslationDocument(documentId, revision, FORMAT_ID, blocks)
@@ -68,8 +73,10 @@ class TextInputAdapter(private val sessions: TextAdapterSessions) {
 
         internal fun revisionDigest(revision: SourceRevision): String = revision.value.substringAfterLast(':')
 
-        internal fun sourceHash(block: ContentBlock): String {
-            val descriptor = "text-v1\u0000${block.order}\u0000${block.sourceText}"
+        internal fun sourceHash(block: ContentBlock): String = sourceHash(block.order, block.sourceText)
+
+        internal fun sourceHash(order: Int, sourceText: String): String {
+            val descriptor = "text-v1\u0000$order\u0000$sourceText"
             return sha256(descriptor.toByteArray(StandardCharsets.UTF_8))
         }
 

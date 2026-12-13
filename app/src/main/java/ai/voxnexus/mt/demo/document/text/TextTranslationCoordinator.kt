@@ -3,7 +3,8 @@ package ai.voxnexus.mt.demo.document.text
 import ai.voxnexus.mt.demo.document.BlockStatus
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.LanguagePair
-import ai.voxnexus.mt.demo.document.TranslationError
+import ai.voxnexus.mt.demo.document.TranslationFailure
+import ai.voxnexus.mt.demo.document.TranslationFailureKind
 import ai.voxnexus.mt.demo.document.TranslationRecord
 import ai.voxnexus.mt.demo.document.adapter.AdaptedDocument
 import ai.voxnexus.mt.demo.engine.LineTranslationOutcome
@@ -55,15 +56,27 @@ class TextTranslationCoordinator(
                 documentId = document.id,
                 blockId = block.id,
                 sourceRevision = document.sourceRevision,
-                sourceHash = TextInputAdapter.sourceHash(block),
+                sourceHash = block.sourceHash,
                 pair = pair,
                 status = status,
                 translatedText = lineResult.text,
-                error = when (lineResult.outcome) {
+                failure = when (lineResult.outcome) {
                     LineTranslationOutcome.COMPLETED -> null
-                    LineTranslationOutcome.INCOMPLETE -> TranslationError("incomplete_output")
-                    LineTranslationOutcome.CANCELLED -> TranslationError("cancelled")
-                    LineTranslationOutcome.FAILED -> TranslationError("translation_failed")
+                    LineTranslationOutcome.INCOMPLETE -> TranslationFailure(
+                        kind = TranslationFailureKind.OUTPUT_TRUNCATED,
+                        retryable = false,
+                        detail = "incomplete_output",
+                    )
+                    LineTranslationOutcome.CANCELLED -> TranslationFailure(
+                        kind = TranslationFailureKind.CANCELLED,
+                        retryable = true,
+                        detail = "cancelled",
+                    )
+                    LineTranslationOutcome.FAILED -> TranslationFailure(
+                        kind = TranslationFailureKind.INFERENCE_ERROR,
+                        retryable = true,
+                        detail = "translation_failed",
+                    )
                 },
             )
         }
