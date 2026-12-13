@@ -2,6 +2,14 @@ package ai.voxnexus.mt.demo.ui
 
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.VnmtApp
+import ai.voxnexus.mt.demo.document.LanguagePair as DocumentLanguagePair
+import ai.voxnexus.mt.demo.document.TranslationDocument
+import ai.voxnexus.mt.demo.document.adapter.AdaptedDocument
+import ai.voxnexus.mt.demo.document.text.TextAdapterSessions
+import ai.voxnexus.mt.demo.document.text.TextInputAdapter
+import ai.voxnexus.mt.demo.document.text.TextOutputAdapter
+import ai.voxnexus.mt.demo.document.text.TextTranslationCoordinator
+import ai.voxnexus.mt.demo.document.text.TextTranslationResult
 import ai.voxnexus.mt.demo.engine.EngineRepository
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.engine.Translation
@@ -46,6 +54,11 @@ data class UiState(
 class TranslateViewModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     private val engine: EngineRepository = (app as VnmtApp).engine
     private val prefs = app.getSharedPreferences("vnmt", Context.MODE_PRIVATE)
+    private val textAdapterSessions = TextAdapterSessions()
+    private val textInputAdapter = TextInputAdapter(textAdapterSessions)
+    private val textOutputAdapter = TextOutputAdapter(textAdapterSessions)
+    private val textTranslationCoordinator = TextTranslationCoordinator(textInputAdapter, textOutputAdapter)
+    private var retainedTextResult: Pair<TranslationDocument, TextTranslationResult>? = null
 
     val model: StateFlow<ModelState> = engine.state
     val importErrors: SharedFlow<Throwable> = engine.importErrors
@@ -81,6 +94,7 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
 
     fun setInput(text: String) {
         val t = text.take(MAX_INPUT_CHARS)
+        if (t != _ui.value.input) discardRetainedTextResult()
         saved[KEY_INPUT] = t
         _ui.update { it.copy(input = t) }
     }
@@ -89,6 +103,7 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
         if (_ui.value.busy) return
         setInput("")
         _ui.update { it.copy(output = "", result = null, error = null, outputLanguage = null) }
+        discardRetainedTextResult()
     }
 
     fun swap() {
@@ -97,12 +112,15 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
         val s = _ui.value
         if (s.output.isNotBlank() && s.error == null) setInput(s.output)
         _ui.update { it.copy(pair = it.pair.swapped(), output = "", result = null, outputLanguage = null, error = null) }
+        discardRetainedTextResult()
         savePair()
     }
 
     fun pick(side: LanguagePair.Side, code: String) {
         if (_ui.value.busy) return
-        _ui.update { it.copy(pair = it.pair.pick(side, code)) }
+        val updatedPair = _ui.value.pair.pick(side, code)
+        if (updatedPair != _ui.value.pair) discardRetainedTextResult()
+        _ui.update { it.copy(pair = updatedPair) }
         savePair()
     }
 
@@ -139,10 +157,24 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
     /** Runs one translation through the same path as the Translate button and shows it. */
     private suspend fun run(text: String, pair: LanguagePair, cancelAfterMs: Long?): Translation? {
         val tr = translator ?: return null
+        discardRetainedTextResult()
         _ui.update { it.copy(running = true, output = "", outputLanguage = pair.target, result = null, error = null) }
         val canceller = cancelAfterMs?.let { ms -> viewModelScope.launch { delay(ms); tr.cancel() } }
+        var adapted: AdaptedDocument? = null
         return try {
-            val r = tr.translate(text.trim(), pair.source, pair.target) { partial -> _ui.update { it.copy(output = partial) } }
+            val currentAdapted = textInputAdapter.adapt(text)
+            adapted = currentAdapted
+            val result = textTranslationCoordinator.translate(
+                currentAdapted,
+                tr,
+                DocumentLanguagePair(pair.source, pair.target),
+            ) { partial -> _ui.update { it.copy(output = partial) } }
+            // Keep source blocks and block-keyed results for future comparison; the adapter session is released below.
+            retainedTextResult = currentAdapted.document to result
+            if (!result.outputAdapterMatchedLegacy) {
+                Log.e(EngineRepository.LOG_TAG, "Text adapter reconstruction diverged; legacy output retained")
+            }
+            val r = result.translation
             val error = r.failure?.let { Messages.translation(it) }
             _ui.update { it.copy(output = r.text, result = r.takeIf { error == null }, error = error, running = false) }
             r
@@ -154,6 +186,7 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
             _ui.update { it.copy(error = Messages.translation(e), running = false) }
             null
         } finally {
+            adapted?.let(textInputAdapter::release)
             canceller?.cancel()
         }
     }
@@ -210,8 +243,13 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
         prefs.edit { putString(KEY_SOURCE, p.source).putString(KEY_TARGET, p.target) }
     }
 
+    private fun discardRetainedTextResult() {
+        retainedTextResult = null
+    }
+
     override fun onCleared() {
         translator?.cancel()
+        discardRetainedTextResult()
     }
 
     private companion object {

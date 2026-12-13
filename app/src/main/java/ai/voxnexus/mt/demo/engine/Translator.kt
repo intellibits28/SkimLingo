@@ -25,6 +25,16 @@ data class Translation(
     val tokensPerSecond: Double get() = if (decodeMs > 0) outputTokens * 1000.0 / decodeMs else 0.0
 }
 
+/** Per-source-line outcome exposed only to the Stage 1A text compatibility bridge. */
+internal enum class LineTranslationOutcome { COMPLETED, INCOMPLETE, FAILED, CANCELLED }
+
+internal data class LineTranslationResult(
+    val lineIndex: Int,
+    val text: String,
+    val outcome: LineTranslationOutcome,
+    val translatable: Boolean = true,
+)
+
 /**
  * Translates with one loaded model. Every engine call runs on [dispatcher], a single thread, so calls never
  * overlap; [cancel] may be called from any thread.
@@ -50,11 +60,20 @@ class Translator(
         source: String,
         target: String,
         onPartial: (String) -> Unit = {},
+    ): Translation = translateDetailed(text, source, target, onPartial) {}
+
+    /** Existing call shape and behavior remain unchanged; this adds source-line outcomes for the text adapter only. */
+    internal suspend fun translateDetailed(
+        text: String,
+        source: String,
+        target: String,
+        onPartial: (String) -> Unit = {},
+        onLineResult: (LineTranslationResult) -> Unit,
     ): Translation {
         val stop = AtomicBoolean(false)
         current.set(stop)
         try {
-            return withContext(dispatcher) { run(text, source, target, stop, onPartial) }
+            return withContext(dispatcher) { run(text, source, target, stop, onPartial, onLineResult) }
         } finally {
             current.compareAndSet(stop, null)
         }
@@ -75,9 +94,17 @@ class Translator(
         var decodeMs = 0.0
         var firstTokenMs = -1.0
         var truncated = false
+        var truncatedCalls = 0
     }
 
-    private fun run(text: String, source: String, target: String, stop: AtomicBoolean, onPartial: (String) -> Unit): Translation {
+    private fun run(
+        text: String,
+        source: String,
+        target: String,
+        stop: AtomicBoolean,
+        onPartial: (String) -> Unit,
+        onLineResult: (LineTranslationResult) -> Unit,
+    ): Translation {
         val t0 = clock()
         val totals = Totals()
         val lines = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
@@ -85,23 +112,34 @@ class Translator(
         var cancelled = false
         var failure: VoxNexusMtException? = null
 
-        for (line in lines) {
+        for ((lineIndex, line) in lines.withIndex()) {
             if (stop.get()) {
                 cancelled = true
                 break
             }
             if (line.isBlank()) {
                 done += ""
+                onLineResult(
+                    LineTranslationResult(lineIndex, "", LineTranslationOutcome.COMPLETED, translatable = false)
+                )
                 continue
             }
             val prefix = if (done.isEmpty()) "" else done.joinToString("\n") + "\n"
             val out = StringBuilder()
+            val truncatedBeforeLine = totals.truncatedCalls
             try {
                 cancelled = translateLine(line.trim(), source, target, stop, totals, t0, prefix, out, onPartial)
             } catch (e: VoxNexusMtException) {
                 failure = e
             }
             done += out.toString()
+            val outcome = when {
+                cancelled -> LineTranslationOutcome.CANCELLED
+                failure != null -> LineTranslationOutcome.FAILED
+                totals.truncatedCalls != truncatedBeforeLine -> LineTranslationOutcome.INCOMPLETE
+                else -> LineTranslationOutcome.COMPLETED
+            }
+            onLineResult(LineTranslationResult(lineIndex, out.toString(), outcome))
             if (cancelled || failure != null) break
         }
 
@@ -169,6 +207,7 @@ class Translator(
         totals.encodeMs += r.encodeMs
         totals.decodeMs += r.decodeMs
         totals.truncated = totals.truncated || r.truncated
+        if (r.truncated) totals.truncatedCalls++
         return r
     }
 
