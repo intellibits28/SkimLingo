@@ -1,0 +1,442 @@
+package ai.voxnexus.mt.demo.translation
+
+import ai.voxnexus.mt.demo.document.BlockId
+import ai.voxnexus.mt.demo.document.BlockStatus
+import ai.voxnexus.mt.demo.document.BlockStructure
+import ai.voxnexus.mt.demo.document.ContentBlock
+import ai.voxnexus.mt.demo.document.ContentKind
+import ai.voxnexus.mt.demo.document.DocumentId
+import ai.voxnexus.mt.demo.document.LanguagePair
+import ai.voxnexus.mt.demo.document.ProviderMetrics
+import ai.voxnexus.mt.demo.document.Separation
+import ai.voxnexus.mt.demo.document.SourceLocation
+import ai.voxnexus.mt.demo.document.SourceRevision
+import ai.voxnexus.mt.demo.document.TranslationDocument
+import ai.voxnexus.mt.demo.document.TranslationFailure
+import ai.voxnexus.mt.demo.document.TranslationFailureKind
+import ai.voxnexus.mt.demo.document.TranslationRecord
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.lang.reflect.ParameterizedType
+import java.lang.reflect.Type
+import java.lang.reflect.WildcardType
+import java.util.concurrent.atomic.AtomicInteger
+
+private class FakeOrchestratorProvider(
+    private val maxChars: Int = Int.MAX_VALUE,
+    private val failOn: String? = null,
+    private val truncateOn: String? = null,
+    private val delayPerCallMs: Long = 0L,
+    private val transform: (String) -> String = { it.uppercase() },
+) : TranslationProvider {
+    override val providerId: String = "fake-orchestrator"
+    override val supportedLanguages: List<String> = listOf("en", "my", "zh-Hans", "ja")
+
+    val calls = mutableListOf<String>()
+    var onCall: (String) -> Unit = {}
+    var afterFullCall: (String) -> Unit = {}
+    @Volatile private var cancelled = false
+    private val activeCalls = AtomicInteger(0)
+    val maxActiveCalls = AtomicInteger(0)
+
+    override suspend fun translate(
+        request: TranslationRequest,
+        onPartial: (PartialTranslation) -> Unit,
+    ): ProviderResult {
+        val cur = activeCalls.incrementAndGet()
+        maxActiveCalls.updateAndGet { maxOf(it, cur) }
+        try {
+            calls += request.text
+            onCall(request.text)
+            if (delayPerCallMs > 0L) delay(delayPerCallMs)
+
+            if (request.text == failOn) {
+                return ProviderResult.Failed(
+                    failure = TranslationFailure(TranslationFailureKind.INFERENCE_ERROR, retryable = true, detail = "boom"),
+                    partialText = "F",
+                    metrics = ProviderMetrics(wallMs = 2.0, inputTokens = request.text.length, outputTokens = 1, decodeMs = 2.0),
+                )
+            }
+            if (request.text.length > maxChars) {
+                return ProviderResult.Failed(
+                    failure = TranslationFailure(TranslationFailureKind.INPUT_TOO_LONG, retryable = true, detail = "too long"),
+                    metrics = ProviderMetrics(wallMs = 1.0),
+                )
+            }
+
+            val full = transform(request.text)
+            val truncated = request.text == truncateOn
+            val emitted = if (truncated) full.take(1) else full
+            for (i in 1..emitted.length) {
+                if (cancelled) {
+                    return ProviderResult.Cancelled(
+                        partialText = emitted.substring(0, i),
+                        metrics = ProviderMetrics(wallMs = 4.0, inputTokens = request.text.length, outputTokens = i, decodeMs = 4.0),
+                    )
+                }
+                if (request.streamPartials) {
+                    onPartial(PartialTranslation(emitted.substring(0, i)))
+                }
+            }
+            afterFullCall(request.text)
+            return ProviderResult.Completed(
+                text = emitted,
+                truncated = truncated,
+                metrics = ProviderMetrics(
+                    wallMs = 5.0,
+                    inputTokens = request.text.length,
+                    outputTokens = emitted.length,
+                    encodeMs = 1.0,
+                    firstTokenMs = 2.0,
+                    decodeMs = 10.0,
+                ),
+            )
+        } finally {
+            activeCalls.decrementAndGet()
+        }
+    }
+
+    override fun cancel() {
+        cancelled = true
+    }
+}
+
+class SequentialDocumentTranslatorTest {
+    private fun docOf(vararg texts: String): TranslationDocument {
+        val blocks = texts.mapIndexed { idx, text ->
+            ContentBlock(
+                id = BlockId("b$idx"),
+                order = idx * 2,
+                kind = ContentKind.PARAGRAPH,
+                sourceText = text,
+                sourceLocation = SourceLocation("ch1.xhtml#p[$idx]"),
+                structure = BlockStructure(Separation.PARAGRAPH, parentKey = "ch1", ordinalWithinParent = idx),
+            )
+        }
+        return TranslationDocument(
+            id = DocumentId("epub:doc1"),
+            sourceRevision = SourceRevision("epub-v1:128:rev1"),
+            sourceFormat = "epub",
+            blocks = blocks,
+        )
+    }
+
+    @Test
+    fun translatesWholeBlocksFirstInCanonicalOrderAndAggregatesMetrics() = runTest {
+        val doc = docOf("first", "second")
+        val provider = FakeOrchestratorProvider()
+        val translator = SequentialDocumentTranslator(provider, clock = { 0L })
+        val progressEvents = mutableListOf<BlockProgress>()
+        val emittedRecords = mutableListOf<TranslationRecord>()
+
+        val result = translator.translate(
+            document = doc,
+            pair = LanguagePair("en", "my"),
+            onProgress = { progressEvents += it },
+            onRecord = { emittedRecords += it },
+        )
+
+        assertEquals(listOf("first", "second"), provider.calls)
+        assertEquals(listOf(BlockId("b0"), BlockId("b1")), result.records.map { it.blockId })
+        assertEquals(listOf("FIRST", "SECOND"), result.records.map { it.translatedText })
+        assertTrue(result.records.all { it.status == BlockStatus.COMPLETED })
+        assertEquals(result.records, emittedRecords)
+        assertFalse(result.cancelled)
+        assertFalse(result.truncated)
+        assertNull(result.firstFailure)
+        assertEquals(11, result.aggregateMetrics.inputTokens)
+        assertEquals(11, result.aggregateMetrics.outputTokens)
+        assertEquals(2.0, result.aggregateMetrics.encodeMs!!, 0.0)
+        assertEquals(20.0, result.aggregateMetrics.decodeMs!!, 0.0)
+        assertEquals(2.0, result.aggregateMetrics.firstTokenMs!!, 0.0)
+        assertEquals(
+            listOf(
+                BlockProgress(0, 2, BlockId("b0")),
+                BlockProgress(1, 2, null),
+                BlockProgress(1, 2, BlockId("b1")),
+                BlockProgress(2, 2, null),
+            ),
+            progressEvents,
+        )
+    }
+
+    @Test
+    fun executesSegmentsSequentiallyWithZeroConcurrentProviderCalls() = runTest {
+        val doc = docOf("One two. Three four.", "Five six.")
+        val provider = FakeOrchestratorProvider(maxChars = 12, delayPerCallMs = 5L)
+        val translator = SequentialDocumentTranslator(provider, clock = { 0L })
+
+        val result = translator.translate(doc, LanguagePair("en", "en"))
+
+        assertEquals(1, provider.maxActiveCalls.get())
+        assertEquals(2, result.records.size)
+        assertEquals(listOf("ONE TWO. THREE FOUR.", "FIVE SIX."), result.records.map { it.translatedText })
+    }
+
+    @Test
+    fun splitsIntoSentencesAndChunksOnlyOnInputTooLongAndJoinsByTargetLanguage() = runTest {
+        val doc = docOf("One two. Three four.", "aaaa bbbb cccc dddd")
+
+        val myProvider = FakeOrchestratorProvider(maxChars = 12)
+        val myTranslator = SequentialDocumentTranslator(myProvider, clock = { 0L })
+        val myPartials = mutableListOf<Pair<BlockId, String>>()
+        val myResult = myTranslator.translate(
+            document = doc,
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(maxFallbackChars = 12),
+            onPartialText = { id, text -> myPartials += id to text },
+        )
+
+        assertEquals(
+            listOf(
+                "One two. Three four.",
+                "One two.",
+                "Three four.",
+                "aaaa bbbb cccc dddd",
+                "aaaa bbbb",
+                "cccc dddd",
+            ),
+            myProvider.calls,
+        )
+        assertEquals(2, myResult.records.size)
+        assertEquals(
+            listOf("ONE TWO.THREE FOUR.", "AAAA BBBBCCCC DDDD"),
+            myResult.records.map { it.translatedText },
+        )
+        assertTrue(myPartials.any { it.first == BlockId("b0") && it.second == "ONE TWO.T" })
+
+        val enResult = SequentialDocumentTranslator(FakeOrchestratorProvider(maxChars = 12), clock = { 0L })
+            .translate(doc, LanguagePair("en", "en"), DocumentTranslationOptions(maxFallbackChars = 12))
+        assertEquals(
+            listOf("ONE TWO. THREE FOUR.", "AAAA BBBB CCCC DDDD"),
+            enResult.records.map { it.translatedText },
+        )
+
+        val unsplittable = docOf("singleword")
+        val unsplittableProvider = FakeOrchestratorProvider(maxChars = 5)
+        val unsplittableResult = SequentialDocumentTranslator(unsplittableProvider, clock = { 0L })
+            .translate(unsplittable, LanguagePair("en", "en"), DocumentTranslationOptions(maxFallbackChars = 10))
+        assertEquals(listOf("singleword"), unsplittableProvider.calls)
+        assertEquals(BlockStatus.FAILED, unsplittableResult.records.single().status)
+        assertEquals(TranslationFailureKind.INPUT_TOO_LONG, unsplittableResult.records.single().failure?.kind)
+    }
+
+    @Test
+    fun reusesMatchingCompletedExistingRecordsAndFiltersSelectedBlockIds() = runTest {
+        val doc = docOf("alpha", "beta", "gamma")
+        val pair = LanguagePair("en", "my")
+        val cachedB0 = TranslationRecord(
+            documentId = doc.id,
+            blockId = BlockId("b0"),
+            sourceRevision = doc.sourceRevision,
+            sourceHash = doc.blocks[0].sourceHash,
+            pair = pair,
+            status = BlockStatus.COMPLETED,
+            translatedText = "CACHED_ALPHA",
+        )
+        val staleB1 = TranslationRecord(
+            documentId = doc.id,
+            blockId = BlockId("b1"),
+            sourceRevision = doc.sourceRevision,
+            sourceHash = "wrong-hash",
+            pair = pair,
+            status = BlockStatus.COMPLETED,
+            translatedText = "STALE_BETA",
+        )
+
+        val provider = FakeOrchestratorProvider()
+        val translator = SequentialDocumentTranslator(provider, clock = { 0L })
+        val sinkRecords = mutableListOf<TranslationRecord>()
+        val result = translator.translate(
+            document = doc,
+            pair = pair,
+            options = DocumentTranslationOptions(
+                selectedBlockIds = setOf(BlockId("b0"), BlockId("b1")),
+                existingRecords = mapOf(BlockId("b0") to cachedB0, BlockId("b1") to staleB1),
+            ),
+            onRecord = { sinkRecords += it },
+        )
+
+        assertEquals(listOf("beta"), provider.calls)
+        assertEquals(listOf(BlockId("b0"), BlockId("b1")), result.records.map { it.blockId })
+        assertEquals(listOf("CACHED_ALPHA", "BETA"), result.records.map { it.translatedText })
+        assertEquals(listOf(BlockId("b1")), sinkRecords.map { it.blockId })
+    }
+
+    @Test
+    fun truncationNeverMarksBlockCompletedOnWholeOrFallbackSegment() = runTest {
+        val wholeDoc = docOf("short", "next")
+        val wholeResult = SequentialDocumentTranslator(FakeOrchestratorProvider(truncateOn = "short"), clock = { 0L })
+            .translate(wholeDoc, LanguagePair("en", "my"))
+
+        assertTrue(wholeResult.truncated)
+        assertEquals(BlockStatus.FAILED, wholeResult.records[0].status)
+        assertEquals(TranslationFailureKind.OUTPUT_TRUNCATED, wholeResult.records[0].failure?.kind)
+        assertEquals("S", wholeResult.records[0].translatedText)
+        assertEquals(BlockStatus.COMPLETED, wholeResult.records[1].status)
+
+        val fallbackDoc = docOf("One two. Three four.")
+        val fallbackResult = SequentialDocumentTranslator(
+            FakeOrchestratorProvider(maxChars = 12, truncateOn = "Three four."),
+            clock = { 0L },
+        ).translate(fallbackDoc, LanguagePair("en", "en"))
+
+        assertTrue(fallbackResult.truncated)
+        assertEquals(BlockStatus.FAILED, fallbackResult.records.single().status)
+        assertEquals(TranslationFailureKind.OUTPUT_TRUNCATED, fallbackResult.records.single().failure?.kind)
+        assertEquals("ONE TWO. T", fallbackResult.records.single().translatedText)
+    }
+
+    @Test
+    fun cancellationStopsActiveAndRemainingBlocksAndPreservesEarlierCompletedRecords() = runTest {
+        val doc = docOf("first", "second", "third")
+        val provider = FakeOrchestratorProvider()
+        val translator = SequentialDocumentTranslator(provider, clock = { 0L })
+        provider.onCall = { text -> if (text == "second") translator.cancel() }
+
+        val midResult = translator.translate(doc, LanguagePair("en", "my"))
+        assertTrue(midResult.cancelled)
+        assertEquals(listOf("first", "second"), provider.calls)
+        assertEquals(listOf(BlockStatus.COMPLETED, BlockStatus.CANCELLED), midResult.records.map { it.status })
+        assertEquals("S", midResult.records[1].translatedText)
+
+        val postProvider = FakeOrchestratorProvider()
+        val postTranslator = SequentialDocumentTranslator(postProvider, clock = { 0L })
+        postProvider.afterFullCall = { text -> if (text == "first") postTranslator.cancel() }
+
+        val postResult = postTranslator.translate(doc, LanguagePair("en", "my"))
+        assertTrue(postResult.cancelled)
+        assertEquals(listOf("first"), postProvider.calls)
+        assertEquals(listOf(BlockStatus.COMPLETED), postResult.records.map { it.status })
+    }
+
+    @Test
+    fun errorPolicyControlsStopOnFirstFailureVsContinueNextBlock() = runTest {
+        val doc = docOf("good", "bad", "later")
+
+        val stopProvider = FakeOrchestratorProvider(failOn = "bad")
+        val stopResult = SequentialDocumentTranslator(stopProvider, clock = { 0L }).translate(
+            doc,
+            LanguagePair("en", "my"),
+            DocumentTranslationOptions(errorPolicy = BlockErrorPolicy.STOP_ON_FIRST_FAILURE),
+        )
+        assertEquals(listOf("good", "bad"), stopProvider.calls)
+        assertEquals(listOf(BlockStatus.COMPLETED, BlockStatus.FAILED), stopResult.records.map { it.status })
+        assertEquals(TranslationFailureKind.INFERENCE_ERROR, stopResult.firstFailure?.kind)
+
+        val continueProvider = FakeOrchestratorProvider(failOn = "bad")
+        val continueResult = SequentialDocumentTranslator(continueProvider, clock = { 0L }).translate(
+            doc,
+            LanguagePair("en", "my"),
+            DocumentTranslationOptions(errorPolicy = BlockErrorPolicy.CONTINUE_NEXT_BLOCK),
+        )
+        assertEquals(listOf("good", "bad", "later"), continueProvider.calls)
+        assertEquals(
+            listOf(BlockStatus.COMPLETED, BlockStatus.FAILED, BlockStatus.COMPLETED),
+            continueResult.records.map { it.status },
+        )
+        assertEquals(TranslationFailureKind.INFERENCE_ERROR, continueResult.firstFailure?.kind)
+    }
+
+    @Test
+    fun placeholderMismatchPreventsCompletedStatus() = runTest {
+        val blockWithPlaceholders = ContentBlock(
+            id = BlockId("b0"),
+            order = 0,
+            kind = ContentKind.PARAGRAPH,
+            sourceText = "See XEM1X and XA1X.",
+            sourceLocation = SourceLocation("ch1.xhtml#p[0]"),
+            structure = BlockStructure(Separation.PARAGRAPH, parentKey = "ch1", ordinalWithinParent = 0),
+            expectedPlaceholders = listOf("XEM1X", "XA1X"),
+        )
+        val doc = TranslationDocument(
+            DocumentId("epub:1"),
+            SourceRevision("epub-v1:10:abc"),
+            "epub",
+            listOf(blockWithPlaceholders),
+        )
+
+        val okResult = SequentialDocumentTranslator(
+            FakeOrchestratorProvider(transform = { "LOOK XEM1X AND XA1X." }),
+            clock = { 0L },
+        ).translate(doc, LanguagePair("en", "my"))
+        assertEquals(BlockStatus.COMPLETED, okResult.records.single().status)
+
+        val droppedResult = SequentialDocumentTranslator(
+            FakeOrchestratorProvider(transform = { "LOOK XEM1X ONLY." }),
+            clock = { 0L },
+        ).translate(doc, LanguagePair("en", "my"))
+        assertEquals(BlockStatus.FAILED, droppedResult.records.single().status)
+        assertEquals(TranslationFailureKind.PLACEHOLDER_MISMATCH, droppedResult.records.single().failure?.kind)
+        assertNotNull(droppedResult.records.single().translatedText)
+    }
+
+    @Test
+    fun textSegmenterMatchesJoinerAndSplittingRules() {
+        assertEquals(listOf("Hello there.", "How are you?"), TextSegmenter.sentences("Hello there. How are you?", "en"))
+        assertEquals(listOf("aaaa bbbb", "cccc dddd"), TextSegmenter.chunks("aaaa bbbb cccc dddd", 10))
+        assertEquals("", TextSegmenter.joiner("zh-Hans"))
+        assertEquals("", TextSegmenter.joiner("zh-Hant"))
+        assertEquals("", TextSegmenter.joiner("ja"))
+        assertEquals("", TextSegmenter.joiner("my"))
+        assertEquals("", TextSegmenter.joiner("th"))
+        assertEquals("", TextSegmenter.joiner("lo"))
+        assertEquals("", TextSegmenter.joiner("km"))
+        assertEquals(" ", TextSegmenter.joiner("ko"))
+        assertEquals(" ", TextSegmenter.joiner("en"))
+    }
+
+    @Test
+    fun stage3TranslationClassesHaveZeroForbiddenDependencies() {
+        val classes = listOf(
+            SequentialDocumentTranslator::class.java,
+            TextSegmenter::class.java,
+        )
+        val forbiddenPrefixes = listOf(
+            "android.",
+            "androidx.",
+            "ai.voxnexus.mt.demo.engine.",
+            "ai.voxnexus.mt.demo.epub.",
+            "ai.voxnexus.mt.demo.ui.",
+            "ai.voxnexus.mt.demo.document.text.",
+        )
+
+        classes.forEach { clazz ->
+            clazz.declaredFields.forEach { field ->
+                assertNoForbiddenType(field.genericType, forbiddenPrefixes, "${clazz.simpleName}.${field.name}")
+            }
+            clazz.declaredMethods.forEach { method ->
+                assertNoForbiddenType(method.genericReturnType, forbiddenPrefixes, "${clazz.simpleName}.${method.name}()")
+                method.genericParameterTypes.forEach { param ->
+                    assertNoForbiddenType(param, forbiddenPrefixes, "${clazz.simpleName}.${method.name}(param)")
+                }
+            }
+        }
+    }
+
+    private fun assertNoForbiddenType(type: Type, forbiddenPrefixes: List<String>, location: String) {
+        when (type) {
+            is Class<*> -> {
+                val name = type.name
+                assertTrue(
+                    "$location must not reference forbidden type $name",
+                    forbiddenPrefixes.none { name.startsWith(it) },
+                )
+            }
+            is ParameterizedType -> {
+                assertNoForbiddenType(type.rawType, forbiddenPrefixes, location)
+                type.actualTypeArguments.forEach { assertNoForbiddenType(it, forbiddenPrefixes, location) }
+            }
+            is WildcardType -> {
+                type.upperBounds.forEach { assertNoForbiddenType(it, forbiddenPrefixes, location) }
+                type.lowerBounds.forEach { assertNoForbiddenType(it, forbiddenPrefixes, location) }
+            }
+        }
+    }
+}
