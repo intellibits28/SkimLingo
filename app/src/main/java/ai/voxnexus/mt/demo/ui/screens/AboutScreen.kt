@@ -106,6 +106,18 @@ fun AboutScreen(
             VoxCard(Modifier.fillMaxWidth(), padding = 0.dp) {
                 ActionRow(stringResource(R.string.about_import), "vnmt.aboutImport", onImport)
                 VoxDivider(Modifier.padding(horizontal = VoxDimens.cardPadding))
+                VoxLinkText(
+                    stringResource(R.string.model_download_reference, Links.MODEL_URL),
+                    Links.MODEL_URL,
+                    style = VoxType.caption,
+                    color = c.muted,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = VoxDimens.cardPadding, vertical = 12.dp)
+                        .testTag("vnmt.aboutModelUrl"),
+                    url = Links.MODEL_URL,
+                )
+                VoxDivider(Modifier.padding(horizontal = VoxDimens.cardPadding))
                 ActionRow(stringResource(R.string.licenses), "vnmt.licenses", onLicenses)
             }
 

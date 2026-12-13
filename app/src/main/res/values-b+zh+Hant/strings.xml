@@ -34,6 +34,7 @@
     <string name="empty_subtitle">無須連網，也能聽懂彼此。</string>
     <string name="no_model_title">還沒有模型</string>
     <string name="no_model_hint">這個版本沒有內建模型。從 %1$s 下載模型檔案後匯入，即可開始翻譯。</string>
+    <string name="model_download_reference">下載模型：%1$s</string>
     <string name="import_model">匯入模型</string>
     <string name="retry">重試</string>
 

@@ -129,3 +129,12 @@ class LanguagesTest {
         assertEquals(listOf("en", "de", "ja"), Languages.sorted(listOf("ja", "de", "en"), Locale.ENGLISH))  // English, German, Japanese
     }
 }
+
+class LinksTest {
+    @Test
+    fun defaultModelDownloadUrlPointsToVoxNexusHuggingFaceRepo() {
+        assertEquals("huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF", Links.MODEL)
+        assertEquals("https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF", Links.MODEL_URL)
+        assertEquals("huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF/blob/main/LICENSE", Links.MODEL_LICENSE)
+    }
+}

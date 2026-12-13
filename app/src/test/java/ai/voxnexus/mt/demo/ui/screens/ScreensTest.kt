@@ -151,6 +151,7 @@ class HomeScreenTest {
         compose.onNodeWithTag("vnmt.swap").assertIsNotEnabled()
         // where to get the model: a link to its Hugging Face page, opened in the browser
         compose.onNodeWithTag("vnmt.modelLink").assertTextContains("Download it from Hugging Face", substring = true)
+        compose.onNodeWithTag("vnmt.modelUrl").assertTextContains(Links.MODEL_URL, substring = true)
         compose.onNodeWithTag("vnmt.import").assertIsDisplayed().performClick()
         assertEquals(listOf("import"), calls)
     }
@@ -159,6 +160,7 @@ class HomeScreenTest {
     fun failedModelOffersRetryAndImport() {
         home(UiState(pair), ModelState.Failed(ModelException(ModelException.Kind.DAMAGED)))
         compose.onNodeWithTag("vnmt.error").assertTextContains("The model file is incomplete or damaged.")
+        compose.onNodeWithTag("vnmt.modelUrl").assertTextContains(Links.MODEL_URL, substring = true)
         compose.onNodeWithTag("vnmt.retry").performClick()
         compose.onNodeWithTag("vnmt.import").performClick()
         assertEquals(listOf("retry", "import"), calls)
@@ -220,6 +222,8 @@ class AboutScreenTest {
     fun showsPrivacyAndOpensLicenses() {
         var licenses = 0
         compose.setContent { VoxTheme(dark = false) { AboutScreen(READY, onImport = {}, onLicenses = { licenses++ }, onBack = {}) } }
+        compose.onNodeWithTag("vnmt.aboutModelUrl").performScrollTo()
+            .assertTextContains(Links.MODEL_URL, substring = true)
         compose.onNodeWithTag("vnmt.privacy").performScrollTo()
             .assertTextContains("The app has no network access", substring = true)
         compose.onNodeWithTag("vnmt.modelLicense").performScrollTo()

@@ -461,7 +461,16 @@ private fun NoModel(onImport: () -> Unit) {
             color = c.muted,
             modifier = Modifier.testTag("vnmt.modelLink"),
             textAlign = TextAlign.Center,
-            url = "https://${Links.MODEL}",
+            url = Links.MODEL_URL,
+        )
+        VoxLinkText(
+            stringResource(R.string.model_download_reference, Links.MODEL_URL),
+            Links.MODEL_URL,
+            style = VoxType.caption,
+            color = c.muted,
+            modifier = Modifier.padding(top = 8.dp).testTag("vnmt.modelUrl"),
+            textAlign = TextAlign.Center,
+            url = Links.MODEL_URL,
         )
         Spacer(Modifier.height(16.dp))
         VoxSecondaryButton(stringResource(R.string.import_model), "vnmt.import", onClick = onImport)
@@ -479,6 +488,14 @@ private fun ModelFailed(message: String, onRetry: () -> Unit, onImport: () -> Un
                 .testTag("vnmt.error"),
             style = VoxType.body,
             color = c.error,
+        )
+        VoxLinkText(
+            stringResource(R.string.model_download_reference, Links.MODEL_URL),
+            Links.MODEL_URL,
+            style = VoxType.caption,
+            color = c.muted,
+            modifier = Modifier.padding(top = 8.dp).testTag("vnmt.modelUrl"),
+            url = Links.MODEL_URL,
         )
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -39,6 +39,7 @@
     <string name="empty_subtitle">Your words, understood, without a connection.</string>
     <string name="no_model_title">No model yet</string>
     <string name="no_model_hint">This build comes without a model. Download it from %1$s, then import it to start translating.</string>
+    <string name="model_download_reference">Default model: %1$s</string>
     <string name="import_model">Import model</string>
     <string name="retry">Try again</string>
 

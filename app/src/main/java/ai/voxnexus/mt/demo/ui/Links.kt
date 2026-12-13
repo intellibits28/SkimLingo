@@ -7,6 +7,7 @@ package ai.voxnexus.mt.demo.ui
 object Links {
     /** Hugging Face repository with VoxNexus-MT-0.6B-Q4_0.gguf (sign-in and license acceptance needed to download). */
     const val MODEL = "huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF"
+    const val MODEL_URL = "https://$MODEL"
     const val MODEL_LICENSE = "$MODEL/blob/main/LICENSE"
     const val GEMMA_TERMS = "gemma.ai/resources/terms"
     const val GEMMA_POLICY = "gemma.ai/resources/prohibited-use"

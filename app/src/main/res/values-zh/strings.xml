@@ -33,6 +33,7 @@
     <string name="empty_subtitle">无需联网，也能听懂彼此。</string>
     <string name="no_model_title">还没有模型</string>
     <string name="no_model_hint">这个版本没有内置模型。从 %1$s 下载模型文件后导入，即可开始翻译。</string>
+    <string name="model_download_reference">下载模型：%1$s</string>
     <string name="import_model">导入模型</string>
     <string name="retry">重试</string>
 
