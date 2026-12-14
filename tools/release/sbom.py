@@ -234,6 +234,7 @@ def other_components():
     engine_version = re.search(r'#define VOXNEXUS_MT_VERSION "([^"]+)"', header).group(1)
     ndk = re.search(r'ndkVersion = "([^"]+)"', (ROOT / "app/build.gradle.kts").read_text()).group(1)
     font = ROOT / "app/src/main/res/font/song_serif.otf"
+    myanmar_font = ROOT / "app/src/main/assets/fonts/epub/NotoSansMyanmar-Regular.otf"
     engine = {
         "type": "library", "bom-ref": "voxnexus-mt.cpp", "name": "voxnexus-mt.cpp", "version": engine_version,
         "description": "Translation engine, a downstream of llama.cpp and ggml; built from source",
@@ -257,6 +258,13 @@ def other_components():
          "externalReferences": [{"type": "vcs", "url": "https://github.com/notofonts/noto-cjk"}],
          "hashes": [{"alg": "SHA-256", "content": sha256(font)}], "files": [r"res/font/song_serif\.otf"],
          "file_hashes": [sha256(font)]},    # release builds shorten resource names (res/vb.otf)
+        {"type": "library", "bom-ref": "noto-sans-myanmar", "name": "Noto Sans Myanmar Regular",
+         "version": font_version(myanmar_font), "licenses": lic("OFL-1.1"),
+         "copyright": "Copyright 2015 Google Inc. All Rights Reserved.",
+         "externalReferences": [{"type": "vcs", "url": "https://github.com/notofonts/myanmar"}],
+         "hashes": [{"alg": "SHA-256", "content": sha256(myanmar_font)}],
+         "files": [r"assets/fonts/epub/NotoSansMyanmar-Regular\.otf"],
+         "file_hashes": [sha256(myanmar_font)]},
         {"type": "library", "bom-ref": "material-icons", "name": "Material Icons (6 outlined icons, vector drawables)",
          "licenses": lic("Apache-2.0"),
          "externalReferences": [{"type": "vcs", "url": "https://github.com/google/material-design-icons"}]},

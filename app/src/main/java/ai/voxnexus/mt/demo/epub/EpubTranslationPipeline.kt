@@ -90,22 +90,26 @@ class EpubTranslationPipeline(
         targetLanguageTag: String?,
     ): String {
         val trimmed = displayName.trim().substringAfterLast('/').substringAfterLast('\\')
-        val stem = when {
+        val rawStem = when {
             trimmed.isEmpty() -> DEFAULT_FILE_STEM
-            trimmed.lowercase(Locale.ROOT).endsWith(".epub") -> trimmed.dropLast(5).ifBlank { DEFAULT_FILE_STEM }
-            else -> trimmed.ifBlank { DEFAULT_FILE_STEM }
+            trimmed.lowercase(Locale.ROOT).endsWith(".epub") -> trimmed.dropLast(5)
+            else -> trimmed
         }
-        val modeSuffix = when (mode) {
-            EpubOutputMode.BILINGUAL -> "bilingual"
-            EpubOutputMode.TRANSLATION_ONLY -> "translated"
-        }
+        val stem = rawStem.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('_').ifBlank { DEFAULT_FILE_STEM }
         val langSuffix = targetLanguageTag?.trim()?.takeIf { it.isNotEmpty() }?.let { tag ->
-            tag.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            tag.replace(Regex("[^A-Za-z0-9_-]"), "").ifBlank { null }
         }
-        return if (langSuffix != null) {
-            "$stem.$langSuffix.$modeSuffix.epub"
-        } else {
-            "$stem.$modeSuffix.epub"
+        return when (mode) {
+            EpubOutputMode.BILINGUAL -> if (langSuffix != null) {
+                "${stem}_${langSuffix}_bilingual.epub"
+            } else {
+                "${stem}_bilingual.epub"
+            }
+            EpubOutputMode.TRANSLATION_ONLY -> if (langSuffix != null) {
+                "${stem}_${langSuffix}.epub"
+            } else {
+                "${stem}_translated.epub"
+            }
         }
     }
 

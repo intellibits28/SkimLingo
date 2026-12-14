@@ -85,6 +85,35 @@ internal object EpubPathValidator {
         return baseSegments.joinToString("/")
     }
 
+    /**
+     * Computes a normalized relative POSIX href from [fromFilePath] (e.g. a chapter XHTML entry)
+     * to [toFilePath] (e.g. an embedded font entry inside the same archive).
+     */
+    fun relativizePath(fromFilePath: String, toFilePath: String): String {
+        val cleanFrom = validateEntryPath(fromFilePath)
+        val cleanTo = validateEntryPath(toFilePath)
+        val fromDirs = cleanFrom.substringBeforeLast('/', "").split('/').filter { it.isNotEmpty() }
+        val toParts = cleanTo.split('/')
+        val toDirs = toParts.dropLast(1)
+        val toFileName = toParts.last()
+
+        var commonPrefix = 0
+        val maxCommon = minOf(fromDirs.size, toDirs.size)
+        while (commonPrefix < maxCommon && fromDirs[commonPrefix] == toDirs[commonPrefix]) {
+            commonPrefix++
+        }
+
+        val relSegments = ArrayList<String>()
+        repeat(fromDirs.size - commonPrefix) {
+            relSegments += ".."
+        }
+        for (i in commonPrefix until toDirs.size) {
+            relSegments += toDirs[i]
+        }
+        relSegments += toFileName
+        return relSegments.joinToString("/")
+    }
+
     /** True when the entry should be governed by `MAX_SINGLE_TEXT_ENTRY_BYTES` (`2 MiB`). */
     fun isTextLikeEntry(validatedPath: String): Boolean {
         val fileName = validatedPath.substringAfterLast('/').lowercase(Locale.ROOT)

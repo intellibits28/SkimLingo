@@ -128,16 +128,32 @@ class EpubTranslationPipelineTest {
     fun suggestedExportFileNameFormatsModesCleanly() {
         val pipeline = EpubTranslationPipeline()
         assertEquals(
-            "Story_Book.my.bilingual.epub",
+            "Story_Book_my_bilingual.epub",
             pipeline.suggestedExportFileName("folder/Story_Book.epub", EpubOutputMode.BILINGUAL, "my"),
         )
         assertEquals(
-            "Story_Book.zh-Hans.translated.epub",
+            "Story_Book_my.epub",
+            pipeline.suggestedExportFileName("folder/Story_Book.epub", EpubOutputMode.TRANSLATION_ONLY, "my"),
+        )
+        assertEquals(
+            "Story_Book_en_bilingual.epub",
+            pipeline.suggestedExportFileName("Story_Book.EPUB", EpubOutputMode.BILINGUAL, "en"),
+        )
+        assertEquals(
+            "Story_Book_en.epub",
+            pipeline.suggestedExportFileName("Story_Book.EPUB", EpubOutputMode.TRANSLATION_ONLY, "en"),
+        )
+        assertEquals(
+            "Story_Book_zh-Hans.epub",
             pipeline.suggestedExportFileName("Story_Book.EPUB", EpubOutputMode.TRANSLATION_ONLY, "zh-Hans"),
         )
         assertEquals(
-            "book.bilingual.epub",
+            "book_bilingual.epub",
             pipeline.suggestedExportFileName("   ", EpubOutputMode.BILINGUAL, null),
+        )
+        assertEquals(
+            "book_translated.epub",
+            pipeline.suggestedExportFileName("   ", EpubOutputMode.TRANSLATION_ONLY, null),
         )
     }
 

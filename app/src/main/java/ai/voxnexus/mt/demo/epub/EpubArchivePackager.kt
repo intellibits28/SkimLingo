@@ -35,6 +35,7 @@ internal class EpubArchivePackager(
         replacementsByCollisionKey: Map<String, ByteArray>,
         outputFile: File,
         isCancelled: () -> Boolean,
+        additionalEntries: Map<String, ByteArray> = emptyMap(),
     ): PackagingSummary {
         checkCancelled(isCancelled)
         if (outputFile.canonicalFile == sourceArchiveFile.canonicalFile) {
@@ -56,7 +57,10 @@ internal class EpubArchivePackager(
             )
         }
 
-        val requiredFreeBytes = sourceArchiveFile.length().coerceAtLeast(0L) + config.freeSpaceMarginBytes
+        val additionalBytes = additionalEntries.values.sumOf { it.size.toLong() }
+        val requiredFreeBytes = sourceArchiveFile.length().coerceAtLeast(0L) +
+            additionalBytes +
+            config.freeSpaceMarginBytes
         val availableBytes = runCatching { freeSpaceProvider(parentDir) }.getOrDefault(0L)
         if (availableBytes < requiredFreeBytes) {
             throw EpubValidationException(
@@ -192,6 +196,62 @@ internal class EpubArchivePackager(
                             zos.closeEntry()
                             totalUncompressedBytes += copiedBytes
                         }
+                    }
+
+                    for ((rawPath, entryBytes) in additionalEntries.entries.sortedBy { it.key }) {
+                        checkCancelled(isCancelled)
+                        val validatedPath = EpubPathValidator.validateEntryPath(rawPath)
+                        val collisionKey = EpubPathValidator.normalizedCollisionKey(validatedPath)
+                        if (!seenCollisionKeys.add(collisionKey)) {
+                            throw EpubValidationException(
+                                EpubValidationIssue(
+                                    EpubValidationErrorCode.DUPLICATE_ENTRY_PATH,
+                                    "Duplicate normalized entry path in EPUB archive",
+                                    validatedPath,
+                                ),
+                            )
+                        }
+
+                        entryCount++
+                        if (entryCount > config.maxEntryCount) {
+                            throw EpubValidationException(
+                                EpubValidationIssue(
+                                    EpubValidationErrorCode.ENTRY_COUNT_EXCEEDED,
+                                    "EPUB exceeds maximum entry count (${config.maxEntryCount})",
+                                    validatedPath,
+                                ),
+                            )
+                        }
+
+                        val entryLimit = if (EpubPathValidator.isTextLikeEntry(validatedPath)) {
+                            config.maxSingleTextEntryBytes
+                        } else {
+                            config.maxSingleBinaryEntryBytes
+                        }
+                        val sizeLong = entryBytes.size.toLong()
+                        if (sizeLong > entryLimit) {
+                            throw EpubValidationException(
+                                EpubValidationIssue(
+                                    EpubValidationErrorCode.ENTRY_SIZE_EXCEEDED,
+                                    "Added EPUB entry exceeds limit ($entryLimit bytes)",
+                                    validatedPath,
+                                ),
+                            )
+                        }
+                        if (totalUncompressedBytes + sizeLong > config.maxTotalUncompressedBytes) {
+                            throw EpubValidationException(
+                                EpubValidationIssue(
+                                    EpubValidationErrorCode.UNCOMPRESSED_SIZE_EXCEEDED,
+                                    "EPUB exceeds total uncompressed size limit (${config.maxTotalUncompressedBytes} bytes)",
+                                    validatedPath,
+                                ),
+                            )
+                        }
+
+                        zos.putNextEntry(ZipEntry(validatedPath).apply { method = ZipEntry.DEFLATED })
+                        zos.write(entryBytes)
+                        zos.closeEntry()
+                        totalUncompressedBytes += sizeLong
                     }
 
                     zos.finish()

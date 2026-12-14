@@ -12,6 +12,13 @@ import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.util.Locale
 
+internal data class ChapterFontCssConfig(
+    val fontFamily: String,
+    val relativeFontHref: String,
+    val cssFormat: String,
+    val targetLanguageTag: String,
+)
+
 internal data class ChapterReconstructionResult(
     val modifiedBytes: ByteArray?,
     val appliedBlocks: Int,
@@ -54,6 +61,9 @@ internal object XhtmlChapterReconstructor {
         recordsByBlockId: Map<BlockId, TranslationRecord>,
         options: EpubExportOptions,
         maxOutputBytes: Long,
+        translatedChapterTitle: String? = null,
+        updateHeadTitle: Boolean = false,
+        fontCss: ChapterFontCssConfig? = null,
     ): ChapterReconstructionResult {
         if (chapterBlocks.isEmpty()) {
             return ChapterReconstructionResult(
@@ -167,8 +177,14 @@ internal object XhtmlChapterReconstructor {
             )
         }
 
+        if (updateHeadTitle && !translatedChapterTitle.isNullOrBlank()) {
+            ensureHeadTitle(dom, xhtmlNs, options.mode, translatedChapterTitle)
+        }
         if (options.mode == EpubOutputMode.BILINGUAL && options.injectBilingualCss) {
             ensureBilingualCss(dom, xhtmlNs, cssClass)
+        }
+        if (fontCss != null) {
+            ensureMyanmarFontCss(dom, xhtmlNs, cssClass, options.mode, fontCss)
         }
         val langTag = options.targetLanguageTag?.trim()?.takeIf { it.isNotEmpty() }
         if (options.mode == EpubOutputMode.TRANSLATION_ONLY && langTag != null) {
@@ -319,20 +335,96 @@ internal object XhtmlChapterReconstructor {
             setAttribute("data-skimlingo", "bilingual")
             textContent = ".$cssClass { opacity: 0.92; margin-top: 0.25em; }"
         }
+        ensureHead(dom, xhtmlNs)?.appendChild(styleEl)
+    }
 
-        val head = findFirstElement(root, "head")
-        if (head != null) {
-            head.appendChild(styleEl)
-        } else {
-            val body = findFirstElement(root, "body")
-            val newHead = createXhtmlElement(dom, xhtmlNs, "head")
-            newHead.appendChild(styleEl)
-            if (body != null && body.parentNode === root) {
-                root.insertBefore(newHead, body)
-            } else {
-                root.insertBefore(newHead, root.firstChild)
+    private fun ensureHeadTitle(
+        dom: Document,
+        xhtmlNs: String?,
+        mode: EpubOutputMode,
+        translatedChapterTitle: String,
+    ) {
+        val cleanTranslated = translatedChapterTitle.replace(Regex("\\s+"), " ").trim()
+        if (cleanTranslated.isEmpty()) return
+        val head = ensureHead(dom, xhtmlNs) ?: return
+        val existingTitleEl = findFirstElement(head, "title")
+        val existingText = existingTitleEl?.textContent?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+        val nextTitle = when (mode) {
+            EpubOutputMode.TRANSLATION_ONLY -> cleanTranslated
+            EpubOutputMode.BILINGUAL -> {
+                if (existingText.isEmpty() ||
+                    existingText.equals(cleanTranslated, ignoreCase = true) ||
+                    cleanTranslated in existingText
+                ) {
+                    cleanTranslated
+                } else {
+                    "$existingText \u2014 $cleanTranslated"
+                }
             }
         }
+        if (existingTitleEl != null) {
+            existingTitleEl.textContent = nextTitle
+        } else {
+            val titleEl = createXhtmlElement(dom, xhtmlNs, "title")
+            titleEl.textContent = nextTitle
+            head.appendChild(titleEl)
+        }
+    }
+
+    private fun ensureMyanmarFontCss(
+        dom: Document,
+        xhtmlNs: String?,
+        cssClass: String,
+        mode: EpubOutputMode,
+        fontCss: ChapterFontCssConfig,
+    ) {
+        val root = dom.documentElement ?: return
+        val existingStyles = root.getElementsByTagNameNS("*", "style")
+        for (i in 0 until existingStyles.length) {
+            val item = existingStyles.item(i)
+            if (item is Element && item.getAttribute("data-skimlingo") == "myanmar-font") {
+                return
+            }
+        }
+
+        val family = escapeCssSingleQuoted(fontCss.fontFamily)
+        val href = escapeCssSingleQuoted(fontCss.relativeFontHref)
+        val format = escapeCssSingleQuoted(fontCss.cssFormat)
+        val fontFaceRule = "@font-face { " +
+            "font-family: '$family'; " +
+            "src: url('$href') format('$format'); " +
+            "font-weight: normal; " +
+            "font-style: normal; " +
+            "}"
+        val selectorRule = when (mode) {
+            EpubOutputMode.BILINGUAL ->
+                ".$cssClass, [lang=\"my\"], [lang^=\"my-\"] { font-family: '$family', sans-serif; line-height: 1.75; }"
+            EpubOutputMode.TRANSLATION_ONLY ->
+                "body, p, h1, h2, h3, h4, h5, h6, li, blockquote, td, th, figcaption, [lang=\"my\"], [lang^=\"my-\"] { " +
+                    "font-family: '$family', sans-serif; line-height: 1.75; }"
+        }
+        val styleEl = createXhtmlElement(dom, xhtmlNs, "style").apply {
+            setAttribute("type", "text/css")
+            setAttribute("data-skimlingo", "myanmar-font")
+            textContent = "$fontFaceRule\n$selectorRule"
+        }
+        ensureHead(dom, xhtmlNs)?.appendChild(styleEl)
+    }
+
+    private fun escapeCssSingleQuoted(value: String): String =
+        value.replace("\\", "\\\\").replace("'", "\\'")
+
+    private fun ensureHead(dom: Document, xhtmlNs: String?): Element? {
+        val root = dom.documentElement ?: return null
+        findFirstElement(root, "head")?.let { return it }
+        val body = findFirstElement(root, "body")
+        val newHead = createXhtmlElement(dom, xhtmlNs, "head")
+        if (body != null && body.parentNode === root) {
+            root.insertBefore(newHead, body)
+        } else {
+            root.insertBefore(newHead, root.firstChild)
+        }
+        return newHead
     }
 
     /**

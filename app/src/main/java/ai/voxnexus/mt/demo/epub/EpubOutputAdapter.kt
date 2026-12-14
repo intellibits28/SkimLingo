@@ -1,7 +1,9 @@
 package ai.voxnexus.mt.demo.epub
 
 import ai.voxnexus.mt.demo.document.BlockId
+import ai.voxnexus.mt.demo.document.BlockStatus
 import ai.voxnexus.mt.demo.document.ContentBlock
+import ai.voxnexus.mt.demo.document.ContentKind
 import ai.voxnexus.mt.demo.document.TranslationDocument
 import ai.voxnexus.mt.demo.document.TranslationRecord
 import java.io.File
@@ -87,6 +89,26 @@ class EpubOutputAdapter(
                     }
                 }
 
+                val targetLang = options.targetLanguageTag?.trim()?.takeIf { it.isNotEmpty() }
+                val effectiveTitlesByKey = buildEffectiveChapterTitles(
+                    document = document,
+                    blocksByChapter = blocksByChapter,
+                    recordsByBlockId = recordsByBlockId,
+                    explicitTitles = options.chapterTitleTranslations,
+                )
+                val fontCandidate = options.embeddedFont?.takeIf {
+                    options.embedBurmeseFont && isBurmeseLanguageTag(targetLang) && it.bytes.isNotEmpty()
+                }
+                val fontPlan = if (fontCandidate != null && targetLang != null) {
+                    planEmbeddedFontLocation(
+                        sourceZip = sourceZip,
+                        opfPath = reconstruction.opfPath,
+                        font = fontCandidate,
+                    )
+                } else {
+                    null
+                }
+
                 val replacementsByKey = LinkedHashMap<String, ByteArray>()
                 var translatedBlocksApplied = 0
                 var plainFallbackBlocks = 0
@@ -111,6 +133,20 @@ class EpubOutputAdapter(
                                 chapter.resolvedPath,
                             ),
                         )
+                    val chapterKey = EpubPathValidator.normalizedCollisionKey(chapter.resolvedPath)
+                    val chapterFontCss = if (fontPlan != null && targetLang != null) {
+                        ChapterFontCssConfig(
+                            fontFamily = fontPlan.font.fontFamily,
+                            relativeFontHref = EpubPathValidator.relativizePath(
+                                fromFilePath = chapter.resolvedPath,
+                                toFilePath = fontPlan.resolvedZipPath,
+                            ),
+                            cssFormat = fontPlan.font.cssFormat,
+                            targetLanguageTag = targetLang,
+                        )
+                    } else {
+                        null
+                    }
                     val chapterBytes = packageParser.readBounded(sourceZip, chapterEntry, chapter.resolvedPath)
                     val chapterOutcome = XhtmlChapterReconstructor.reconstruct(
                         chapterBytes = chapterBytes,
@@ -121,6 +157,9 @@ class EpubOutputAdapter(
                         recordsByBlockId = recordsByBlockId,
                         options = options,
                         maxOutputBytes = config.maxSingleTextEntryBytes,
+                        translatedChapterTitle = effectiveTitlesByKey[chapterKey],
+                        updateHeadTitle = options.updateChapterHeadTitles,
+                        fontCss = chapterFontCss,
                     )
                     translatedBlocksApplied += chapterOutcome.appliedBlocks
                     plainFallbackBlocks += chapterOutcome.plainFallbackBlocks
@@ -128,19 +167,12 @@ class EpubOutputAdapter(
                     warnings += chapterOutcome.warnings
 
                     if (chapterOutcome.modifiedBytes != null) {
-                        val key = EpubPathValidator.normalizedCollisionKey(chapter.resolvedPath)
-                        replacementsByKey[key] = chapterOutcome.modifiedBytes
+                        replacementsByKey[chapterKey] = chapterOutcome.modifiedBytes
                         chaptersModified++
                     }
                 }
 
-                if (options.chapterTitleTranslations.isNotEmpty()) {
-                    val translatedLabelsByKey = LinkedHashMap<String, String>(options.chapterTitleTranslations.size)
-                    for ((chapterPath, label) in options.chapterTitleTranslations) {
-                        val validated = EpubPathValidator.validateEntryPath(chapterPath)
-                        translatedLabelsByKey[EpubPathValidator.normalizedCollisionKey(validated)] = label
-                    }
-
+                if (effectiveTitlesByKey.isNotEmpty()) {
                     reconstruction.navPath?.let { navPath ->
                         val navKey = EpubPathValidator.normalizedCollisionKey(navPath)
                         val existingNavBytes = replacementsByKey[navKey] ?: sourceZip.getEntry(navPath)?.let { entry ->
@@ -151,7 +183,7 @@ class EpubOutputAdapter(
                                 navBytes = existingNavBytes,
                                 navPath = navPath,
                                 mode = options.mode,
-                                translatedLabelsByNormalizedPath = translatedLabelsByKey,
+                                translatedLabelsByNormalizedPath = effectiveTitlesByKey,
                                 maxBytes = config.maxSingleTextEntryBytes,
                             )?.let { updatedNav ->
                                 replacementsByKey[navKey] = updatedNav
@@ -169,7 +201,7 @@ class EpubOutputAdapter(
                                 ncxBytes = existingNcxBytes,
                                 ncxPath = ncxPath,
                                 mode = options.mode,
-                                translatedLabelsByNormalizedPath = translatedLabelsByKey,
+                                translatedLabelsByNormalizedPath = effectiveTitlesByKey,
                                 maxBytes = config.maxSingleTextEntryBytes,
                             )?.let { updatedNcx ->
                                 replacementsByKey[ncxKey] = updatedNcx
@@ -178,16 +210,34 @@ class EpubOutputAdapter(
                     }
                 }
 
-                val targetLang = options.targetLanguageTag?.trim()?.takeIf { it.isNotEmpty() }
-                if (options.updateOpfLanguage && targetLang != null) {
+                val activeFontPlan = fontPlan?.takeIf { chaptersModified > 0 }
+                val additionalEntries = if (activeFontPlan != null) {
+                    mapOf(activeFontPlan.resolvedZipPath to activeFontPlan.font.bytes)
+                } else {
+                    emptyMap()
+                }
+                val manifestFontItem = activeFontPlan?.let {
+                    ManifestFontItem(
+                        id = DEFAULT_FONT_MANIFEST_ID,
+                        href = it.opfRelativeHref,
+                        mediaType = it.font.mediaType,
+                    )
+                }
+
+                if ((targetLang != null && (options.updateOpfLanguage || options.updateOpfTitle)) ||
+                    manifestFontItem != null
+                ) {
                     sourceZip.getEntry(reconstruction.opfPath)?.let { opfEntry ->
                         val opfBytes = packageParser.readBounded(sourceZip, opfEntry, reconstruction.opfPath)
-                        OpfAndTocUpdater.updateOpfLanguage(
+                        OpfAndTocUpdater.updateOpfPackage(
                             opfBytes = opfBytes,
                             opfPath = reconstruction.opfPath,
                             mode = options.mode,
                             targetLanguageTag = targetLang,
+                            updateLanguage = options.updateOpfLanguage,
+                            updateTitle = options.updateOpfTitle,
                             maxBytes = config.maxSingleTextEntryBytes,
+                            manifestFontItem = manifestFontItem,
                         )?.let { updatedOpf ->
                             val opfKey = EpubPathValidator.normalizedCollisionKey(reconstruction.opfPath)
                             replacementsByKey[opfKey] = updatedOpf
@@ -201,6 +251,7 @@ class EpubOutputAdapter(
                     replacementsByCollisionKey = replacementsByKey,
                     outputFile = outputFile,
                     isCancelled = isCancelled,
+                    additionalEntries = additionalEntries,
                 )
 
                 EpubExportResult.Success(
@@ -215,6 +266,7 @@ class EpubOutputAdapter(
                         entriesWritten = packagingSummary.entriesWritten,
                         outputCompressedBytes = packagingSummary.outputCompressedBytes,
                         outputUncompressedBytes = packagingSummary.outputUncompressedBytes,
+                        embeddedFontPath = activeFontPlan?.resolvedZipPath,
                     ),
                     warnings = warnings.toList(),
                 )
@@ -238,5 +290,95 @@ class EpubOutputAdapter(
                 warnings.toList(),
             )
         }
+    }
+
+    private fun buildEffectiveChapterTitles(
+        document: TranslationDocument,
+        blocksByChapter: Map<String, List<ContentBlock>>,
+        recordsByBlockId: Map<BlockId, TranslationRecord>,
+        explicitTitles: Map<String, String>,
+    ): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+        for ((chapterPath, blocks) in blocksByChapter) {
+            val headingBlock = blocks
+                .asSequence()
+                .filter { it.kind == ContentKind.HEADING }
+                .sortedBy { it.order }
+                .firstOrNull { block ->
+                    val record = recordsByBlockId[block.id]
+                    record != null &&
+                        record.documentId == document.id &&
+                        record.sourceRevision == document.sourceRevision &&
+                        record.sourceHash == block.sourceHash &&
+                        record.status == BlockStatus.COMPLETED &&
+                        !record.translatedText.isNullOrBlank() &&
+                        record.failure == null
+                } ?: continue
+            val translatedHeading = recordsByBlockId[headingBlock.id]?.translatedText.orEmpty()
+                .replace(PLACEHOLDER_TOKEN_REGEX, " ")
+                .replace(WHITESPACE_RUN, " ")
+                .trim()
+            if (translatedHeading.isNotEmpty()) {
+                val validated = EpubPathValidator.validateEntryPath(chapterPath)
+                result[EpubPathValidator.normalizedCollisionKey(validated)] = translatedHeading
+            }
+        }
+        for ((chapterPath, label) in explicitTitles) {
+            val cleanLabel = label.trim()
+            if (cleanLabel.isNotEmpty()) {
+                val validated = EpubPathValidator.validateEntryPath(chapterPath)
+                result[EpubPathValidator.normalizedCollisionKey(validated)] = cleanLabel
+            }
+        }
+        return result
+    }
+
+    private fun planEmbeddedFontLocation(
+        sourceZip: ZipFile,
+        opfPath: String,
+        font: EmbeddedEpubFont,
+    ): PlannedEmbeddedFont {
+        val existingKeys = HashSet<String>()
+        val entries = sourceZip.entries()
+        while (entries.hasMoreElements()) {
+            val entry = entries.nextElement()
+            if (entry.isDirectory) continue
+            val validated = EpubPathValidator.validateEntryPath(entry.name)
+            existingKeys += EpubPathValidator.normalizedCollisionKey(validated)
+        }
+
+        val candidates = sequence {
+            yield("fonts/${font.fileName}")
+            yield("fonts/skimlingo_${font.fileName}")
+            var index = 2
+            while (true) {
+                yield("fonts/skimlingo_${index}_${font.fileName}")
+                index++
+            }
+        }
+        for (href in candidates) {
+            val resolvedZipPath = EpubPathValidator.resolveRelativePath(opfPath, href)
+            val collisionKey = EpubPathValidator.normalizedCollisionKey(resolvedZipPath)
+            if (collisionKey !in existingKeys) {
+                return PlannedEmbeddedFont(
+                    font = font,
+                    opfRelativeHref = href,
+                    resolvedZipPath = resolvedZipPath,
+                )
+            }
+        }
+        error("Unreachable")
+    }
+
+    private data class PlannedEmbeddedFont(
+        val font: EmbeddedEpubFont,
+        val opfRelativeHref: String,
+        val resolvedZipPath: String,
+    )
+
+    companion object {
+        private const val DEFAULT_FONT_MANIFEST_ID = "skimlingo-font-myanmar"
+        private val PLACEHOLDER_TOKEN_REGEX = Regex("X[A-Z]+(?:END)?\\d+X")
+        private val WHITESPACE_RUN = Regex("\\s+")
     }
 }

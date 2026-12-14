@@ -147,9 +147,9 @@ class EpubSessionControllerTest {
         controller.setOutputMode(EpubOutputMode.TRANSLATION_ONLY)
         assertEquals(EpubOutputMode.TRANSLATION_ONLY, controller.state.value.outputMode)
         assertEquals(2, controller.state.value.completedBlocks)
-        assertEquals("demo.my.translated.epub", controller.suggestedExportFileName())
+        assertEquals("demo_my.epub", controller.suggestedExportFileName())
 
-        val outFile = File(tempFolder.root, "exported/demo.my.translated.epub")
+        val outFile = File(tempFolder.root, "exported/demo_my.epub")
         controller.exportBook { book, records, options, isCancelled ->
             pipeline.exportBook(book, records, outFile, options, isCancelled)
         }

@@ -43,13 +43,14 @@ class AndroidEpubExporter(
         stagingRoot.mkdirs()
         val stagedFile = File(stagingRoot, "export-${UUID.randomUUID()}.epub")
         try {
+            val effectiveOptions = resolveEffectiveOptions(options)
             val exportOutcome = outputAdapter.export(
                 workspace = workspace,
                 document = document,
                 reconstruction = reconstruction,
                 records = records,
                 outputFile = stagedFile,
-                options = options,
+                options = effectiveOptions,
                 isCancelled = { cancelled.get() },
             )
             when (exportOutcome) {
@@ -94,6 +95,21 @@ class AndroidEpubExporter(
             stagedFile.delete()
         }
     }
+
+    private fun resolveEffectiveOptions(options: EpubExportOptions): EpubExportOptions {
+        if (!options.embedBurmeseFont || !isBurmeseLanguageTag(options.targetLanguageTag)) {
+            return if (options.embeddedFont == null) options else options.copy(embeddedFont = null)
+        }
+        val font = options.embeddedFont ?: loadBundledBurmeseFontOrNull()
+        return if (font == options.embeddedFont) options else options.copy(embeddedFont = font)
+    }
+
+    private fun loadBundledBurmeseFontOrNull(): EmbeddedEpubFont? = runCatching {
+        context.assets.open(EmbeddedEpubFont.BURMESE_ASSET_PATH).use { stream ->
+            val bytes = stream.readBytes()
+            if (bytes.isEmpty()) null else EmbeddedEpubFont(bytes = bytes)
+        }
+    }.getOrNull()
 
     companion object {
         private const val EXPORT_STAGE_DIR = "epub-exports"

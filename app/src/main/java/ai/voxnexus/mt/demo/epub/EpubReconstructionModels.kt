@@ -3,9 +3,65 @@ package ai.voxnexus.mt.demo.epub
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import java.io.File
+import java.util.Locale
 
 /**
- * Configuration options for Stage 4 EPUB reconstruction and export.
+ * Font payload embedded into exported EPUBs when target rendering requires script support
+ * (e.g., SIL OFL Noto Sans Myanmar for `targetLanguageTag == "my"`).
+ */
+data class EmbeddedEpubFont(
+    val fileName: String = DEFAULT_BURMESE_FONT_FILE_NAME,
+    val fontFamily: String = DEFAULT_BURMESE_FONT_FAMILY,
+    val mediaType: String = DEFAULT_BURMESE_FONT_MEDIA_TYPE,
+    val cssFormat: String = DEFAULT_BURMESE_FONT_CSS_FORMAT,
+    val bytes: ByteArray,
+) {
+    init {
+        require(fileName.isNotBlank()) { "fileName must not be blank" }
+        require(fontFamily.isNotBlank()) { "fontFamily must not be blank" }
+        require(mediaType.isNotBlank()) { "mediaType must not be blank" }
+        require(cssFormat.isNotBlank()) { "cssFormat must not be blank" }
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is EmbeddedEpubFont) return false
+        return fileName == other.fileName &&
+            fontFamily == other.fontFamily &&
+            mediaType == other.mediaType &&
+            cssFormat == other.cssFormat &&
+            bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = fileName.hashCode()
+        result = 31 * result + fontFamily.hashCode()
+        result = 31 * result + mediaType.hashCode()
+        result = 31 * result + cssFormat.hashCode()
+        result = 31 * result + bytes.contentHashCode()
+        return result
+    }
+
+    companion object {
+        const val BURMESE_ASSET_PATH = "fonts/epub/NotoSansMyanmar-Regular.otf"
+        const val DEFAULT_BURMESE_FONT_FILE_NAME = "NotoSansMyanmar-Regular.otf"
+        const val DEFAULT_BURMESE_FONT_FAMILY = "Noto Sans Myanmar"
+        const val DEFAULT_BURMESE_FONT_MEDIA_TYPE = "font/otf"
+        const val DEFAULT_BURMESE_FONT_CSS_FORMAT = "opentype"
+    }
+}
+
+internal fun isBurmeseLanguageTag(tag: String?): Boolean {
+    val normalized = tag?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    if (normalized.isEmpty()) return false
+    return normalized == "my" ||
+        normalized.startsWith("my-") ||
+        normalized.startsWith("my_") ||
+        normalized == "mya"
+}
+
+/**
+ * Configuration options for Stage 4 / M4 EPUB reconstruction and export.
  */
 data class EpubExportOptions(
     val mode: EpubOutputMode = EpubOutputMode.BILINGUAL,
@@ -14,6 +70,10 @@ data class EpubExportOptions(
     val injectBilingualCss: Boolean = true,
     val bilingualTranslationClass: String = DEFAULT_TRANSLATION_CLASS,
     val chapterTitleTranslations: Map<String, String> = emptyMap(),
+    val updateOpfTitle: Boolean = true,
+    val updateChapterHeadTitles: Boolean = true,
+    val embedBurmeseFont: Boolean = true,
+    val embeddedFont: EmbeddedEpubFont? = null,
 ) {
     init {
         require(bilingualTranslationClass.isNotBlank()) { "bilingualTranslationClass must not be blank" }
@@ -47,6 +107,7 @@ data class EpubExportStats(
     val entriesWritten: Int,
     val outputCompressedBytes: Long,
     val outputUncompressedBytes: Long,
+    val embeddedFontPath: String? = null,
 )
 
 sealed interface EpubExportResult {

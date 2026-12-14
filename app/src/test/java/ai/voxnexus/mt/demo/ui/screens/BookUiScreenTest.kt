@@ -141,13 +141,13 @@ class BookUiScreenTest {
             totalBlocks = 2,
             completedBlocks = 2,
             selectedTotalBlocks = 2,
-            exportedFileName = "sample.my.bilingual.epub",
+            exportedFileName = "sample_my_bilingual.epub",
             exportStats = EpubExportStats(2, 2, 0, 0, 1, 5, 1024, 2048),
             error = UiText(R.string.epub_error_fixed_layout),
         )
         render(exported)
         compose.onNodeWithTag("vnmt.epub.exportSummary").performScrollTo()
-            .assertTextContains("sample.my.bilingual.epub", substring = true)
+            .assertTextContains("sample_my_bilingual.epub", substring = true)
         compose.onNodeWithTag("vnmt.epub.export").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithTag("vnmt.epub.error").performScrollTo()
             .assertTextContains("Fixed-layout (pre-paginated) EPUBs are not supported yet.")

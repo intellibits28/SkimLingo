@@ -4,10 +4,17 @@ import ai.voxnexus.mt.demo.document.EpubOutputMode
 import org.w3c.dom.Element
 import java.util.Locale
 
+internal data class ManifestFontItem(
+    val id: String,
+    val href: String,
+    val mediaType: String,
+)
+
 /**
- * Pure-JVM Stage 4 updater for OPF `<dc:language>` metadata and EPUB TOC (`nav.xhtml` / `NCX`).
+ * Pure-JVM Stage 4 / M4 updater for OPF metadata/manifest and EPUB TOC (`nav.xhtml` / `NCX`).
  */
 internal object OpfAndTocUpdater {
+    private const val OPF_NS = "http://www.idpf.org/2007/opf"
     private const val DC_NS = "http://purl.org/dc/elements/1.1/"
     private val WHITESPACE_RUN = Regex("\\s+")
 
@@ -17,45 +24,129 @@ internal object OpfAndTocUpdater {
         mode: EpubOutputMode,
         targetLanguageTag: String,
         maxBytes: Long,
+    ): ByteArray? = updateOpfPackage(
+        opfBytes = opfBytes,
+        opfPath = opfPath,
+        mode = mode,
+        targetLanguageTag = targetLanguageTag,
+        updateLanguage = true,
+        updateTitle = false,
+        maxBytes = maxBytes,
+        manifestFontItem = null,
+    )
+
+    fun updateOpfPackage(
+        opfBytes: ByteArray,
+        opfPath: String,
+        mode: EpubOutputMode,
+        targetLanguageTag: String?,
+        updateLanguage: Boolean,
+        updateTitle: Boolean,
+        maxBytes: Long,
+        manifestFontItem: ManifestFontItem? = null,
     ): ByteArray? {
-        val cleanTarget = targetLanguageTag.trim()
-        if (cleanTarget.isEmpty()) return null
+        val cleanTarget = targetLanguageTag?.trim().orEmpty()
+        val shouldUpdateLanguage = updateLanguage && cleanTarget.isNotEmpty()
+        val shouldUpdateTitle = updateTitle && cleanTarget.isNotEmpty()
+        if (!shouldUpdateLanguage && !shouldUpdateTitle && manifestFontItem == null) {
+            return null
+        }
 
         val doc = SafeXmlParser.parse(opfBytes, opfPath)
         val root = doc.documentElement ?: return null
-        val metadataEl = elementsByLocalName(root, "metadata").firstOrNull() ?: return null
-        val languageEls = elementsByLocalName(metadataEl, "language")
+        val metadataEl = elementsByLocalName(root, "metadata").firstOrNull()
 
         var modified = false
-        when (mode) {
-            EpubOutputMode.TRANSLATION_ONLY -> {
-                val firstLang = languageEls.firstOrNull()
-                if (firstLang != null) {
-                    if (!firstLang.textContent.trim().equals(cleanTarget, ignoreCase = false)) {
-                        firstLang.textContent = cleanTarget
+        if (shouldUpdateLanguage && metadataEl != null) {
+            val languageEls = elementsByLocalName(metadataEl, "language")
+            when (mode) {
+                EpubOutputMode.TRANSLATION_ONLY -> {
+                    val firstLang = languageEls.firstOrNull()
+                    if (firstLang != null) {
+                        if (!firstLang.textContent.trim().equals(cleanTarget, ignoreCase = false)) {
+                            firstLang.textContent = cleanTarget
+                            modified = true
+                        }
+                    } else {
+                        val created = doc.createElementNS(DC_NS, "dc:language")
+                        created.textContent = cleanTarget
+                        metadataEl.appendChild(created)
                         modified = true
                     }
-                } else {
-                    val created = doc.createElementNS(DC_NS, "dc:language")
-                    created.textContent = cleanTarget
-                    metadataEl.appendChild(created)
+                }
+                EpubOutputMode.BILINGUAL -> {
+                    val alreadyDeclared = languageEls.any {
+                        it.textContent.trim().equals(cleanTarget, ignoreCase = true)
+                    }
+                    if (!alreadyDeclared) {
+                        val created = doc.createElementNS(DC_NS, "dc:language")
+                        created.textContent = cleanTarget
+                        metadataEl.appendChild(created)
+                        modified = true
+                    }
+                }
+            }
+        }
+
+        if (shouldUpdateTitle && metadataEl != null) {
+            val titleEl = elementsByLocalName(metadataEl, "title").firstOrNull()
+            if (titleEl != null) {
+                val existingTitle = collapseWhitespace(titleEl.textContent.orEmpty())
+                val suffix = formatOpfTitleSuffix(cleanTarget)
+                if (existingTitle.isNotEmpty() && !existingTitle.endsWith(suffix)) {
+                    titleEl.textContent = "$existingTitle $suffix"
                     modified = true
                 }
             }
-            EpubOutputMode.BILINGUAL -> {
-                val alreadyDeclared = languageEls.any {
-                    it.textContent.trim().equals(cleanTarget, ignoreCase = true)
+        }
+
+        if (manifestFontItem != null) {
+            val manifestEl = elementsByLocalName(root, "manifest").firstOrNull()
+            if (manifestEl != null) {
+                val existingItems = elementsByLocalName(manifestEl, "item")
+                val normalizedHref = EpubPathValidator.normalizedCollisionKey(manifestFontItem.href)
+                val alreadyListed = existingItems.any { item ->
+                    val rawHref = item.getAttribute("href").trim()
+                    rawHref.isNotEmpty() && EpubPathValidator.normalizedCollisionKey(rawHref) == normalizedHref
                 }
-                if (!alreadyDeclared) {
-                    val created = doc.createElementNS(DC_NS, "dc:language")
-                    created.textContent = cleanTarget
-                    metadataEl.appendChild(created)
+                if (!alreadyListed) {
+                    val existingIds = existingItems.mapNotNull {
+                        it.getAttribute("id").trim().takeIf { id -> id.isNotEmpty() }
+                    }.toHashSet()
+                    var candidateId = manifestFontItem.id
+                    var suffixCounter = 2
+                    while (candidateId in existingIds) {
+                        candidateId = "${manifestFontItem.id}-$suffixCounter"
+                        suffixCounter++
+                    }
+                    val manifestNs = manifestEl.namespaceURI ?: OPF_NS
+                    val newItem = if (manifestNs.isNotBlank()) {
+                        doc.createElementNS(manifestNs, "item")
+                    } else {
+                        doc.createElement("item")
+                    }
+                    newItem.setAttribute("id", candidateId)
+                    newItem.setAttribute("href", manifestFontItem.href)
+                    newItem.setAttribute("media-type", manifestFontItem.mediaType)
+                    manifestEl.appendChild(newItem)
                     modified = true
                 }
             }
         }
 
         return if (modified) SafeXmlSerializer.serialize(doc, opfPath, maxBytes) else null
+    }
+
+    private fun formatOpfTitleSuffix(targetLanguageTag: String): String {
+        val clean = targetLanguageTag.trim()
+        val normalized = clean.lowercase(Locale.ROOT)
+        return when {
+            isBurmeseLanguageTag(clean) ->
+                "(\u1019\u103C\u1014\u103A\u1019\u102C\u1018\u102C\u101E\u102C\u1015\u103C\u1014\u103A)"
+            normalized == "en" || normalized.startsWith("en-") || normalized.startsWith("en_") ->
+                "(English translation)"
+            else -> "($clean translation)"
+        }
     }
 
     fun updateNavToc(
@@ -141,7 +232,7 @@ internal object OpfAndTocUpdater {
             if (originalLabel.isEmpty() || originalLabel == translatedLabel || translatedLabel in originalLabel) {
                 translatedLabel
             } else {
-                "$originalLabel — $translatedLabel"
+                "$originalLabel \u2014 $translatedLabel"
             }
         }
     }
