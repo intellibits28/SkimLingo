@@ -3,6 +3,8 @@ package ai.voxnexus.mt.demo.ui.screens
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.engine.ModelState
+import ai.voxnexus.mt.demo.ui.BatteryAdvisoryKind
+import ai.voxnexus.mt.demo.ui.EpubBatteryAdvisory
 import ai.voxnexus.mt.demo.ui.EpubPhase
 import ai.voxnexus.mt.demo.ui.EpubUiState
 import ai.voxnexus.mt.demo.ui.LanguagePair
@@ -75,6 +77,8 @@ fun EpubScreen(
     onToggleChapter: (String) -> Unit,
     onSelectAllChapters: (Boolean) -> Unit,
     onTranslateOrStop: () -> Unit,
+    onPauseTranslation: () -> Unit = {},
+    onResumeTranslation: () -> Unit = {},
     onExport: () -> Unit,
     onImportModel: () -> Unit,
     onRetryModel: () -> Unit,
@@ -141,6 +145,8 @@ fun EpubScreen(
                 modelReady = ready,
                 textBusy = textBusy,
                 onTranslateOrStop = onTranslateOrStop,
+                onPauseTranslation = onPauseTranslation,
+                onResumeTranslation = onResumeTranslation,
                 onExport = onExport,
             )
         }
@@ -485,11 +491,13 @@ private fun EpubActionsCard(
     modelReady: Boolean,
     textBusy: Boolean,
     onTranslateOrStop: () -> Unit,
+    onPauseTranslation: () -> Unit,
+    onResumeTranslation: () -> Unit,
     onExport: () -> Unit,
 ) {
     val c = LocalVox.current
     VoxCard(Modifier.fillMaxWidth()) {
-        val showProgress = epub.phase == EpubPhase.TRANSLATING || epub.completedBlocks > 0
+        val showProgress = epub.isTranslatingActive || epub.completedBlocks > 0
         if (showProgress) {
             Text(
                 text = stringResource(R.string.epub_progress, epub.completedBlocks, epub.selectedTotalBlocks),
@@ -497,6 +505,15 @@ private fun EpubActionsCard(
                 style = VoxType.body,
                 color = c.ink,
             )
+            if (epub.phase == EpubPhase.TRANSLATING && epub.estimatedRemainingMs != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = formatEtaText(epub.estimatedRemainingMs),
+                    modifier = Modifier.testTag("vnmt.epub.eta"),
+                    style = VoxType.caption,
+                    color = c.muted,
+                )
+            }
             if (epub.activePreview.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -511,7 +528,48 @@ private fun EpubActionsCard(
             Spacer(Modifier.height(8.dp))
         }
 
-        if (epub.stopped && epub.phase != EpubPhase.TRANSLATING) {
+        if (epub.phase == EpubPhase.PAUSED_USER) {
+            Text(
+                text = stringResource(R.string.epub_status_paused_user),
+                modifier = Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("vnmt.epub.pausedStatus"),
+                style = VoxType.caption,
+                color = c.muted,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+
+        if (epub.phase == EpubPhase.PAUSED_THERMAL) {
+            val cooldownMs = epub.thermalCooldownRemainingMs
+            val thermalMessage = if (cooldownMs != null && cooldownMs > 0L && epub.thermalLevel.isCooledDown) {
+                val seconds = ((cooldownMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                stringResource(R.string.epub_thermal_resuming, seconds)
+            } else {
+                stringResource(R.string.epub_thermal_paused)
+            }
+            Text(
+                text = thermalMessage,
+                modifier = Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("vnmt.epub.thermalStatus"),
+                style = VoxType.caption,
+                color = c.error,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+
+        epub.batteryAdvisory?.let { advisory ->
+            Text(
+                text = formatBatteryAdvisoryText(advisory),
+                modifier = Modifier.testTag("vnmt.epub.batteryAdvisory"),
+                style = VoxType.caption,
+                color = if (advisory.kind == BatteryAdvisoryKind.LOW_BATTERY) c.error else c.muted,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+
+        if (epub.stopped && !epub.isTranslatingActive) {
             Text(stringResource(R.string.epub_status_stopped), style = VoxType.caption, color = c.muted)
             Spacer(Modifier.height(6.dp))
         }
@@ -554,13 +612,34 @@ private fun EpubActionsCard(
             Spacer(Modifier.height(10.dp))
         }
 
-        val isTranslating = epub.phase == EpubPhase.TRANSLATING
+        val isTranslating = epub.isTranslatingActive
         VoxPrimaryButton(
             text = stringResource(if (isTranslating) R.string.epub_stop else R.string.epub_translate),
             tag = "vnmt.epub.translate",
             enabled = if (isTranslating) true else (modelReady && !textBusy && epub.canTranslate),
             onClick = onTranslateOrStop,
         )
+
+        if (epub.phase == EpubPhase.TRANSLATING || epub.phase == EpubPhase.PAUSED_USER) {
+            Spacer(Modifier.height(8.dp))
+            if (epub.phase == EpubPhase.PAUSED_USER) {
+                VoxSecondaryButton(
+                    text = stringResource(R.string.epub_resume),
+                    tag = "vnmt.epub.resume",
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = true,
+                    onClick = onResumeTranslation,
+                )
+            } else {
+                VoxSecondaryButton(
+                    text = stringResource(R.string.epub_pause),
+                    tag = "vnmt.epub.pause",
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = true,
+                    onClick = onPauseTranslation,
+                )
+            }
+        }
 
         Spacer(Modifier.height(10.dp))
         val isExporting = epub.phase == EpubPhase.EXPORTING
@@ -571,5 +650,38 @@ private fun EpubActionsCard(
             enabled = epub.canExport,
             onClick = onExport,
         )
+    }
+}
+
+@Composable
+private fun formatEtaText(remainingMs: Long): String {
+    if (remainingMs < 60_000L) {
+        return stringResource(R.string.epub_eta_under_minute)
+    }
+    val totalMinutes = ((remainingMs + 30_000L) / 60_000L).toInt().coerceAtLeast(1)
+    val hours = totalMinutes / 60
+    val minutes = totalMinutes % 60
+    return if (hours > 0) {
+        stringResource(R.string.epub_eta_hours_minutes, hours, minutes)
+    } else {
+        stringResource(R.string.epub_eta_minutes, totalMinutes)
+    }
+}
+
+@Composable
+private fun formatBatteryAdvisoryText(advisory: EpubBatteryAdvisory): String = when (advisory.kind) {
+    BatteryAdvisoryKind.LOW_BATTERY -> stringResource(
+        R.string.epub_advisory_low_battery,
+        advisory.batteryPercent ?: 0,
+        advisory.remainingBlocks,
+    )
+    BatteryAdvisoryKind.UNPLUGGED_LONG_RUN -> if (advisory.batteryPercent != null) {
+        stringResource(
+            R.string.epub_advisory_long_run_battery,
+            advisory.batteryPercent,
+            advisory.remainingBlocks,
+        )
+    } else {
+        stringResource(R.string.epub_advisory_long_run, advisory.remainingBlocks)
     }
 }

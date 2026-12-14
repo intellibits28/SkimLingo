@@ -1,0 +1,128 @@
+package ai.voxnexus.mt.demo.ui
+
+import ai.voxnexus.mt.demo.document.EpubOutputMode
+import ai.voxnexus.mt.demo.engine.EngineRepository
+import ai.voxnexus.mt.demo.engine.ModelState
+import ai.voxnexus.mt.demo.epub.AndroidEpubExporter
+import ai.voxnexus.mt.demo.epub.AndroidEpubIntake
+import ai.voxnexus.mt.demo.persistence.EpubPersistenceStore
+import ai.voxnexus.mt.demo.persistence.RoomEpubPersistenceStore
+import ai.voxnexus.mt.demo.persistence.SkimLingoDatabase
+import ai.voxnexus.mt.demo.service.AndroidBookTranslationServiceHost
+import ai.voxnexus.mt.demo.service.BookTranslationBridge
+import ai.voxnexus.mt.demo.service.BookTranslationControlCallbacks
+import ai.voxnexus.mt.demo.translation.SequentialDocumentTranslator
+import android.app.Application
+import android.net.Uri
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Process-scoped holder owned by [ai.voxnexus.mt.demo.VnmtApp] so ongoing EPUB translations
+ * driven by [ai.voxnexus.mt.demo.service.BookTranslationService] survive Activity/ViewModel lifecycle changes.
+ */
+class EpubSessionRuntime(
+    app: Application,
+    private val engine: EngineRepository,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val epubIntake = AndroidEpubIntake(app)
+    private val epubExporter = AndroidEpubExporter(app)
+    private val deviceHealthMonitor = AndroidDeviceHealthMonitor(app)
+    private val persistenceStore: EpubPersistenceStore = RoomEpubPersistenceStore(
+        SkimLingoDatabase.getInstance(app),
+    )
+    private val serviceHost = AndroidBookTranslationServiceHost(app, BookTranslationBridge.shared)
+    private val activePair = MutableStateFlow(LanguagePair.DEFAULT)
+
+    @Volatile
+    private var epubIoCancel = AtomicBoolean(false)
+
+    val controller: EpubSessionController = EpubSessionController(
+        scope = scope,
+        pairProvider = { activePair.value },
+        translatorFactory = {
+            val ready = engine.state.value as? ModelState.Ready ?: return@EpubSessionController null
+            SequentialDocumentTranslator(ready.provider)
+        },
+        workspaceCleaner = { epubIntake.deleteWorkspace(it) },
+        deviceMonitor = deviceHealthMonitor,
+        persistenceStore = persistenceStore,
+        serviceHost = serviceHost,
+    )
+
+    val state: StateFlow<EpubUiState> = controller.state
+
+    private val serviceCallbacks = object : BookTranslationControlCallbacks {
+        override fun onPauseRequested() = controller.pauseTranslation()
+        override fun onResumeRequested() = controller.resumeTranslation()
+        override fun onStopRequested() = stopAll()
+    }
+
+    init {
+        BookTranslationBridge.shared.attachCallbacks(serviceCallbacks)
+        controller.observeDeviceHealth()
+    }
+
+    fun syncLanguagePair(pair: LanguagePair, notifyIfChanged: Boolean) {
+        val changed = activePair.value != pair
+        activePair.value = pair
+        if (changed && notifyIfChanged) {
+            controller.onLanguagePairChanged()
+        }
+    }
+
+    fun importEpub(uri: Uri) {
+        if (state.value.busy) return
+        val cancelFlag = AtomicBoolean(false)
+        epubIoCancel = cancelFlag
+        controller.importBook { onProgress, _ ->
+            epubIntake.importUri(uri, onProgress, cancelFlag)
+        }
+    }
+
+    fun exportEpub(destinationUri: Uri) {
+        if (!state.value.canExport) return
+        val cancelFlag = AtomicBoolean(false)
+        epubIoCancel = cancelFlag
+        controller.exportBook { book, records, options, _ ->
+            epubExporter.exportToUri(
+                workspace = book.workspace,
+                document = book.document,
+                reconstruction = book.reconstruction,
+                records = records,
+                destinationUri = destinationUri,
+                options = options,
+                cancelled = cancelFlag,
+            )
+        }
+    }
+
+    fun setOutputMode(mode: EpubOutputMode) = controller.setOutputMode(mode)
+
+    fun toggleChapter(chapterPath: String) = controller.toggleChapter(chapterPath)
+
+    fun selectAllChapters(selected: Boolean) = controller.selectAllChapters(selected)
+
+    fun translateOrStop() = controller.translateOrStop()
+
+    fun pause() = controller.pauseTranslation()
+
+    fun resume() = controller.resumeTranslation()
+
+    fun stopAll() {
+        epubIoCancel.set(true)
+        controller.cancelCurrentOperation()
+    }
+
+    fun clearBook() {
+        epubIoCancel.set(true)
+        controller.clearBook()
+    }
+
+    fun suggestedExportFileName(): String = controller.suggestedExportFileName()
+}

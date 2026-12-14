@@ -1,6 +1,7 @@
 package ai.voxnexus.mt.demo
 
 import ai.voxnexus.mt.demo.engine.ModelState
+import ai.voxnexus.mt.demo.service.BookTranslationService
 import ai.voxnexus.mt.demo.ui.LanguagePair
 import ai.voxnexus.mt.demo.ui.LanguagePair.Side
 import ai.voxnexus.mt.demo.ui.Languages
@@ -14,13 +15,16 @@ import ai.voxnexus.mt.demo.ui.screens.LanguagePickerScreen
 import ai.voxnexus.mt.demo.ui.screens.LicensesScreen
 import ai.voxnexus.mt.demo.ui.theme.LocalVox
 import ai.voxnexus.mt.demo.ui.theme.VoxTheme
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -47,11 +51,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 class MainActivity : ComponentActivity() {
     private val vm: TranslateViewModel by viewModels()
+    private var openEpubRequested by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) handleAutomation(intent)
+        if (savedInstanceState == null) {
+            handleAutomation(intent)
+            handleNavigationIntent(intent)
+        }
         setContent {
             val ui by vm.ui.collectAsStateWithLifecycle()
             val dark = ui.dark
@@ -68,6 +76,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleAutomation(intent)
+        handleNavigationIntent(intent)
+    }
+
+    private fun handleNavigationIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(BookTranslationService.EXTRA_OPEN_EPUB, false) == true) {
+            openEpubRequested = true
+        }
     }
 
     /**
@@ -87,6 +102,12 @@ class MainActivity : ComponentActivity() {
         val model by vm.model.collectAsStateWithLifecycle()
         var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
         var languagePickerReturn by rememberSaveable { mutableStateOf(Screen.HOME) }
+        LaunchedEffect(openEpubRequested) {
+            if (openEpubRequested) {
+                screen = Screen.EPUB
+                openEpubRequested = false
+            }
+        }
         BackHandler(enabled = screen != Screen.HOME) {
             screen = when (screen) {
                 Screen.LICENSES -> Screen.ABOUT
@@ -121,6 +142,25 @@ class MainActivity : ComponentActivity() {
         }
         val exportEpub = {
             epubCreator.launch(vm.suggestedEpubExportFileName())
+        }
+        val notificationPermissionLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) {
+            vm.translateOrStopEpub()
+        }
+        val translateOrStopEpub = {
+            if (epubUi.isTranslatingActive) {
+                vm.translateOrStopEpub()
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                vm.translateOrStopEpub()
+            }
         }
 
         val importFailed = getString(R.string.error_import)
@@ -192,7 +232,9 @@ class MainActivity : ComponentActivity() {
                     onSelectMode = vm::setEpubOutputMode,
                     onToggleChapter = vm::toggleEpubChapter,
                     onSelectAllChapters = vm::selectAllEpubChapters,
-                    onTranslateOrStop = vm::translateOrStopEpub,
+                    onTranslateOrStop = translateOrStopEpub,
+                    onPauseTranslation = vm::pauseEpub,
+                    onResumeTranslation = vm::resumeEpub,
                     onExport = exportEpub,
                     onImportModel = pickModel,
                     onRetryModel = vm::retryModel,

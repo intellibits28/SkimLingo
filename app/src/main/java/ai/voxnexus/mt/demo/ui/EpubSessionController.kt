@@ -14,6 +14,14 @@ import ai.voxnexus.mt.demo.epub.EpubValidationErrorCode
 import ai.voxnexus.mt.demo.epub.EpubValidationIssue
 import ai.voxnexus.mt.demo.epub.LoadedEpubBook
 import ai.voxnexus.mt.demo.epub.ValidatedEpubWorkspace
+import ai.voxnexus.mt.demo.persistence.BookJobStatus
+import ai.voxnexus.mt.demo.persistence.EpubPersistenceCoordinator
+import ai.voxnexus.mt.demo.persistence.EpubPersistenceStore
+import ai.voxnexus.mt.demo.persistence.NoOpEpubPersistenceStore
+import ai.voxnexus.mt.demo.service.BookTranslationNotificationState
+import ai.voxnexus.mt.demo.service.BookTranslationRunStatus
+import ai.voxnexus.mt.demo.service.BookTranslationServiceHost
+import ai.voxnexus.mt.demo.service.NoOpBookTranslationServiceHost
 import ai.voxnexus.mt.demo.translation.BlockRecordSink
 import ai.voxnexus.mt.demo.translation.DocumentTranslator
 import kotlinx.coroutines.CancellationException
@@ -21,12 +29,16 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -41,18 +53,41 @@ class EpubSessionController(
     private val workspaceCleaner: (ValidatedEpubWorkspace) -> Unit = { it.workspaceDir.deleteRecursively() },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val deviceMonitor: DeviceHealthMonitor = NoOpDeviceHealthMonitor,
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val thermalCooldownMs: Long = EpubThermalPolicy.DEFAULT_COOLDOWN_MS,
+    private val thermalTickMs: Long = EpubThermalPolicy.DEFAULT_COOLDOWN_TICK_MS,
+    persistenceStore: EpubPersistenceStore = NoOpEpubPersistenceStore,
+    private val serviceHost: BookTranslationServiceHost = NoOpBookTranslationServiceHost,
 ) {
-    private val _state = MutableStateFlow(EpubUiState())
+    private val _state = MutableStateFlow(applyDeviceAndEta(EpubUiState()))
     val state: StateFlow<EpubUiState> = _state.asStateFlow()
 
     private val recordsLock = Any()
     private val records = LinkedHashMap<BlockId, TranslationRecord>()
     private var recordsPair: DocumentLanguagePair? = null
+    private var currentJobId: String? = null
+    private val segmentAttempts = HashMap<BlockId, Int>()
+    private val persistence = EpubPersistenceCoordinator(persistenceStore)
+    private val etaEstimator = EpubEtaEstimator()
 
     private var currentBook: LoadedEpubBook? = null
     private var activeJob: Job? = null
     private var activeCancelFlag: AtomicBoolean? = null
+    private var activeStopSignal: MutableStateFlow<Boolean>? = null
+    private var activeUserPausedSignal: MutableStateFlow<Boolean>? = null
     private var activeTranslator: DocumentTranslator? = null
+
+    fun observeDeviceHealth(): Job = scope.launch(defaultDispatcher) {
+        deviceMonitor.state.collect { snapshot ->
+            _state.update { current -> applyDeviceAndEta(current, snapshot) }
+        }
+    }
+
+    fun refreshDeviceHealth() {
+        val snapshot = deviceMonitor.state.value
+        _state.update { current -> applyDeviceAndEta(current, snapshot) }
+    }
 
     fun importBook(
         runIntake: suspend (onProgress: (Float) -> Unit, isCancelled: () -> Boolean) -> EpubIntakeResult,
@@ -63,6 +98,8 @@ class EpubSessionController(
         synchronized(recordsLock) {
             records.clear()
             recordsPair = null
+            currentJobId = null
+            segmentAttempts.clear()
         }
         previousWorkspace?.let { runCatching { workspaceCleaner(it) } }
 
@@ -114,6 +151,26 @@ class EpubSessionController(
                                     reconstruction = extraction.reconstruction,
                                 )
                                 currentBook = loaded
+                                val uiPair = pairProvider()
+                                val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
+                                val rehydrated = withContext(ioDispatcher) {
+                                    persistence.rehydrateBook(
+                                        book = loaded,
+                                        pair = docPair,
+                                        mode = mode,
+                                        selectedChapterPaths = null,
+                                        nowMs = clockMs(),
+                                    )
+                                }
+                                synchronized(recordsLock) {
+                                    records.clear()
+                                    recordsPair = docPair
+                                    records.putAll(rehydrated.reusableRecords)
+                                    currentJobId = rehydrated.jobId
+                                    segmentAttempts.clear()
+                                    segmentAttempts.putAll(rehydrated.segmentAttempts)
+                                }
+                                val savedSelection = rehydrated.job?.selectedChapters?.toSet().orEmpty()
                                 val countsByChapter = HashMap<String, Int>()
                                 for (block in extraction.document.blocks) {
                                     val chapterPath = extraction.reconstruction.blocksById[block.id]?.chapterPath
@@ -122,6 +179,10 @@ class EpubSessionController(
                                         countsByChapter[chapterPath] = (countsByChapter[chapterPath] ?: 0) + 1
                                     }
                                 }
+                                val hasValidSavedSelection = savedSelection.isNotEmpty() &&
+                                    extraction.reconstruction.spineChapters.any { ch ->
+                                        (countsByChapter[ch.resolvedPath] ?: 0) > 0 && ch.resolvedPath in savedSelection
+                                    }
                                 val chapterItems = extraction.reconstruction.spineChapters.map { ch ->
                                     val count = countsByChapter[ch.resolvedPath] ?: 0
                                     EpubChapterUiItem(
@@ -130,23 +191,35 @@ class EpubSessionController(
                                         title = ch.label?.takeIf { it.isNotBlank() } ?: "",
                                         blockCount = count,
                                         completedBlocks = 0,
-                                        selected = count > 0,
+                                        selected = if (hasValidSavedSelection) {
+                                            count > 0 && ch.resolvedPath in savedSelection
+                                        } else {
+                                            count > 0
+                                        },
                                     )
                                 }
-                                val selectedBlocks = chapterItems.filter { it.selected }.sumOf { it.blockCount }
                                 val resolvedTitle = extraction.document.metadata?.title
                                     ?.takeIf { it.isNotBlank() }
                                     ?: intake.workspace.displayName
-                                _state.value = EpubUiState(
-                                    phase = EpubPhase.READY,
-                                    displayName = intake.workspace.displayName,
-                                    bookTitle = resolvedTitle,
-                                    author = extraction.document.metadata?.author,
-                                    declaredLanguage = extraction.document.metadata?.declaredLanguage,
-                                    outputMode = mode,
-                                    chapters = chapterItems,
-                                    totalBlocks = extraction.document.blocks.size,
-                                    selectedTotalBlocks = selectedBlocks,
+                                val initialPhase = if (rehydrated.reusableRecords.isNotEmpty()) {
+                                    EpubPhase.TRANSLATED
+                                } else {
+                                    EpubPhase.READY
+                                }
+                                _state.value = recomputeProgress(
+                                    EpubUiState(
+                                        phase = initialPhase,
+                                        displayName = intake.workspace.displayName,
+                                        bookTitle = resolvedTitle,
+                                        author = extraction.document.metadata?.author,
+                                        declaredLanguage = extraction.document.metadata?.declaredLanguage,
+                                        outputMode = mode,
+                                        chapters = chapterItems,
+                                        totalBlocks = extraction.document.blocks.size,
+                                        failedBlocks = rehydrated.failedCount,
+                                        restoredBlocksCount = rehydrated.reusableRecords.size,
+                                        cacheHitsCount = rehydrated.cacheHitCount,
+                                    ),
                                 )
                             }
                         }
@@ -163,6 +236,48 @@ class EpubSessionController(
                 )
             } finally {
                 if (activeCancelFlag === cancelFlag) activeCancelFlag = null
+            }
+        }
+    }
+
+    fun onLanguagePairChanged() {
+        if (_state.value.busy) return
+        val book = currentBook ?: return
+        val uiPair = pairProvider()
+        val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
+        val mode = _state.value.outputMode
+        val selected = _state.value.chapters.filter { it.selected && it.blockCount > 0 }.map { it.path }.toSet()
+        scope.launch(defaultDispatcher) {
+            val rehydrated = withContext(ioDispatcher) {
+                persistence.rehydrateBook(
+                    book = book,
+                    pair = docPair,
+                    mode = mode,
+                    selectedChapterPaths = selected,
+                    nowMs = clockMs(),
+                )
+            }
+            if (currentBook !== book || _state.value.busy) return@launch
+            synchronized(recordsLock) {
+                records.clear()
+                recordsPair = docPair
+                records.putAll(rehydrated.reusableRecords)
+                currentJobId = rehydrated.jobId
+                segmentAttempts.clear()
+                segmentAttempts.putAll(rehydrated.segmentAttempts)
+            }
+            _state.update { current ->
+                recomputeProgress(
+                    current.copy(
+                        phase = if (rehydrated.reusableRecords.isNotEmpty()) EpubPhase.TRANSLATED else EpubPhase.READY,
+                        failedBlocks = rehydrated.failedCount,
+                        restoredBlocksCount = rehydrated.reusableRecords.size,
+                        cacheHitsCount = rehydrated.cacheHitCount,
+                        stopped = false,
+                        truncated = false,
+                        error = null,
+                    ),
+                )
             }
         }
     }
@@ -193,7 +308,7 @@ class EpubSessionController(
     }
 
     fun translateOrStop() {
-        if (_state.value.phase == EpubPhase.TRANSLATING) {
+        if (_state.value.isTranslatingActive) {
             stopTranslation()
             return
         }
@@ -208,23 +323,35 @@ class EpubSessionController(
         val docTranslator = translatorFactory() ?: return
         val uiPair = pairProvider()
         val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
+        val outputMode = _state.value.outputMode
 
-        val existingSnapshot: Map<BlockId, TranslationRecord> = synchronized(recordsLock) {
+        val existingSnapshot: LinkedHashMap<BlockId, TranslationRecord> = synchronized(recordsLock) {
             if (recordsPair != docPair) {
                 records.clear()
                 recordsPair = docPair
+                currentJobId = null
+                segmentAttempts.clear()
             }
-            records.filterValues {
-                it.documentId == book.document.id &&
-                    it.sourceRevision == book.document.sourceRevision &&
-                    it.pair == docPair &&
-                    it.status == BlockStatus.COMPLETED
-            }
+            LinkedHashMap(
+                records.filterValues {
+                    it.documentId == book.document.id &&
+                        it.sourceRevision == book.document.sourceRevision &&
+                        it.pair == docPair &&
+                        it.status == BlockStatus.COMPLETED
+                },
+            )
         }
 
         val cancelFlag = AtomicBoolean(false)
+        val stopSignal = MutableStateFlow(false)
+        val userPausedSignal = MutableStateFlow(false)
         activeCancelFlag = cancelFlag
+        activeStopSignal = stopSignal
+        activeUserPausedSignal = userPausedSignal
         activeTranslator = docTranslator
+        etaEstimator.reset()
+
+        val initialChapterTitle = findActiveChapterTitle(book, selectedChapters, existingSnapshot)
 
         _state.update { current ->
             recomputeProgress(
@@ -234,16 +361,127 @@ class EpubSessionController(
                     truncated = false,
                     failedBlocks = 0,
                     activePreview = "",
+                    activeChapterTitle = initialChapterTitle,
                     exportStats = null,
                     exportedFileName = null,
                     exportWarningCount = 0,
+                    thermalCooldownRemainingMs = null,
+                    thermalPauseCount = 0,
+                    estimatedRemainingMs = null,
+                    averageBlockMs = null,
                     error = null,
                 ),
             )
         }
 
         activeJob = scope.launch(defaultDispatcher) {
+            var resolvedJobId: String? = null
             try {
+                val rehydrated = withContext(ioDispatcher) {
+                    persistence.rehydrateBook(
+                        book = book,
+                        pair = docPair,
+                        mode = outputMode,
+                        selectedChapterPaths = selectedChapters,
+                        nowMs = clockMs(),
+                    )
+                }
+                resolvedJobId = rehydrated.jobId
+                synchronized(recordsLock) {
+                    currentJobId = rehydrated.jobId
+                    for ((blockId, rec) in rehydrated.reusableRecords) {
+                        if (blockId !in existingSnapshot) {
+                            existingSnapshot[blockId] = rec
+                        }
+                        if (blockId !in records) {
+                            records[blockId] = rec
+                        }
+                    }
+                    for ((blockId, count) in rehydrated.segmentAttempts) {
+                        if (blockId !in segmentAttempts) {
+                            segmentAttempts[blockId] = count
+                        }
+                    }
+                }
+                val resumedChapterTitle = findActiveChapterTitle(book, selectedChapters, existingSnapshot)
+                val startedUiState = _state.updateAndGetCompat { current ->
+                    recomputeProgress(
+                        current.copy(
+                            restoredBlocksCount = rehydrated.reusableRecords.size,
+                            cacheHitsCount = rehydrated.cacheHitCount,
+                            activeChapterTitle = resumedChapterTitle,
+                        ),
+                    )
+                }
+                serviceHost.onTranslationStarted(notificationSnapshot(startedUiState))
+
+                val blocksToTranslateCount = book.document.blocks.count { block ->
+                    val chapterPath = book.reconstruction.blocksById[block.id]?.chapterPath
+                        ?: block.structure.parentKey
+                    chapterPath != null &&
+                        chapterPath in selectedChapters &&
+                        block.id !in existingSnapshot
+                }
+
+                suspend fun persistJobSnapshot(jobStatus: BookJobStatus) {
+                    val completedNow = synchronized(recordsLock) {
+                        records.values.count { it.status == BlockStatus.COMPLETED }
+                    }
+                    val failedNow = synchronized(recordsLock) {
+                        records.values.count { it.status == BlockStatus.FAILED }
+                    }
+                    withContext(NonCancellable + ioDispatcher) {
+                        persistence.saveJobProgress(
+                            jobId = rehydrated.jobId,
+                            book = book,
+                            pair = docPair,
+                            mode = outputMode,
+                            selectedChapters = selectedChapters,
+                            completedBlocks = completedNow,
+                            failedBlocks = failedNow,
+                            flaggedBlocks = rehydrated.flaggedCount,
+                            status = jobStatus,
+                            nowMs = clockMs(),
+                        )
+                    }
+                }
+
+                persistJobSnapshot(BookJobStatus.RUNNING)
+
+                if (blocksToTranslateCount > 0 &&
+                    (
+                        awaitUserPauseIfNeeded(cancelFlag, stopSignal, userPausedSignal) { userPaused ->
+                            persistJobSnapshot(
+                                if (userPaused) BookJobStatus.PAUSED_USER else BookJobStatus.RUNNING,
+                            )
+                        } ||
+                            awaitThermalCooldownIfNeeded(cancelFlag, stopSignal) { thermalPaused ->
+                                persistJobSnapshot(
+                                    if (thermalPaused) BookJobStatus.PAUSED_THERMAL else BookJobStatus.RUNNING,
+                                )
+                            }
+                        )
+                ) {
+                    persistJobSnapshot(BookJobStatus.STOPPED)
+                    _state.update { current ->
+                        val completedCount = synchronized(recordsLock) {
+                            records.values.count { it.status == BlockStatus.COMPLETED }
+                        }
+                        recomputeProgress(
+                            current.copy(
+                                phase = if (completedCount > 0) EpubPhase.TRANSLATED else EpubPhase.READY,
+                                stopped = true,
+                                thermalCooldownRemainingMs = null,
+                                activePreview = "",
+                                activeChapterTitle = null,
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+
+                var processedInRun = 0
+                var blockStartMs = clockMs()
                 val result = pipeline.translateBook(
                     book = book,
                     translator = docTranslator,
@@ -254,10 +492,53 @@ class EpubSessionController(
                         _state.update { it.copy(activePreview = partial) }
                     },
                     onRecord = BlockRecordSink { record ->
-                        synchronized(recordsLock) {
+                        val blockElapsedMs = (clockMs() - blockStartMs).coerceAtLeast(0L)
+                        val prevAttempts = synchronized(recordsLock) {
                             records[record.blockId] = record
+                            segmentAttempts[record.blockId] ?: 0
                         }
-                        _state.update { current -> recomputeProgress(current) }
+                        val savedSegment = withContext(NonCancellable + ioDispatcher) {
+                            persistence.persistBlockOutcome(
+                                jobId = rehydrated.jobId,
+                                book = book,
+                                record = record,
+                                previousAttempts = prevAttempts,
+                                nowMs = clockMs(),
+                            )
+                        }
+                        if (savedSegment != null) {
+                            synchronized(recordsLock) {
+                                segmentAttempts[record.blockId] = savedSegment.attempts
+                            }
+                        }
+                        processedInRun++
+                        if (record.status == BlockStatus.COMPLETED || record.status == BlockStatus.FAILED) {
+                            etaEstimator.recordBlockDurationMs(blockElapsedMs)
+                        }
+                        val currentChapterLabel = chapterLabelForBlock(book, record.blockId)
+                        val updatedState = _state.updateAndGetCompat { current ->
+                            recomputeProgress(current.copy(activeChapterTitle = currentChapterLabel))
+                        }
+                        serviceHost.onTranslationUpdated(notificationSnapshot(updatedState))
+                        if (!cancelFlag.get() && !stopSignal.value && processedInRun < blocksToTranslateCount) {
+                            val stoppedWhilePaused = awaitUserPauseIfNeeded(
+                                cancelFlag,
+                                stopSignal,
+                                userPausedSignal,
+                            ) { userPaused ->
+                                persistJobSnapshot(
+                                    if (userPaused) BookJobStatus.PAUSED_USER else BookJobStatus.RUNNING,
+                                )
+                            }
+                            if (!stoppedWhilePaused) {
+                                awaitThermalCooldownIfNeeded(cancelFlag, stopSignal) { thermalPaused ->
+                                    persistJobSnapshot(
+                                        if (thermalPaused) BookJobStatus.PAUSED_THERMAL else BookJobStatus.RUNNING,
+                                    )
+                                }
+                            }
+                        }
+                        blockStartMs = clockMs()
                     },
                 )
 
@@ -278,6 +559,13 @@ class EpubSessionController(
                 } else {
                     null
                 }
+                val wasStopped = result.cancelled || stopSignal.value
+                val finalJobStatus = when {
+                    wasStopped -> BookJobStatus.STOPPED
+                    failedCount > 0 -> BookJobStatus.FAILED
+                    else -> BookJobStatus.COMPLETED
+                }
+                persistJobSnapshot(finalJobStatus)
 
                 _state.update { current ->
                     recomputeProgress(
@@ -285,13 +573,37 @@ class EpubSessionController(
                             phase = if (completedCount > 0) EpubPhase.TRANSLATED else EpubPhase.READY,
                             failedBlocks = failedCount,
                             truncated = result.truncated,
-                            stopped = result.cancelled,
+                            stopped = wasStopped,
+                            thermalCooldownRemainingMs = null,
                             activePreview = "",
+                            activeChapterTitle = null,
                             error = errorText,
                         ),
                     )
                 }
             } catch (e: CancellationException) {
+                resolvedJobId?.let { jobId ->
+                    val completedNow = synchronized(recordsLock) {
+                        records.values.count { it.status == BlockStatus.COMPLETED }
+                    }
+                    val failedNow = synchronized(recordsLock) {
+                        records.values.count { it.status == BlockStatus.FAILED }
+                    }
+                    withContext(NonCancellable + ioDispatcher) {
+                        persistence.saveJobProgress(
+                            jobId = jobId,
+                            book = book,
+                            pair = docPair,
+                            mode = outputMode,
+                            selectedChapters = selectedChapters,
+                            completedBlocks = completedNow,
+                            failedBlocks = failedNow,
+                            flaggedBlocks = 0,
+                            status = BookJobStatus.STOPPED,
+                            nowMs = clockMs(),
+                        )
+                    }
+                }
                 _state.update { current ->
                     val completed = synchronized(recordsLock) {
                         records.values.count { it.status == BlockStatus.COMPLETED }
@@ -300,12 +612,36 @@ class EpubSessionController(
                         current.copy(
                             phase = if (completed > 0) EpubPhase.TRANSLATED else EpubPhase.READY,
                             stopped = true,
+                            thermalCooldownRemainingMs = null,
                             activePreview = "",
+                            activeChapterTitle = null,
                         ),
                     )
                 }
                 throw e
             } catch (_: Throwable) {
+                resolvedJobId?.let { jobId ->
+                    val completedNow = synchronized(recordsLock) {
+                        records.values.count { it.status == BlockStatus.COMPLETED }
+                    }
+                    val failedNow = synchronized(recordsLock) {
+                        records.values.count { it.status == BlockStatus.FAILED }
+                    }
+                    withContext(NonCancellable + ioDispatcher) {
+                        persistence.saveJobProgress(
+                            jobId = jobId,
+                            book = book,
+                            pair = docPair,
+                            mode = outputMode,
+                            selectedChapters = selectedChapters,
+                            completedBlocks = completedNow,
+                            failedBlocks = failedNow,
+                            flaggedBlocks = 0,
+                            status = BookJobStatus.FAILED,
+                            nowMs = clockMs(),
+                        )
+                    }
+                }
                 _state.update { current ->
                     val completed = synchronized(recordsLock) {
                         records.values.count { it.status == BlockStatus.COMPLETED }
@@ -313,7 +649,9 @@ class EpubSessionController(
                     recomputeProgress(
                         current.copy(
                             phase = if (completed > 0) EpubPhase.TRANSLATED else EpubPhase.READY,
+                            thermalCooldownRemainingMs = null,
                             activePreview = "",
+                            activeChapterTitle = null,
                             error = Messages.epub(
                                 EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "EPUB translation failed"),
                             ),
@@ -321,7 +659,10 @@ class EpubSessionController(
                     )
                 }
             } finally {
+                serviceHost.onTranslationFinished()
                 if (activeTranslator === docTranslator) activeTranslator = null
+                if (activeUserPausedSignal === userPausedSignal) activeUserPausedSignal = null
+                if (activeStopSignal === stopSignal) activeStopSignal = null
                 if (activeCancelFlag === cancelFlag) activeCancelFlag = null
             }
         }
@@ -409,13 +750,26 @@ class EpubSessionController(
         }
     }
 
+    fun pauseTranslation() {
+        if (!_state.value.isTranslatingActive) return
+        activeUserPausedSignal?.value = true
+    }
+
+    fun resumeTranslation() {
+        activeUserPausedSignal?.value = false
+    }
+
     fun stopTranslation() {
         activeCancelFlag?.set(true)
+        activeStopSignal?.value = true
+        activeUserPausedSignal?.value = false
         activeTranslator?.cancel()
     }
 
     fun cancelCurrentOperation() {
         activeCancelFlag?.set(true)
+        activeStopSignal?.value = true
+        activeUserPausedSignal?.value = false
         activeTranslator?.cancel()
         activeJob?.cancel()
     }
@@ -427,10 +781,13 @@ class EpubSessionController(
         synchronized(recordsLock) {
             records.clear()
             recordsPair = null
+            currentJobId = null
+            segmentAttempts.clear()
         }
+        etaEstimator.reset()
         workspace?.let { runCatching { workspaceCleaner(it) } }
         val mode = _state.value.outputMode
-        _state.value = EpubUiState(phase = EpubPhase.EMPTY, outputMode = mode)
+        _state.value = applyDeviceAndEta(EpubUiState(phase = EpubPhase.EMPTY, outputMode = mode))
     }
 
     fun suggestedExportFileName(): String {
@@ -443,8 +800,214 @@ class EpubSessionController(
         )
     }
 
+    private suspend fun awaitUserPauseIfNeeded(
+        cancelFlag: AtomicBoolean,
+        stopSignal: MutableStateFlow<Boolean>,
+        userPausedSignal: MutableStateFlow<Boolean>,
+        onUserPauseChanged: suspend (Boolean) -> Unit = {},
+    ): Boolean {
+        if (cancelFlag.get() || stopSignal.value) return true
+        if (!userPausedSignal.value) return false
+
+        onUserPauseChanged(true)
+        val pausedUi = _state.updateAndGetCompat { current ->
+            applyDeviceAndEta(
+                current.copy(
+                    phase = EpubPhase.PAUSED_USER,
+                    thermalCooldownRemainingMs = null,
+                    activePreview = "",
+                ),
+            )
+        }
+        serviceHost.onTranslationUpdated(notificationSnapshot(pausedUi))
+
+        val (_, stopped) = combine(userPausedSignal, stopSignal) { paused, st -> paused to st }
+            .first { (paused, st) -> st || !paused }
+        if (stopped || cancelFlag.get()) return true
+
+        onUserPauseChanged(false)
+        val resumedUi = _state.updateAndGetCompat { current ->
+            applyDeviceAndEta(
+                current.copy(
+                    phase = EpubPhase.TRANSLATING,
+                    thermalCooldownRemainingMs = null,
+                ),
+            )
+        }
+        serviceHost.onTranslationUpdated(notificationSnapshot(resumedUi))
+        return false
+    }
+
+    private suspend fun awaitThermalCooldownIfNeeded(
+        cancelFlag: AtomicBoolean,
+        stopSignal: MutableStateFlow<Boolean>,
+        onThermalPauseChanged: suspend (Boolean) -> Unit = {},
+    ): Boolean {
+        if (cancelFlag.get() || stopSignal.value) return true
+        val initial = deviceMonitor.state.value
+        if (!initial.thermalLevel.requiresPause) return false
+
+        onThermalPauseChanged(true)
+        val pausedInitial = _state.updateAndGetCompat { current ->
+            applyDeviceAndEta(
+                current.copy(
+                    phase = EpubPhase.PAUSED_THERMAL,
+                    thermalCooldownRemainingMs = null,
+                    thermalPauseCount = current.thermalPauseCount + 1,
+                    activePreview = "",
+                ),
+                initial,
+            )
+        }
+        serviceHost.onTranslationUpdated(notificationSnapshot(pausedInitial))
+
+        while (true) {
+            if (cancelFlag.get() || stopSignal.value) return true
+            val currentSnap = deviceMonitor.state.value
+            if (currentSnap.thermalLevel.requiresPause) {
+                val hotUi = _state.updateAndGetCompat { state ->
+                    applyDeviceAndEta(
+                        state.copy(
+                            phase = EpubPhase.PAUSED_THERMAL,
+                            thermalCooldownRemainingMs = null,
+                        ),
+                        currentSnap,
+                    )
+                }
+                serviceHost.onTranslationUpdated(notificationSnapshot(hotUi))
+                val (nextSnap, stopped) = combine(deviceMonitor.state, stopSignal) { s, st -> s to st }
+                    .first { (s, st) -> st || !s.thermalLevel.requiresPause }
+                if (stopped || cancelFlag.get()) return true
+                val cooledUi = _state.updateAndGetCompat { state -> applyDeviceAndEta(state, nextSnap) }
+                serviceHost.onTranslationUpdated(notificationSnapshot(cooledUi))
+            }
+
+            if (thermalCooldownMs <= 0L) {
+                break
+            }
+
+            val cooldownEndMs = clockMs() + thermalCooldownMs
+            var reheated = false
+            while (true) {
+                if (cancelFlag.get() || stopSignal.value) return true
+                val snap = deviceMonitor.state.value
+                if (snap.thermalLevel.requiresPause) {
+                    val spikeUi = _state.updateAndGetCompat { state ->
+                        applyDeviceAndEta(state.copy(thermalCooldownRemainingMs = null), snap)
+                    }
+                    serviceHost.onTranslationUpdated(notificationSnapshot(spikeUi))
+                    reheated = true
+                    break
+                }
+                val remaining = cooldownEndMs - clockMs()
+                if (remaining <= 0L) {
+                    break
+                }
+                val countdownUi = _state.updateAndGetCompat { state ->
+                    applyDeviceAndEta(state.copy(thermalCooldownRemainingMs = remaining), snap)
+                }
+                serviceHost.onTranslationUpdated(notificationSnapshot(countdownUi))
+                val stepMs = minOf(remaining, thermalTickMs.coerceAtLeast(1L))
+                val trigger = withTimeoutOrNull(stepMs) {
+                    combine(deviceMonitor.state, stopSignal) { s, st -> s to st }
+                        .first { (s, st) -> st || s.thermalLevel.requiresPause }
+                }
+                if (trigger != null) {
+                    if (trigger.second || cancelFlag.get()) return true
+                    reheated = true
+                    break
+                }
+            }
+            if (!reheated) break
+        }
+
+        if (cancelFlag.get() || stopSignal.value) return true
+        onThermalPauseChanged(false)
+        val resumedThermalUi = _state.updateAndGetCompat { current ->
+            applyDeviceAndEta(
+                current.copy(
+                    phase = EpubPhase.TRANSLATING,
+                    thermalCooldownRemainingMs = null,
+                ),
+            )
+        }
+        serviceHost.onTranslationUpdated(notificationSnapshot(resumedThermalUi))
+        return false
+    }
+
+    private fun notificationSnapshot(ui: EpubUiState): BookTranslationNotificationState =
+        BookTranslationNotificationState(
+            bookTitle = ui.bookTitle?.takeIf { it.isNotBlank() } ?: ui.displayName ?: "EPUB",
+            chapterTitle = ui.activeChapterTitle,
+            completedBlocks = ui.completedBlocks,
+            totalBlocks = ui.selectedTotalBlocks,
+            status = when (ui.phase) {
+                EpubPhase.PAUSED_USER -> BookTranslationRunStatus.PAUSED_USER
+                EpubPhase.PAUSED_THERMAL -> BookTranslationRunStatus.PAUSED_THERMAL
+                else -> BookTranslationRunStatus.TRANSLATING
+            },
+            estimatedRemainingMs = ui.estimatedRemainingMs,
+            thermalCooldownRemainingMs = ui.thermalCooldownRemainingMs,
+            thermalCooledDown = ui.thermalLevel.isCooledDown,
+        )
+
+    private fun findActiveChapterTitle(
+        book: LoadedEpubBook,
+        selectedChapters: Set<String>,
+        existingSnapshot: Map<BlockId, TranslationRecord>,
+    ): String? {
+        val nextPending = book.document.blocks.firstOrNull { block ->
+            val chapterPath = book.reconstruction.blocksById[block.id]?.chapterPath
+                ?: block.structure.parentKey
+            chapterPath != null && chapterPath in selectedChapters && block.id !in existingSnapshot
+        } ?: return book.reconstruction.spineChapters.firstOrNull { it.resolvedPath in selectedChapters }?.let { ch ->
+            ch.label?.takeIf { it.isNotBlank() } ?: "Chapter ${ch.index + 1}"
+        }
+        return chapterLabelForBlock(book, nextPending.id)
+    }
+
+    private fun chapterLabelForBlock(book: LoadedEpubBook, blockId: BlockId): String? {
+        val chapterPath = book.reconstruction.blocksById[blockId]?.chapterPath ?: return null
+        val chapter = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }
+            ?: return null
+        return chapter.label?.takeIf { it.isNotBlank() } ?: "Chapter ${chapter.index + 1}"
+    }
+
+    private inline fun MutableStateFlow<EpubUiState>.updateAndGetCompat(
+        transform: (EpubUiState) -> EpubUiState,
+    ): EpubUiState {
+        while (true) {
+            val prev = value
+            val next = transform(prev)
+            if (compareAndSet(prev, next)) return next
+        }
+    }
+
+    private fun applyDeviceAndEta(
+        base: EpubUiState,
+        snapshot: DeviceHealthSnapshot = deviceMonitor.state.value,
+    ): EpubUiState {
+        val activeRun = base.isTranslatingActive
+        val avgMs = if (activeRun) etaEstimator.averageBlockMs else null
+        val remainingBlocks = (base.selectedTotalBlocks - base.completedBlocks).coerceAtLeast(0)
+        val etaMs = if (activeRun) etaEstimator.estimateRemainingMs(remainingBlocks) else null
+        val advisory = if (base.hasBook) {
+            EpubThermalPolicy.evaluateBatteryAdvisory(snapshot, remainingBlocks, etaMs)
+        } else {
+            null
+        }
+        return base.copy(
+            thermalLevel = snapshot.thermalLevel,
+            batteryPercent = snapshot.batteryPercent,
+            isCharging = snapshot.isCharging,
+            batteryAdvisory = advisory,
+            estimatedRemainingMs = etaMs,
+            averageBlockMs = avgMs,
+        )
+    }
+
     private fun recomputeProgress(base: EpubUiState): EpubUiState {
-        val book = currentBook ?: return base
+        val book = currentBook ?: return applyDeviceAndEta(base)
         val completedByChapter = HashMap<String, Int>()
         var totalCompletedSelected = 0
         val selectedPaths = base.chapters.filter { it.selected && it.blockCount > 0 }.map { it.path }.toSet()
@@ -464,10 +1027,12 @@ class EpubSessionController(
             ch.copy(completedBlocks = completedByChapter[ch.path] ?: 0)
         }
         val selectedTotal = updatedChapters.filter { it.selected && it.blockCount > 0 }.sumOf { it.blockCount }
-        return base.copy(
-            chapters = updatedChapters,
-            completedBlocks = totalCompletedSelected,
-            selectedTotalBlocks = selectedTotal,
+        return applyDeviceAndEta(
+            base.copy(
+                chapters = updatedChapters,
+                completedBlocks = totalCompletedSelected,
+                selectedTotalBlocks = selectedTotal,
+            ),
         )
     }
 }

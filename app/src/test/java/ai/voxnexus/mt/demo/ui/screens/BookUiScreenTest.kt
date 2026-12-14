@@ -9,11 +9,14 @@ import ai.voxnexus.mt.demo.engine.TranslationBackend
 import ai.voxnexus.mt.demo.engine.Translator
 import ai.voxnexus.mt.demo.epub.EpubExportStats
 import ai.voxnexus.mt.demo.model.PreparedModel
+import ai.voxnexus.mt.demo.ui.BatteryAdvisoryKind
+import ai.voxnexus.mt.demo.ui.EpubBatteryAdvisory
 import ai.voxnexus.mt.demo.ui.EpubChapterUiItem
 import ai.voxnexus.mt.demo.ui.EpubPhase
 import ai.voxnexus.mt.demo.ui.EpubUiState
 import ai.voxnexus.mt.demo.ui.LanguagePair
 import ai.voxnexus.mt.demo.ui.Links
+import ai.voxnexus.mt.demo.ui.ThermalLevel
 import ai.voxnexus.mt.demo.ui.UiText
 import ai.voxnexus.mt.demo.ui.theme.VoxTheme
 import androidx.compose.ui.test.assertIsEnabled
@@ -149,5 +152,44 @@ class BookUiScreenTest {
         compose.onNodeWithTag("vnmt.epub.error").performScrollTo()
             .assertTextContains("Fixed-layout (pre-paginated) EPUBs are not supported yet.")
         assertEquals(listOf("export"), calls)
+    }
+
+    @Test
+    fun translatingAndThermalPauseStatesShowEtaBatteryAdvisoryAndEnabledStop() {
+        val translating = EpubUiState(
+            phase = EpubPhase.TRANSLATING,
+            displayName = "sample.epub",
+            bookTitle = "Sample EPUB",
+            chapters = listOf(
+                EpubChapterUiItem("OEBPS/ch1.xhtml", 0, "Chapter One", blockCount = 120, completedBlocks = 20, selected = true),
+            ),
+            totalBlocks = 120,
+            completedBlocks = 20,
+            selectedTotalBlocks = 120,
+            estimatedRemainingMs = 5 * 60_000L,
+            batteryPercent = 18,
+            isCharging = false,
+            batteryAdvisory = EpubBatteryAdvisory(
+                kind = BatteryAdvisoryKind.LOW_BATTERY,
+                batteryPercent = 18,
+                remainingBlocks = 100,
+                estimatedDurationMs = 5 * 60_000L,
+            ),
+        )
+        render(translating)
+        compose.onNodeWithTag("vnmt.epub.eta").performScrollTo().assertTextContains("~5 min", substring = true)
+        compose.onNodeWithTag("vnmt.epub.batteryAdvisory").performScrollTo().assertTextContains("18%", substring = true)
+        compose.onNodeWithTag("vnmt.epub.translate").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(listOf("translateOrStop"), calls)
+
+        val pausedThermal = translating.copy(
+            phase = EpubPhase.PAUSED_THERMAL,
+            thermalLevel = ThermalLevel.MODERATE,
+            thermalCooldownRemainingMs = 15_000L,
+        )
+        render(pausedThermal)
+        compose.onNodeWithTag("vnmt.epub.thermalStatus").performScrollTo().assertTextContains("15s", substring = true)
+        compose.onNodeWithTag("vnmt.epub.translate").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(listOf("translateOrStop"), calls)
     }
 }

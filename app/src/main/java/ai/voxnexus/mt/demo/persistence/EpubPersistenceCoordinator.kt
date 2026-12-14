@@ -1,0 +1,348 @@
+package ai.voxnexus.mt.demo.persistence
+
+import ai.voxnexus.mt.demo.document.BlockId
+import ai.voxnexus.mt.demo.document.BlockStatus
+import ai.voxnexus.mt.demo.document.ContentBlock
+import ai.voxnexus.mt.demo.document.EpubOutputMode
+import ai.voxnexus.mt.demo.document.InlineMarkupPolicy
+import ai.voxnexus.mt.demo.document.LanguagePair
+import ai.voxnexus.mt.demo.document.TranslationRecord
+import ai.voxnexus.mt.demo.epub.LoadedEpubBook
+
+data class RehydratedBookState(
+    val jobId: String,
+    val job: BookJobRecord?,
+    val reusableRecords: Map<BlockId, TranslationRecord>,
+    val failedCount: Int,
+    val flaggedCount: Int,
+    val cacheHitCount: Int,
+    val segmentAttempts: Map<BlockId, Int>,
+)
+
+/**
+ * Pure-JVM coordinator bridging [LoadedEpubBook] / [TranslationRecord] workflows with
+ * [EpubPersistenceStore] (job/segment resume + `(sourceHash, sourceLang, targetLang)` cache).
+ */
+class EpubPersistenceCoordinator(
+    private val store: EpubPersistenceStore,
+) {
+    suspend fun rehydrateBook(
+        book: LoadedEpubBook,
+        pair: LanguagePair,
+        mode: EpubOutputMode,
+        selectedChapterPaths: Set<String>?,
+        nowMs: Long,
+    ): RehydratedBookState {
+        val jobId = TranslationCacheKeys.jobId(
+            bookSha256 = book.workspace.sourceSha256,
+            sourceLang = pair.source,
+            targetLang = pair.target,
+        )
+        val existingJob = store.loadJob(jobId)
+        val existingSegmentsByBlock = store.loadSegments(jobId).associateBy { it.blockId }
+        val chapterIndexByPath = book.reconstruction.spineChapters.associate { it.resolvedPath to it.index }
+
+        val reusableRecords = LinkedHashMap<BlockId, TranslationRecord>()
+        val segmentAttempts = HashMap<BlockId, Int>(book.document.blocks.size)
+        val segmentsByBlock = LinkedHashMap<BlockId, SegmentStateRecord>(book.document.blocks.size)
+        val segmentsToUpsert = mutableListOf<SegmentStateRecord>()
+        val cacheLookupBlocks = mutableListOf<Pair<ContentBlock, SegmentStateRecord>>()
+        var failedCount = 0
+        var flaggedCount = 0
+
+        for (block in book.document.blocks) {
+            val chapterPath = chapterPathFor(book, block)
+            val spineIndex = chapterIndexByPath[chapterPath] ?: -1
+            val cacheHash = TranslationCacheKeys.cacheSourceHash(block.sourceText, block.expectedPlaceholders)
+            val existing = existingSegmentsByBlock[block.id]
+
+            if (existing != null && existing.blockSourceHash == block.sourceHash) {
+                segmentsByBlock[block.id] = existing
+                segmentAttempts[block.id] = existing.attempts
+                val tr = existing.translation
+                if (existing.status.isReusableForResume &&
+                    tr != null &&
+                    isPlaceholderValid(block, tr)
+                ) {
+                    reusableRecords[block.id] = TranslationRecord(
+                        documentId = book.document.id,
+                        blockId = block.id,
+                        sourceRevision = book.document.sourceRevision,
+                        sourceHash = block.sourceHash,
+                        pair = pair,
+                        status = BlockStatus.COMPLETED,
+                        translatedText = tr,
+                    )
+                } else {
+                    when (existing.status) {
+                        SegmentStatus.FAILED -> {
+                            failedCount++
+                            cacheLookupBlocks += block to existing
+                        }
+                        SegmentStatus.FLAGGED -> flaggedCount++
+                        SegmentStatus.PENDING -> cacheLookupBlocks += block to existing
+                        SegmentStatus.DONE, SegmentStatus.EDITED -> cacheLookupBlocks += block to existing
+                    }
+                }
+            } else {
+                val created = SegmentStateRecord(
+                    segmentId = TranslationCacheKeys.segmentId(jobId, block.id),
+                    jobId = jobId,
+                    blockId = block.id,
+                    spineIndex = spineIndex,
+                    blockOrder = block.order,
+                    chapterPath = chapterPath,
+                    blockSourceHash = block.sourceHash,
+                    sourceHash = cacheHash,
+                    sourceText = block.sourceText,
+                    translation = null,
+                    status = SegmentStatus.PENDING,
+                    attempts = 0,
+                    qaFlags = null,
+                    updatedAtMs = nowMs,
+                )
+                segmentsByBlock[block.id] = created
+                segmentAttempts[block.id] = 0
+                segmentsToUpsert += created
+                cacheLookupBlocks += block to created
+            }
+        }
+
+        var cacheHitCount = 0
+        if (cacheLookupBlocks.isNotEmpty()) {
+            val hashes = cacheLookupBlocks.map { it.second.sourceHash }.distinct()
+            val cachedByHash = store.getCachedTranslations(hashes, pair.source, pair.target)
+            for ((block, segment) in cacheLookupBlocks) {
+                val entry = cachedByHash[segment.sourceHash] ?: continue
+                if (!isPlaceholderValid(block, entry.translation)) continue
+
+                reusableRecords[block.id] = TranslationRecord(
+                    documentId = book.document.id,
+                    blockId = block.id,
+                    sourceRevision = book.document.sourceRevision,
+                    sourceHash = block.sourceHash,
+                    pair = pair,
+                    status = BlockStatus.COMPLETED,
+                    translatedText = entry.translation,
+                )
+                if (segment.status == SegmentStatus.FAILED && failedCount > 0) {
+                    failedCount--
+                }
+                val promoted = segment.copy(
+                    translation = entry.translation,
+                    status = SegmentStatus.DONE,
+                    qaFlags = null,
+                    updatedAtMs = nowMs,
+                )
+                segmentsByBlock[block.id] = promoted
+                segmentsToUpsert.removeAll { it.segmentId == promoted.segmentId }
+                segmentsToUpsert += promoted
+                cacheHitCount++
+            }
+        }
+
+        if (segmentsToUpsert.isNotEmpty()) {
+            store.upsertSegments(segmentsToUpsert)
+        }
+
+        val resolvedJob = if (existingJob == null) {
+            val initialJob = BookJobRecord(
+                jobId = jobId,
+                bookSha256 = book.workspace.sourceSha256,
+                displayName = book.workspace.displayName,
+                bookTitle = book.document.metadata?.title,
+                sourceLang = pair.source,
+                targetLang = pair.target,
+                outputMode = mode,
+                selectedChapters = selectedChapterPaths?.sorted().orEmpty(),
+                totalBlocks = book.document.blocks.size,
+                completedBlocks = reusableRecords.size,
+                failedBlocks = failedCount,
+                flaggedBlocks = flaggedCount,
+                status = BookJobStatus.READY,
+                createdAtMs = nowMs,
+                updatedAtMs = nowMs,
+            )
+            store.upsertJob(initialJob)
+            initialJob
+        } else if (cacheHitCount > 0 || existingJob.totalBlocks != book.document.blocks.size) {
+            val refreshedJob = existingJob.copy(
+                totalBlocks = book.document.blocks.size,
+                completedBlocks = reusableRecords.size,
+                failedBlocks = failedCount,
+                flaggedBlocks = flaggedCount,
+                updatedAtMs = nowMs,
+            )
+            store.upsertJob(refreshedJob)
+            refreshedJob
+        } else {
+            existingJob
+        }
+
+        return RehydratedBookState(
+            jobId = jobId,
+            job = resolvedJob,
+            reusableRecords = reusableRecords,
+            failedCount = failedCount,
+            flaggedCount = flaggedCount,
+            cacheHitCount = cacheHitCount,
+            segmentAttempts = segmentAttempts,
+        )
+    }
+
+    suspend fun persistBlockOutcome(
+        jobId: String,
+        book: LoadedEpubBook,
+        record: TranslationRecord,
+        previousAttempts: Int,
+        qaFlags: String? = null,
+        nowMs: Long,
+    ): SegmentStateRecord? {
+        val block = book.document.blocks.firstOrNull { it.id == record.blockId } ?: return null
+        val chapterPath = chapterPathFor(book, block)
+        val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
+        val nextStatus = when (record.status) {
+            BlockStatus.COMPLETED -> SegmentStatus.DONE
+            BlockStatus.FAILED -> SegmentStatus.FAILED
+            BlockStatus.CANCELLED, BlockStatus.PENDING, BlockStatus.RUNNING, BlockStatus.STALE -> SegmentStatus.PENDING
+        }
+        val nextAttempts = if (nextStatus == SegmentStatus.DONE || nextStatus == SegmentStatus.FAILED) {
+            previousAttempts + 1
+        } else {
+            previousAttempts
+        }
+        val cacheHash = TranslationCacheKeys.cacheSourceHash(block.sourceText, block.expectedPlaceholders)
+        val segment = SegmentStateRecord(
+            segmentId = TranslationCacheKeys.segmentId(jobId, block.id),
+            jobId = jobId,
+            blockId = block.id,
+            spineIndex = spineIndex,
+            blockOrder = block.order,
+            chapterPath = chapterPath,
+            blockSourceHash = block.sourceHash,
+            sourceHash = cacheHash,
+            sourceText = block.sourceText,
+            translation = record.translatedText,
+            status = nextStatus,
+            attempts = nextAttempts,
+            qaFlags = qaFlags ?: record.failure?.kind?.name,
+            updatedAtMs = nowMs,
+        )
+        store.upsertSegment(segment)
+
+        val translatedText = record.translatedText
+        if (nextStatus == SegmentStatus.DONE && translatedText != null) {
+            store.putCachedTranslation(
+                TranslationCacheEntry(
+                    sourceHash = cacheHash,
+                    sourceLang = record.pair.source,
+                    targetLang = record.pair.target,
+                    translation = translatedText,
+                    updatedAtMs = nowMs,
+                ),
+            )
+        }
+        return segment
+    }
+
+    suspend fun markSegmentEdited(
+        jobId: String,
+        book: LoadedEpubBook,
+        blockId: BlockId,
+        pair: LanguagePair,
+        editedTranslation: String,
+        nowMs: Long,
+    ): SegmentStateRecord? {
+        val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
+        val chapterPath = chapterPathFor(book, block)
+        val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
+        val cacheHash = TranslationCacheKeys.cacheSourceHash(block.sourceText, block.expectedPlaceholders)
+        val segmentId = TranslationCacheKeys.segmentId(jobId, blockId)
+        val existingAttempts = store.loadSegments(jobId).firstOrNull { it.blockId == blockId }?.attempts ?: 0
+        val updated = SegmentStateRecord(
+            segmentId = segmentId,
+            jobId = jobId,
+            blockId = blockId,
+            spineIndex = spineIndex,
+            blockOrder = block.order,
+            chapterPath = chapterPath,
+            blockSourceHash = block.sourceHash,
+            sourceHash = cacheHash,
+            sourceText = block.sourceText,
+            translation = editedTranslation,
+            status = SegmentStatus.EDITED,
+            attempts = existingAttempts,
+            qaFlags = null,
+            updatedAtMs = nowMs,
+        )
+        store.upsertSegment(updated)
+        store.putCachedTranslation(
+            TranslationCacheEntry(
+                sourceHash = cacheHash,
+                sourceLang = pair.source,
+                targetLang = pair.target,
+                translation = editedTranslation,
+                updatedAtMs = nowMs,
+            ),
+        )
+        return updated
+    }
+
+    suspend fun markSegmentFlagged(
+        jobId: String,
+        blockId: BlockId,
+        translation: String?,
+        qaFlags: String,
+        nowMs: Long,
+    ) {
+        store.updateSegmentStatus(
+            segmentId = TranslationCacheKeys.segmentId(jobId, blockId),
+            status = SegmentStatus.FLAGGED,
+            translation = translation,
+            qaFlags = qaFlags,
+            updatedAtMs = nowMs,
+        )
+    }
+
+    suspend fun saveJobProgress(
+        jobId: String,
+        book: LoadedEpubBook,
+        pair: LanguagePair,
+        mode: EpubOutputMode,
+        selectedChapters: Collection<String>,
+        completedBlocks: Int,
+        failedBlocks: Int,
+        flaggedBlocks: Int,
+        status: BookJobStatus,
+        nowMs: Long,
+    ) {
+        val existing = store.loadJob(jobId)
+        val record = BookJobRecord(
+            jobId = jobId,
+            bookSha256 = book.workspace.sourceSha256,
+            displayName = book.workspace.displayName,
+            bookTitle = book.document.metadata?.title,
+            sourceLang = pair.source,
+            targetLang = pair.target,
+            outputMode = mode,
+            selectedChapters = selectedChapters.sorted(),
+            totalBlocks = book.document.blocks.size,
+            completedBlocks = completedBlocks,
+            failedBlocks = failedBlocks,
+            flaggedBlocks = flaggedBlocks,
+            status = status,
+            createdAtMs = existing?.createdAtMs ?: nowMs,
+            updatedAtMs = nowMs,
+        )
+        store.upsertJob(record)
+    }
+
+    private fun chapterPathFor(book: LoadedEpubBook, block: ContentBlock): String =
+        book.reconstruction.blocksById[block.id]?.chapterPath
+            ?: block.structure.parentKey
+            ?: ""
+
+    private fun isPlaceholderValid(block: ContentBlock, translation: String): Boolean =
+        block.expectedPlaceholders.isEmpty() ||
+            InlineMarkupPolicy.verifyExactOncePlaceholders(translation, block.expectedPlaceholders)
+}

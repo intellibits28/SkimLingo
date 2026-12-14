@@ -1,0 +1,71 @@
+package ai.voxnexus.mt.demo.persistence
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+
+@Dao
+interface BookJobDao {
+    @Query("SELECT * FROM book_jobs WHERE jobId = :jobId LIMIT 1")
+    suspend fun getById(jobId: String): BookJobEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: BookJobEntity)
+
+    @Query("DELETE FROM book_jobs WHERE jobId = :jobId")
+    suspend fun deleteById(jobId: String)
+}
+
+@Dao
+interface SegmentStateDao {
+    @Query("SELECT * FROM segment_states WHERE jobId = :jobId ORDER BY blockOrder ASC")
+    suspend fun getByJobId(jobId: String): List<SegmentStateEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<SegmentStateEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SegmentStateEntity)
+
+    @Query(
+        "UPDATE segment_states SET status = :status, translation = :translation, " +
+            "qaFlags = :qaFlags, updatedAtMs = :updatedAtMs WHERE segmentId = :segmentId",
+    )
+    suspend fun updateStatus(
+        segmentId: String,
+        status: String,
+        translation: String?,
+        qaFlags: String?,
+        updatedAtMs: Long,
+    )
+
+    @Query("DELETE FROM segment_states WHERE jobId = :jobId")
+    suspend fun deleteByJobId(jobId: String)
+}
+
+@Dao
+interface TranslationCacheDao {
+    @Query(
+        "SELECT * FROM translation_cache WHERE sourceHash = :sourceHash " +
+            "AND sourceLang = :sourceLang AND targetLang = :targetLang LIMIT 1",
+    )
+    suspend fun get(
+        sourceHash: String,
+        sourceLang: String,
+        targetLang: String,
+    ): TranslationCacheEntity?
+
+    @Query(
+        "SELECT * FROM translation_cache WHERE sourceLang = :sourceLang " +
+            "AND targetLang = :targetLang AND sourceHash IN (:sourceHashes)",
+    )
+    suspend fun getBatch(
+        sourceHashes: List<String>,
+        sourceLang: String,
+        targetLang: String,
+    ): List<TranslationCacheEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: TranslationCacheEntity)
+}

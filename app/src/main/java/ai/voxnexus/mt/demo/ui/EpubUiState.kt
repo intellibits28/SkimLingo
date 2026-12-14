@@ -8,6 +8,8 @@ enum class EpubPhase {
     IMPORTING,
     READY,
     TRANSLATING,
+    PAUSED_USER,
+    PAUSED_THERMAL,
     TRANSLATED,
     EXPORTING,
     EXPORTED,
@@ -41,10 +43,24 @@ data class EpubUiState(
     val exportedFileName: String? = null,
     val exportStats: EpubExportStats? = null,
     val exportWarningCount: Int = 0,
+    val thermalLevel: ThermalLevel = ThermalLevel.UNAVAILABLE,
+    val thermalCooldownRemainingMs: Long? = null,
+    val thermalPauseCount: Int = 0,
+    val batteryPercent: Int? = null,
+    val isCharging: Boolean? = null,
+    val batteryAdvisory: EpubBatteryAdvisory? = null,
+    val estimatedRemainingMs: Long? = null,
+    val averageBlockMs: Long? = null,
+    val restoredBlocksCount: Int = 0,
+    val cacheHitsCount: Int = 0,
+    val activeChapterTitle: String? = null,
     val error: UiText? = null,
 ) {
+    val isTranslatingActive: Boolean
+        get() = phase == EpubPhase.TRANSLATING || phase == EpubPhase.PAUSED_USER || phase == EpubPhase.PAUSED_THERMAL
+
     val busy: Boolean
-        get() = phase == EpubPhase.IMPORTING || phase == EpubPhase.TRANSLATING || phase == EpubPhase.EXPORTING
+        get() = phase == EpubPhase.IMPORTING || isTranslatingActive || phase == EpubPhase.EXPORTING
 
     val hasBook: Boolean
         get() = bookTitle != null && phase != EpubPhase.EMPTY && phase != EpubPhase.IMPORTING

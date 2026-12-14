@@ -160,4 +160,20 @@
     <string name="epub_error_cancelled" tools:ignore="MissingTranslation">The EPUB operation was cancelled.</string>
     <string name="epub_error_io" tools:ignore="MissingTranslation">Could not read or write the EPUB file.</string>
 
+    <string name="epub_eta_under_minute" tools:ignore="MissingTranslation">Estimated time remaining: &lt;1 min</string>
+    <string name="epub_eta_minutes" tools:ignore="MissingTranslation">Estimated time remaining: ~%1$d min</string>
+    <string name="epub_eta_hours_minutes" tools:ignore="MissingTranslation">Estimated time remaining: ~%1$dh %2$dm</string>
+    <string name="epub_thermal_paused" tools:ignore="MissingTranslation">Paused to cool down. Translation will resume automatically once the device cools.</string>
+    <string name="epub_thermal_resuming" tools:ignore="MissingTranslation">Device cooled down. Resuming automatically in %1$ds\u2026</string>
+    <string name="epub_advisory_low_battery" tools:ignore="MissingTranslation">Battery is at %1$d%% and unplugged. Connect a charger before translating %2$d remaining blocks.</string>
+    <string name="epub_advisory_long_run_battery" tools:ignore="MissingTranslation">Unplugged (%1$d%% battery) for %2$d remaining blocks. Plugging in a charger is recommended for long books.</string>
+    <string name="epub_advisory_long_run" tools:ignore="MissingTranslation">Device is unplugged for %1$d remaining blocks. Plugging in a charger is recommended for long books.</string>
+
+    <string name="epub_notification_channel_name" tools:ignore="MissingTranslation">EPUB translation</string>
+    <string name="epub_notification_channel_desc" tools:ignore="MissingTranslation">Shows live progress and controls for background EPUB translation.</string>
+    <string name="epub_pause" tools:ignore="MissingTranslation">Pause</string>
+    <string name="epub_resume" tools:ignore="MissingTranslation">Resume</string>
+    <string name="epub_stop_action" tools:ignore="MissingTranslation">Stop</string>
+    <string name="epub_status_paused_user" tools:ignore="MissingTranslation">Translation paused. Completed blocks are saved.</string>
+
 </resources>
