@@ -111,6 +111,7 @@ class EpubOutputAdapter(
 
                 val replacementsByKey = LinkedHashMap<String, ByteArray>()
                 var translatedBlocksApplied = 0
+                var flaggedBlocksIncluded = 0
                 var plainFallbackBlocks = 0
                 var originalKeptBlocks = 0
                 var chaptersModified = 0
@@ -162,6 +163,7 @@ class EpubOutputAdapter(
                         fontCss = chapterFontCss,
                     )
                     translatedBlocksApplied += chapterOutcome.appliedBlocks
+                    flaggedBlocksIncluded += chapterOutcome.flaggedAppliedBlocks
                     plainFallbackBlocks += chapterOutcome.plainFallbackBlocks
                     originalKeptBlocks += chapterOutcome.originalKeptBlocks
                     warnings += chapterOutcome.warnings
@@ -267,6 +269,7 @@ class EpubOutputAdapter(
                         outputCompressedBytes = packagingSummary.outputCompressedBytes,
                         outputUncompressedBytes = packagingSummary.outputUncompressedBytes,
                         embeddedFontPath = activeFontPlan?.resolvedZipPath,
+                        flaggedBlocksIncluded = flaggedBlocksIncluded,
                     ),
                     warnings = warnings.toList(),
                 )

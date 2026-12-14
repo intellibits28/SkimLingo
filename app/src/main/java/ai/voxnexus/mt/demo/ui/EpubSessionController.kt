@@ -20,6 +20,7 @@ import ai.voxnexus.mt.demo.persistence.EpubPersistenceStore
 import ai.voxnexus.mt.demo.persistence.NoOpEpubPersistenceStore
 import ai.voxnexus.mt.demo.persistence.SegmentStateRecord
 import ai.voxnexus.mt.demo.persistence.SegmentStatus
+import ai.voxnexus.mt.demo.qa.QaFlagReason
 import ai.voxnexus.mt.demo.qa.QaFlagsCodec
 import ai.voxnexus.mt.demo.qa.TranslationQaEvaluator
 import ai.voxnexus.mt.demo.service.BookTranslationNotificationState
@@ -173,6 +174,7 @@ class EpubSessionController(
                                     segmentStates.clear()
                                     recordsPair = docPair
                                     records.putAll(rehydrated.reusableRecords)
+                                    records.putAll(rehydrated.flaggedRecords)
                                     segmentStates.putAll(rehydrated.segmentsByBlock)
                                     currentJobId = rehydrated.jobId
                                     segmentAttempts.clear()
@@ -209,7 +211,10 @@ class EpubSessionController(
                                 val resolvedTitle = extraction.document.metadata?.title
                                     ?.takeIf { it.isNotBlank() }
                                     ?: intake.workspace.displayName
-                                val initialPhase = if (rehydrated.reusableRecords.isNotEmpty()) {
+                                val initialPhase = if (
+                                    rehydrated.reusableRecords.isNotEmpty() ||
+                                    rehydrated.flaggedRecords.isNotEmpty()
+                                ) {
                                     EpubPhase.TRANSLATED
                                 } else {
                                     EpubPhase.READY
@@ -225,7 +230,8 @@ class EpubSessionController(
                                         chapters = chapterItems,
                                         totalBlocks = extraction.document.blocks.size,
                                         failedBlocks = rehydrated.failedCount,
-                                        restoredBlocksCount = rehydrated.reusableRecords.size,
+                                        restoredBlocksCount = rehydrated.reusableRecords.size +
+                                            rehydrated.flaggedRecords.size,
                                         cacheHitsCount = rehydrated.cacheHitCount,
                                     ),
                                 )
@@ -271,6 +277,7 @@ class EpubSessionController(
                 segmentStates.clear()
                 recordsPair = docPair
                 records.putAll(rehydrated.reusableRecords)
+                records.putAll(rehydrated.flaggedRecords)
                 segmentStates.putAll(rehydrated.segmentsByBlock)
                 currentJobId = rehydrated.jobId
                 segmentAttempts.clear()
@@ -279,9 +286,16 @@ class EpubSessionController(
             _state.update { current ->
                 recomputeProgress(
                     current.copy(
-                        phase = if (rehydrated.reusableRecords.isNotEmpty()) EpubPhase.TRANSLATED else EpubPhase.READY,
+                        phase = if (
+                            rehydrated.reusableRecords.isNotEmpty() ||
+                            rehydrated.flaggedRecords.isNotEmpty()
+                        ) {
+                            EpubPhase.TRANSLATED
+                        } else {
+                            EpubPhase.READY
+                        },
                         failedBlocks = rehydrated.failedCount,
-                        restoredBlocksCount = rehydrated.reusableRecords.size,
+                        restoredBlocksCount = rehydrated.reusableRecords.size + rehydrated.flaggedRecords.size,
                         cacheHitsCount = rehydrated.cacheHitCount,
                         stopped = false,
                         truncated = false,
@@ -408,6 +422,14 @@ class EpubSessionController(
                             records[blockId] = rec
                         }
                     }
+                    for ((blockId, rec) in rehydrated.flaggedRecords) {
+                        if (blockId !in existingSnapshot) {
+                            existingSnapshot[blockId] = rec
+                        }
+                        if (blockId !in records) {
+                            records[blockId] = rec
+                        }
+                    }
                     for ((blockId, seg) in rehydrated.segmentsByBlock) {
                         if (blockId !in segmentStates) {
                             segmentStates[blockId] = seg
@@ -423,7 +445,7 @@ class EpubSessionController(
                 val startedUiState = _state.updateAndGetCompat { current ->
                     recomputeProgress(
                         current.copy(
-                            restoredBlocksCount = rehydrated.reusableRecords.size,
+                            restoredBlocksCount = rehydrated.reusableRecords.size + rehydrated.flaggedRecords.size,
                             cacheHitsCount = rehydrated.cacheHitCount,
                             activeChapterTitle = resumedChapterTitle,
                         ),
@@ -713,11 +735,18 @@ class EpubSessionController(
     ) {
         if (!_state.value.canExport) return
         val book = currentBook ?: return
-        val recordsSnapshot = synchronized(recordsLock) { records.values.toList() }
+        val (recordsSnapshot, flaggedIds) = synchronized(recordsLock) {
+            val flagged = segmentStates.values
+                .filter { it.status == SegmentStatus.FLAGGED && !it.translation.isNullOrBlank() }
+                .map { it.blockId }
+                .toSet()
+            records.values.toList() to flagged
+        }
         val mode = _state.value.outputMode
         val options = EpubExportOptions(
             mode = mode,
             targetLanguageTag = pairProvider().target,
+            flaggedBlockIds = flaggedIds,
         )
 
         val cancelFlag = AtomicBoolean(false)
@@ -923,6 +952,60 @@ class EpubSessionController(
                 recordsPair = docPair
                 records[blockId] = updatedRecord
                 segmentStates[blockId] = savedSegment
+            }
+            saveReviewJobSnapshot(jobId, book, docPair, mode, selectedChapters)
+            _state.update { current ->
+                val completedNow = synchronized(recordsLock) {
+                    records.values.count { it.status == BlockStatus.COMPLETED }
+                }
+                recomputeProgress(
+                    current.copy(
+                        phase = if (completedNow > 0) EpubPhase.TRANSLATED else current.phase,
+                        error = null,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun acceptAllFlaggedByReason(reason: QaFlagReason) {
+        if (_state.value.busy) return
+        val book = currentBook ?: return
+        val uiPair = pairProvider()
+        val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
+        val mode = _state.value.outputMode
+        val selectedChapters = _state.value.chapters.filter { it.selected && it.blockCount > 0 }.map { it.path }
+
+        scope.launch(defaultDispatcher) {
+            val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters)
+            val updatedSegments = withContext(NonCancellable + ioDispatcher) {
+                persistence.acceptAllFlaggedByReason(
+                    jobId = jobId,
+                    pair = docPair,
+                    reasonWireName = reason.name,
+                    nowMs = clockMs(),
+                )
+            }
+            if (updatedSegments.isEmpty()) return@launch
+            val blocksById = book.document.blocks.associateBy { it.id }
+            synchronized(recordsLock) {
+                recordsPair = docPair
+                for (seg in updatedSegments) {
+                    segmentStates[seg.blockId] = seg
+                    val block = blocksById[seg.blockId]
+                    val tr = seg.translation
+                    if (seg.status == SegmentStatus.DONE && block != null && !tr.isNullOrBlank()) {
+                        records[seg.blockId] = TranslationRecord(
+                            documentId = book.document.id,
+                            blockId = block.id,
+                            sourceRevision = book.document.sourceRevision,
+                            sourceHash = block.sourceHash,
+                            pair = docPair,
+                            status = BlockStatus.COMPLETED,
+                            translatedText = tr,
+                        )
+                    }
+                }
             }
             saveReviewJobSnapshot(jobId, book, docPair, mode, selectedChapters)
             _state.update { current ->
@@ -1347,11 +1430,12 @@ class EpubSessionController(
         var flaggedCount = 0
         var editedCount = 0
         var failedCount = 0
+        val rawFlagCounts = HashMap<QaFlagReason, Int>()
         val reviewItems = mutableListOf<EpubReviewItem>()
 
         synchronized(recordsLock) {
             for (record in records.values) {
-                if (record.status != BlockStatus.COMPLETED) continue
+                if (record.status != BlockStatus.COMPLETED || record.translatedText.isNullOrBlank()) continue
                 val chapterPath = book.reconstruction.blocksById[record.blockId]?.chapterPath ?: continue
                 completedByChapter[chapterPath] = (completedByChapter[chapterPath] ?: 0) + 1
                 if (chapterPath in selectedPaths) {
@@ -1381,6 +1465,10 @@ class EpubSessionController(
                         }
                         SegmentStatus.FLAGGED -> {
                             flaggedCount++
+                            val flags = QaFlagsCodec.decode(seg.qaFlags)
+                            for (flag in flags) {
+                                rawFlagCounts[flag] = (rawFlagCounts[flag] ?: 0) + 1
+                            }
                             reviewItems += EpubReviewItem(
                                 blockId = seg.blockId,
                                 chapterPath = seg.chapterPath,
@@ -1390,7 +1478,7 @@ class EpubSessionController(
                                 sourceText = seg.sourceText,
                                 translatedText = seg.translation,
                                 status = seg.status,
-                                qaFlags = QaFlagsCodec.decode(seg.qaFlags),
+                                qaFlags = flags,
                                 failureDetail = null,
                             )
                         }
@@ -1419,6 +1507,11 @@ class EpubSessionController(
             }
         }
 
+        val orderedFlagCounts = LinkedHashMap<QaFlagReason, Int>()
+        rawFlagCounts.entries
+            .sortedWith(compareByDescending<Map.Entry<QaFlagReason, Int>> { it.value }.thenBy { it.key.ordinal })
+            .forEach { (flag, count) -> orderedFlagCounts[flag] = count }
+
         val updatedChapters = base.chapters.map { ch ->
             ch.copy(completedBlocks = completedByChapter[ch.path] ?: 0)
         }
@@ -1432,6 +1525,7 @@ class EpubSessionController(
                 flaggedBlocks = flaggedCount,
                 editedBlocks = editedCount,
                 failedBlocks = failedCount,
+                flaggedCountsByReason = orderedFlagCounts,
                 reviewItems = reviewItems,
             ),
         )

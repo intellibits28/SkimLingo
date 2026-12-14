@@ -25,6 +25,7 @@ internal data class ChapterReconstructionResult(
     val plainFallbackBlocks: Int,
     val originalKeptBlocks: Int,
     val warnings: List<EpubExportWarning>,
+    val flaggedAppliedBlocks: Int = 0,
 )
 
 /**
@@ -83,6 +84,7 @@ internal object XhtmlChapterReconstructor {
 
         val warnings = mutableListOf<EpubExportWarning>()
         var applied = 0
+        var flaggedApplied = 0
         var plainFallback = 0
         var originalKept = 0
 
@@ -165,6 +167,9 @@ internal object XhtmlChapterReconstructor {
                 cssClass = cssClass,
             )
             applied++
+            if (block.id in options.flaggedBlockIds) {
+                flaggedApplied++
+            }
         }
 
         if (applied == 0) {
@@ -203,6 +208,7 @@ internal object XhtmlChapterReconstructor {
             plainFallbackBlocks = plainFallback,
             originalKeptBlocks = originalKept,
             warnings = warnings.toList(),
+            flaggedAppliedBlocks = flaggedApplied,
         )
     }
 

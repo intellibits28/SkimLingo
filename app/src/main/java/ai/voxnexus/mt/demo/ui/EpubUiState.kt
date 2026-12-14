@@ -79,6 +79,7 @@ data class EpubUiState(
     val flaggedBlocks: Int = 0,
     val editedBlocks: Int = 0,
     val passedBlocks: Int = 0,
+    val flaggedCountsByReason: Map<QaFlagReason, Int> = emptyMap(),
     val reviewItems: List<EpubReviewItem> = emptyList(),
     val retryingBlockId: BlockId? = null,
     val error: UiText? = null,

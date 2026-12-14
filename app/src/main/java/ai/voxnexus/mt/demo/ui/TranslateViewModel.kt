@@ -16,6 +16,7 @@ import ai.voxnexus.mt.demo.engine.EngineRepository
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.engine.Translation
 import ai.voxnexus.mt.demo.engine.Translator
+import ai.voxnexus.mt.demo.qa.QaFlagReason
 import ai.voxnexus.mt.demo.translation.SequentialDocumentTranslator
 import android.app.Application
 import android.content.Context
@@ -185,6 +186,9 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
 
     fun acceptEpubFlaggedSegment(blockId: BlockId) =
         epubRuntime.acceptFlaggedSegment(blockId)
+
+    fun acceptAllEpubFlaggedByReason(reason: QaFlagReason) =
+        epubRuntime.acceptAllFlaggedByReason(reason)
 
     fun keepOriginalEpubSegment(blockId: BlockId) =
         epubRuntime.keepOriginalSegment(blockId)

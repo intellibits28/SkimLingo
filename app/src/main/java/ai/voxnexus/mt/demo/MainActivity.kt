@@ -251,6 +251,7 @@ class MainActivity : ComponentActivity() {
                     onAcceptFlagged = vm::acceptEpubFlaggedSegment,
                     onKeepOriginal = vm::keepOriginalEpubSegment,
                     onRetranslateSegment = vm::retranslateEpubSegment,
+                    onAcceptAllByFlag = vm::acceptAllEpubFlaggedByReason,
                 )
                 Screen.PICK_SOURCE, Screen.PICK_TARGET -> {
                     val side = if (screen == Screen.PICK_SOURCE) Side.SOURCE else Side.TARGET

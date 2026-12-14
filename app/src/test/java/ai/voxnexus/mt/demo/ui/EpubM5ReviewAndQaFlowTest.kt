@@ -10,6 +10,7 @@ import ai.voxnexus.mt.demo.epub.EpubOutputAdapter
 import ai.voxnexus.mt.demo.epub.EpubTranslationPipeline
 import ai.voxnexus.mt.demo.epub.EpubWorkspaceImporter
 import ai.voxnexus.mt.demo.persistence.InMemoryEpubPersistenceStore
+import ai.voxnexus.mt.demo.persistence.SegmentStateRecord
 import ai.voxnexus.mt.demo.persistence.SegmentStatus
 import ai.voxnexus.mt.demo.persistence.TranslationCacheKeys
 import ai.voxnexus.mt.demo.qa.QaFlagReason
@@ -242,7 +243,233 @@ class EpubM5ReviewAndQaFlowTest {
         assertEquals(loopedLine, store.getCachedTranslation(hash, "en", "my")?.translation)
     }
 
-    private fun buildThreeBlockEpub(): File {
+    @Test
+    fun rehydratedFlaggedSegmentsCountAsTranslatedExportInBothModesAndBulkAcceptWorksByFlagType() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryEpubPersistenceStore()
+        val epubFile = buildFiveBlockEpub()
+        val importer = EpubWorkspaceImporter(
+            workspaceRoot = File(tempFolder.root, "ws_m5_rehydrate_export"),
+            freeSpaceProvider = { 512L * 1024L * 1024L },
+        )
+        val pipeline = EpubTranslationPipeline(
+            inputAdapter = EpubInputAdapter(),
+            outputAdapter = EpubOutputAdapter(freeSpaceProvider = { 512L * 1024L * 1024L }),
+        )
+
+        val validIntake = importer.importStream(epubFile::inputStream, "frankenstein.epub")
+            as ai.voxnexus.mt.demo.epub.EpubIntakeResult.Valid
+        val extracted = pipeline.extractLoadedBook(validIntake.workspace)
+            as ai.voxnexus.mt.demo.epub.EpubExtractionResult.Success
+        val blocks = extracted.document.blocks
+        assertEquals(5, blocks.size)
+
+        val jobId = TranslationCacheKeys.jobId(validIntake.workspace.sourceSha256, "en", "my")
+        val doneTr = "\u1019\u1004\u103A\u1039\u1002\u101C\u102C \u1005\u102C\u1015\u102D\u102F\u1012\u103A \u1041\u104B"
+        val flaggedSingleTr = "\u101E\u1030 \u101C\u102C\u1010\u101A\u103A\u104B \u101E\u1030 \u101E\u103D\u102C\u1038\u101E\u100A\u103A\u104B"
+        val flaggedMultiTr = "\u1021\u1001\u1014\u103A\u1038 \u1042 \u1010\u103D\u1004\u103A \u101B\u103E\u102D\u1010\u101A\u103A\u104B"
+        store.upsertSegments(
+            listOf(
+                SegmentStateRecord(
+                    segmentId = TranslationCacheKeys.segmentId(jobId, blocks[0].id),
+                    jobId = jobId,
+                    blockId = blocks[0].id,
+                    spineIndex = 0,
+                    blockOrder = blocks[0].order,
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    blockSourceHash = blocks[0].sourceHash,
+                    sourceHash = TranslationCacheKeys.cacheSourceHash(blocks[0].sourceText),
+                    sourceText = blocks[0].sourceText,
+                    translation = doneTr,
+                    status = SegmentStatus.DONE,
+                    attempts = 1,
+                    qaFlags = null,
+                    updatedAtMs = 100L,
+                ),
+                SegmentStateRecord(
+                    segmentId = TranslationCacheKeys.segmentId(jobId, blocks[1].id),
+                    jobId = jobId,
+                    blockId = blocks[1].id,
+                    spineIndex = 0,
+                    blockOrder = blocks[1].order,
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    blockSourceHash = blocks[1].sourceHash,
+                    sourceHash = TranslationCacheKeys.cacheSourceHash(blocks[1].sourceText),
+                    sourceText = blocks[1].sourceText,
+                    translation = flaggedSingleTr,
+                    status = SegmentStatus.FLAGGED,
+                    attempts = 1,
+                    qaFlags = QaFlagReason.BURMESE_REGISTER_MIX.name,
+                    updatedAtMs = 101L,
+                ),
+                SegmentStateRecord(
+                    segmentId = TranslationCacheKeys.segmentId(jobId, blocks[2].id),
+                    jobId = jobId,
+                    blockId = blocks[2].id,
+                    spineIndex = 0,
+                    blockOrder = blocks[2].order,
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    blockSourceHash = blocks[2].sourceHash,
+                    sourceHash = TranslationCacheKeys.cacheSourceHash(blocks[2].sourceText),
+                    sourceText = blocks[2].sourceText,
+                    translation = flaggedMultiTr,
+                    status = SegmentStatus.FLAGGED,
+                    attempts = 1,
+                    qaFlags = "${QaFlagReason.NUMBER_MISMATCH.name},${QaFlagReason.BURMESE_REGISTER_MIX.name}",
+                    updatedAtMs = 102L,
+                ),
+                SegmentStateRecord(
+                    segmentId = TranslationCacheKeys.segmentId(jobId, blocks[3].id),
+                    jobId = jobId,
+                    blockId = blocks[3].id,
+                    spineIndex = 0,
+                    blockOrder = blocks[3].order,
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    blockSourceHash = blocks[3].sourceHash,
+                    sourceHash = TranslationCacheKeys.cacheSourceHash(blocks[3].sourceText),
+                    sourceText = blocks[3].sourceText,
+                    translation = null,
+                    status = SegmentStatus.FAILED,
+                    attempts = 1,
+                    qaFlags = "OUTPUT_TRUNCATED",
+                    updatedAtMs = 103L,
+                ),
+                SegmentStateRecord(
+                    segmentId = TranslationCacheKeys.segmentId(jobId, blocks[4].id),
+                    jobId = jobId,
+                    blockId = blocks[4].id,
+                    spineIndex = 0,
+                    blockOrder = blocks[4].order,
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    blockSourceHash = blocks[4].sourceHash,
+                    sourceHash = TranslationCacheKeys.cacheSourceHash(blocks[4].sourceText),
+                    sourceText = blocks[4].sourceText,
+                    translation = "",
+                    status = SegmentStatus.PENDING,
+                    attempts = 0,
+                    qaFlags = null,
+                    updatedAtMs = 104L,
+                ),
+            ),
+        )
+
+        val controller = EpubSessionController(
+            scope = this,
+            pipeline = pipeline,
+            pairProvider = { LanguagePair("en", "my") },
+            translatorFactory = { error("Must re-export without calling translator") },
+            ioDispatcher = dispatcher,
+            defaultDispatcher = dispatcher,
+            persistenceStore = store,
+        )
+        controller.importBook { _, _ -> importer.importStream(epubFile::inputStream, "frankenstein.epub") }
+        advanceUntilIdle()
+
+        val state = controller.state.value
+        assertEquals(EpubPhase.TRANSLATED, state.phase)
+        assertEquals(3, state.completedBlocks)
+        assertEquals(1, state.passedBlocks)
+        assertEquals(2, state.flaggedBlocks)
+        assertEquals(1, state.failedBlocks)
+        assertEquals(
+            mapOf(
+                QaFlagReason.BURMESE_REGISTER_MIX to 2,
+                QaFlagReason.NUMBER_MISMATCH to 1,
+            ),
+            state.flaggedCountsByReason,
+        )
+        assertEquals("frankenstein_my_bilingual.epub", controller.suggestedExportFileName())
+
+        // Bilingual export must keep original + translation for DONE and both FLAGGED segments;
+        // fallback only for FAILED (block 3) and EMPTY/PENDING (block 4).
+        val bilingualOut = File(tempFolder.root, "out/frankenstein_my_bilingual.epub")
+        controller.exportBook("frankenstein_my_bilingual.epub") { book, records, options, isCancelled ->
+            pipeline.exportBook(book, records, bilingualOut, options, isCancelled)
+        }
+        advanceUntilIdle()
+        val biStats = controller.state.value.exportStats!!
+        assertEquals(3, biStats.translatedBlocksApplied)
+        assertEquals(2, biStats.flaggedBlocksIncluded)
+        assertEquals(2, biStats.originalKeptBlocks)
+        ZipFile(bilingualOut).use { zip ->
+            val html = String(zip.getInputStream(zip.getEntry("OEBPS/ch1.xhtml")).readBytes(), StandardCharsets.UTF_8)
+            assertTrue(html.contains(blocks[0].sourceText) && html.contains(doneTr))
+            assertTrue(html.contains(blocks[1].sourceText) && html.contains(flaggedSingleTr))
+            assertTrue(html.contains(blocks[2].sourceText) && html.contains(flaggedMultiTr))
+            assertTrue(html.contains(blocks[3].sourceText))
+            assertTrue(html.contains(blocks[4].sourceText))
+        }
+
+        // Translation-only export replaces DONE and both FLAGGED blocks with Burmese;
+        // FAILED and PENDING blocks keep original English fallback.
+        controller.setOutputMode(EpubOutputMode.TRANSLATION_ONLY)
+        assertEquals("frankenstein_my.epub", controller.suggestedExportFileName())
+        val trOnlyOut = File(tempFolder.root, "out/frankenstein_my.epub")
+        controller.exportBook("frankenstein_my.epub") { book, records, options, isCancelled ->
+            pipeline.exportBook(book, records, trOnlyOut, options, isCancelled)
+        }
+        advanceUntilIdle()
+        val trStats = controller.state.value.exportStats!!
+        assertEquals(3, trStats.translatedBlocksApplied)
+        assertEquals(2, trStats.flaggedBlocksIncluded)
+        assertEquals(2, trStats.originalKeptBlocks)
+        ZipFile(trOnlyOut).use { zip ->
+            val html = String(zip.getInputStream(zip.getEntry("OEBPS/ch1.xhtml")).readBytes(), StandardCharsets.UTF_8)
+            assertTrue(html.contains(doneTr) && !html.contains(blocks[0].sourceText))
+            assertTrue(html.contains(flaggedSingleTr) && !html.contains(blocks[1].sourceText))
+            assertTrue(html.contains(flaggedMultiTr) && !html.contains(blocks[2].sourceText))
+            assertTrue(html.contains(blocks[3].sourceText))
+            assertTrue(html.contains(blocks[4].sourceText))
+        }
+
+        // Bulk accept BURMESE_REGISTER_MIX -> promotes block 1 to DONE + caches it;
+        // preserves NUMBER_MISMATCH on block 2!
+        controller.acceptAllFlaggedByReason(QaFlagReason.BURMESE_REGISTER_MIX)
+        advanceUntilIdle()
+        val afterBulk1 = controller.state.value
+        assertEquals(2, afterBulk1.passedBlocks)
+        assertEquals(1, afterBulk1.flaggedBlocks)
+        assertEquals(mapOf(QaFlagReason.NUMBER_MISMATCH to 1), afterBulk1.flaggedCountsByReason)
+        assertEquals(
+            flaggedSingleTr,
+            store.getCachedTranslation(TranslationCacheKeys.cacheSourceHash(blocks[1].sourceText), "en", "my")?.translation,
+        )
+        assertNull(
+            store.getCachedTranslation(TranslationCacheKeys.cacheSourceHash(blocks[2].sourceText), "en", "my"),
+        )
+
+        // Bulk accept remaining NUMBER_MISMATCH -> promotes block 2 to DONE + clears all flagged counts
+        controller.acceptAllFlaggedByReason(QaFlagReason.NUMBER_MISMATCH)
+        advanceUntilIdle()
+        val afterBulk2 = controller.state.value
+        assertEquals(3, afterBulk2.passedBlocks)
+        assertEquals(0, afterBulk2.flaggedBlocks)
+        assertTrue(afterBulk2.flaggedCountsByReason.isEmpty())
+        assertEquals(
+            flaggedMultiTr,
+            store.getCachedTranslation(TranslationCacheKeys.cacheSourceHash(blocks[2].sourceText), "en", "my")?.translation,
+        )
+    }
+
+    private fun buildThreeBlockEpub(): File = buildEpubWithParagraphs(
+        listOf(
+            "First short block.",
+            "Second block stalls during decoding.",
+            "Third block truncates at first try.",
+        ),
+    )
+
+    private fun buildFiveBlockEpub(): File = buildEpubWithParagraphs(
+        listOf(
+            "Clean first paragraph.",
+            "Flagged register mix paragraph.",
+            "Chapter 19 flagged multi paragraph.",
+            "Failed truncated paragraph.",
+            "Pending untranslated paragraph.",
+        ),
+    )
+
+    private fun buildEpubWithParagraphs(paragraphs: List<String>): File {
         val file = File(tempFolder.root, "m5_${System.nanoTime()}.epub")
         ZipOutputStream(file.outputStream()).use { zos ->
             val mimetypeBytes = "application/epub+zip".toByteArray(StandardCharsets.US_ASCII)
@@ -275,15 +502,14 @@ class EpubM5ReviewAndQaFlowTest {
                   <spine><itemref idref="c1"/></spine>
                 </package>""".trimIndent(),
             )
+            val body = paragraphs.joinToString("\n") { text -> "                    <p>$text</p>" }
             writeDeflated(
                 zos,
                 "OEBPS/ch1.xhtml",
                 """<?xml version="1.0" encoding="UTF-8"?>
                 <html xmlns="http://www.w3.org/1999/xhtml">
                   <body>
-                    <p>First short block.</p>
-                    <p>Second block stalls during decoding.</p>
-                    <p>Third block truncates at first try.</p>
+$body
                   </body>
                 </html>""".trimIndent(),
             )

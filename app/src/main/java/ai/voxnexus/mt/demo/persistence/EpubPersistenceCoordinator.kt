@@ -18,6 +18,7 @@ data class RehydratedBookState(
     val cacheHitCount: Int,
     val segmentAttempts: Map<BlockId, Int>,
     val segmentsByBlock: Map<BlockId, SegmentStateRecord> = emptyMap(),
+    val flaggedRecords: Map<BlockId, TranslationRecord> = emptyMap(),
 )
 
 /**
@@ -44,6 +45,7 @@ class EpubPersistenceCoordinator(
         val chapterIndexByPath = book.reconstruction.spineChapters.associate { it.resolvedPath to it.index }
 
         val reusableRecords = LinkedHashMap<BlockId, TranslationRecord>()
+        val flaggedRecords = LinkedHashMap<BlockId, TranslationRecord>()
         val segmentAttempts = HashMap<BlockId, Int>(book.document.blocks.size)
         val segmentsByBlock = LinkedHashMap<BlockId, SegmentStateRecord>(book.document.blocks.size)
         val segmentsToUpsert = mutableListOf<SegmentStateRecord>()
@@ -84,7 +86,26 @@ class EpubPersistenceCoordinator(
                             failedCount++
                             cacheLookupBlocks += block to existing
                         }
-                        SegmentStatus.FLAGGED -> flaggedCount++
+                        SegmentStatus.FLAGGED -> {
+                            flaggedCount++
+                            if (!tr.isNullOrBlank() &&
+                                isPlaceholderValid(
+                                    block = block,
+                                    translation = tr,
+                                    allowStylisticPlainFallback = true,
+                                )
+                            ) {
+                                flaggedRecords[block.id] = TranslationRecord(
+                                    documentId = book.document.id,
+                                    blockId = block.id,
+                                    sourceRevision = book.document.sourceRevision,
+                                    sourceHash = block.sourceHash,
+                                    pair = pair,
+                                    status = BlockStatus.COMPLETED,
+                                    translatedText = tr,
+                                )
+                            }
+                        }
                         SegmentStatus.PENDING -> cacheLookupBlocks += block to existing
                         SegmentStatus.DONE, SegmentStatus.EDITED -> cacheLookupBlocks += block to existing
                     }
@@ -150,6 +171,7 @@ class EpubPersistenceCoordinator(
             store.upsertSegments(segmentsToUpsert)
         }
 
+        val translatedCount = reusableRecords.size + flaggedRecords.size
         val resolvedJob = if (existingJob == null) {
             val initialJob = BookJobRecord(
                 jobId = jobId,
@@ -161,7 +183,7 @@ class EpubPersistenceCoordinator(
                 outputMode = mode,
                 selectedChapters = selectedChapterPaths?.sorted().orEmpty(),
                 totalBlocks = book.document.blocks.size,
-                completedBlocks = reusableRecords.size,
+                completedBlocks = translatedCount,
                 failedBlocks = failedCount,
                 flaggedBlocks = flaggedCount,
                 status = BookJobStatus.READY,
@@ -170,10 +192,13 @@ class EpubPersistenceCoordinator(
             )
             store.upsertJob(initialJob)
             initialJob
-        } else if (cacheHitCount > 0 || existingJob.totalBlocks != book.document.blocks.size) {
+        } else if (cacheHitCount > 0 ||
+            existingJob.totalBlocks != book.document.blocks.size ||
+            existingJob.completedBlocks != translatedCount
+        ) {
             val refreshedJob = existingJob.copy(
                 totalBlocks = book.document.blocks.size,
-                completedBlocks = reusableRecords.size,
+                completedBlocks = translatedCount,
                 failedBlocks = failedCount,
                 flaggedBlocks = flaggedCount,
                 updatedAtMs = nowMs,
@@ -193,6 +218,7 @@ class EpubPersistenceCoordinator(
             cacheHitCount = cacheHitCount,
             segmentAttempts = segmentAttempts,
             segmentsByBlock = segmentsByBlock.toMap(),
+            flaggedRecords = flaggedRecords,
         )
     }
 
@@ -356,6 +382,61 @@ class EpubPersistenceCoordinator(
             ),
         )
         return updated
+    }
+
+    suspend fun acceptAllFlaggedByReason(
+        jobId: String,
+        pair: LanguagePair,
+        reasonWireName: String,
+        nowMs: Long,
+    ): List<SegmentStateRecord> {
+        val cleanReason = reasonWireName.trim()
+        if (cleanReason.isEmpty()) return emptyList()
+        val segments = store.loadSegments(jobId)
+        val updatedSegments = mutableListOf<SegmentStateRecord>()
+        val cacheEntries = mutableListOf<TranslationCacheEntry>()
+
+        for (seg in segments) {
+            if (seg.status != SegmentStatus.FLAGGED) continue
+            val tokens = seg.qaFlags
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
+            if (cleanReason !in tokens) continue
+
+            val remaining = tokens.filter { it != cleanReason }
+            if (remaining.isEmpty()) {
+                val tr = seg.translation?.takeIf { it.isNotBlank() } ?: continue
+                val promoted = seg.copy(
+                    status = SegmentStatus.DONE,
+                    qaFlags = null,
+                    updatedAtMs = nowMs,
+                )
+                updatedSegments += promoted
+                cacheEntries += TranslationCacheEntry(
+                    sourceHash = seg.sourceHash,
+                    sourceLang = pair.source,
+                    targetLang = pair.target,
+                    translation = tr,
+                    updatedAtMs = nowMs,
+                )
+            } else {
+                updatedSegments += seg.copy(
+                    status = SegmentStatus.FLAGGED,
+                    qaFlags = remaining.joinToString(","),
+                    updatedAtMs = nowMs,
+                )
+            }
+        }
+
+        if (updatedSegments.isNotEmpty()) {
+            store.upsertSegments(updatedSegments)
+        }
+        for (entry in cacheEntries) {
+            store.putCachedTranslation(entry)
+        }
+        return updatedSegments
     }
 
     suspend fun markSegmentKeepOriginal(

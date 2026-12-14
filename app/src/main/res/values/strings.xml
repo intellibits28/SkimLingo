@@ -203,5 +203,8 @@
     <string name="qa_flag_repetition_loop" tools:ignore="MissingTranslation">Repetition loop</string>
     <string name="qa_flag_non_unicode_zawgyi" tools:ignore="MissingTranslation">Non-Unicode / Zawgyi</string>
     <string name="qa_flag_inline_dropped" tools:ignore="MissingTranslation">Inline formatting dropped</string>
+    <string name="epub_export_success_breakdown" tools:ignore="MissingTranslation">Exported %1$s (%2$d translated, %3$d flagged included, %4$d fallback to original).</string>
+    <string name="epub_review_flag_summary_title" tools:ignore="MissingTranslation">Flag summary</string>
+    <string name="epub_review_accept_all_flag" tools:ignore="MissingTranslation">Accept all (%1$d)</string>
 
 </resources>

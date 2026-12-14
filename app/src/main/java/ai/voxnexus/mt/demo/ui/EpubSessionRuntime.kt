@@ -9,6 +9,7 @@ import ai.voxnexus.mt.demo.epub.AndroidEpubIntake
 import ai.voxnexus.mt.demo.persistence.EpubPersistenceStore
 import ai.voxnexus.mt.demo.persistence.RoomEpubPersistenceStore
 import ai.voxnexus.mt.demo.persistence.SkimLingoDatabase
+import ai.voxnexus.mt.demo.qa.QaFlagReason
 import ai.voxnexus.mt.demo.service.AndroidBookTranslationServiceHost
 import ai.voxnexus.mt.demo.service.BookTranslationBridge
 import ai.voxnexus.mt.demo.service.BookTranslationControlCallbacks
@@ -119,6 +120,8 @@ class EpubSessionRuntime(
         controller.editSegmentTranslation(blockId, editedText)
 
     fun acceptFlaggedSegment(blockId: BlockId) = controller.acceptFlaggedSegment(blockId)
+
+    fun acceptAllFlaggedByReason(reason: QaFlagReason) = controller.acceptAllFlaggedByReason(reason)
 
     fun keepOriginalSegment(blockId: BlockId) = controller.keepOriginalSegment(blockId)
 

@@ -74,6 +74,7 @@ data class EpubExportOptions(
     val updateChapterHeadTitles: Boolean = true,
     val embedBurmeseFont: Boolean = true,
     val embeddedFont: EmbeddedEpubFont? = null,
+    val flaggedBlockIds: Set<BlockId> = emptySet(),
 ) {
     init {
         require(bilingualTranslationClass.isNotBlank()) { "bilingualTranslationClass must not be blank" }
@@ -108,6 +109,7 @@ data class EpubExportStats(
     val outputCompressedBytes: Long,
     val outputUncompressedBytes: Long,
     val embeddedFontPath: String? = null,
+    val flaggedBlocksIncluded: Int = 0,
 )
 
 sealed interface EpubExportResult {

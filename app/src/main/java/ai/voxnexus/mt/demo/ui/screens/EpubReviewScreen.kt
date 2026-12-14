@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
@@ -59,6 +60,7 @@ fun EpubReviewScreen(
     onAcceptFlagged: (BlockId) -> Unit,
     onKeepOriginal: (BlockId) -> Unit,
     onRetranslateSegment: (BlockId) -> Unit,
+    onAcceptAllByFlag: (QaFlagReason) -> Unit = {},
 ) {
     val c = LocalVox.current
     var filter by rememberSaveable { mutableStateOf(EpubReviewFilter.NEEDS_REVIEW) }
@@ -120,6 +122,15 @@ fun EpubReviewScreen(
                 selected = filter == EpubReviewFilter.EDITED,
                 tag = "vnmt.review.filter.edited",
                 onClick = { filter = EpubReviewFilter.EDITED },
+            )
+        }
+
+        if (epub.flaggedCountsByReason.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            FlagSummaryCard(
+                countsByReason = epub.flaggedCountsByReason,
+                enabled = actionsEnabled,
+                onAcceptAllByFlag = onAcceptAllByFlag,
             )
         }
 
@@ -326,6 +337,46 @@ private fun ReviewSegmentCard(
                     tag = "vnmt.review.keepOriginal.${item.blockId.value}",
                     enabled = actionsEnabled,
                     onClick = onKeepOriginal,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FlagSummaryCard(
+    countsByReason: Map<QaFlagReason, Int>,
+    enabled: Boolean,
+    onAcceptAllByFlag: (QaFlagReason) -> Unit,
+) {
+    val c = LocalVox.current
+    VoxCard(
+        Modifier
+            .fillMaxWidth()
+            .testTag("vnmt.review.flagSummary"),
+    ) {
+        VoxLabel(stringResource(R.string.epub_review_flag_summary_title))
+        Spacer(Modifier.height(6.dp))
+        countsByReason.entries.forEachIndexed { idx, (reason, count) ->
+            if (idx > 0) VoxDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "${qaFlagLabel(reason)}: $count",
+                    modifier = Modifier.weight(1f),
+                    style = VoxType.body,
+                    color = c.ink,
+                )
+                VoxCompactButton(
+                    text = stringResource(R.string.epub_review_accept_all_flag, count),
+                    tag = "vnmt.review.acceptAll.${reason.name}",
+                    enabled = enabled,
+                    onClick = { onAcceptAllByFlag(reason) },
                 )
             }
         }

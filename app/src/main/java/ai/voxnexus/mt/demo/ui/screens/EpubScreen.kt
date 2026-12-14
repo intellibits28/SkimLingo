@@ -607,21 +607,13 @@ private fun EpubActionsCard(
 
         val stats = epub.exportStats
         if (stats != null) {
-            val summaryText = if (epub.exportWarningCount > 0) {
-                stringResource(
-                    R.string.epub_export_success_with_warnings,
-                    epub.exportedFileName ?: "",
-                    stats.translatedBlocksApplied,
-                    epub.exportWarningCount,
-                )
-            } else {
-                stringResource(
-                    R.string.epub_export_success,
-                    epub.exportedFileName ?: "",
-                    stats.translatedBlocksApplied,
-                    stats.chaptersModified,
-                )
-            }
+            val summaryText = stringResource(
+                R.string.epub_export_success_breakdown,
+                epub.exportedFileName ?: "",
+                stats.translatedBlocksApplied,
+                stats.flaggedBlocksIncluded,
+                stats.originalKeptBlocks,
+            )
             Text(
                 text = summaryText,
                 modifier = Modifier.testTag("vnmt.epub.exportSummary"),
