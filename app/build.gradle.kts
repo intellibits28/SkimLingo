@@ -40,8 +40,16 @@ fun signing(prop: String, env: String): String? =
     keystoreProps.getProperty(prop)?.takeIf { it.isNotBlank() } ?: System.getenv(env)?.takeIf { it.isNotBlank() }
 val releaseKeystore = signing("storeFile", "VNMT_KEYSTORE_FILE")
 
+// Persistent CI debug signing (optional): when provided by GitHub Actions env vars, debug APKs use
+// the same persistent signing key across builds; otherwise Gradle's default debug keystore is used.
+val debugKeystoreFile = System.getenv("DEBUG_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+val debugKeystorePassword = System.getenv("DEBUG_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val debugKeyAlias = System.getenv("DEBUG_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val debugKeyPassword = System.getenv("DEBUG_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+
 // Version from the latest vX.Y.Z tag: versionName is `git describe` without the "v" (for example 0.2.0, or
-// 0.2.0-3-gabc1234 three commits later, with -dirty for local changes), versionCode is X * 10000 + Y * 100 + Z.
+// 0.2.0-3-gabc1234 three commits later, with -dirty for local changes), versionCode is X * 10000 + Y * 100 + Z
+// (or baseVersionCode * 1000 + GITHUB_RUN_NUMBER in CI so consecutive builds upgrade cleanly in place).
 // Without git or a tag the build is 0.1.0-dev.
 fun git(vararg args: String): String? = runCatching {
     providers.exec {
@@ -52,7 +60,9 @@ fun git(vararg args: String): String? = runCatching {
 }.getOrNull()
 val gitDescribe = git("describe", "--tags", "--match", "v[0-9]*.[0-9]*.[0-9]*", "--dirty")
 val releaseVersion = gitDescribe?.removePrefix("v")?.substringBefore('-') ?: "0.1.0"
-val appVersionCode = releaseVersion.split('.').map { it.toInt() }.let { (x, y, z) -> x * 10000 + y * 100 + z }
+val baseVersionCode = releaseVersion.split('.').map { it.toInt() }.let { (x, y, z) -> x * 10000 + y * 100 + z }
+val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+val appVersionCode = if (ciRunNumber != null) baseVersionCode * 1000 + ciRunNumber else baseVersionCode
 val appVersionName = gitDescribe?.removePrefix("v") ?: "$releaseVersion-dev"
 
 // The CPU backend is built in several variants and the best one for the phone is picked at run time.
@@ -110,9 +120,26 @@ android {
                 enableV3Signing = true
             }
         }
+        val dbgStore = debugKeystoreFile
+        val dbgStorePass = debugKeystorePassword
+        val dbgAlias = debugKeyAlias
+        val dbgKeyPass = debugKeyPassword
+        if (dbgStore != null && dbgStorePass != null && dbgAlias != null && dbgKeyPass != null) {
+            create("debugPersistent") {
+                storeFile = File(dbgStore)
+                storePassword = dbgStorePass
+                keyAlias = dbgAlias
+                keyPassword = dbgKeyPass
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfigs.findByName("debugPersistent")?.let {
+                signingConfig = it
+            }
+        }
         release {
             // Line tables in the native libraries kept under build/intermediates/merged_native_libs, for
             // symbolizing crashes with ndk-stack; the APK gets stripped copies, and the code is the same.
