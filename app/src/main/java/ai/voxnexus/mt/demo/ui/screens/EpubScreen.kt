@@ -199,14 +199,15 @@ private fun EpubGlossaryBar(
             .clip(shape)
             .background(c.card)
             .border(VoxDimens.hairline, c.line, shape)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-            .testTag("vnmt.epub.glossary"),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             text = stringResource(R.string.epub_glossary_bar, count),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .testTag("vnmt.epub.glossary"),
             style = VoxType.body,
             color = c.ink,
         )

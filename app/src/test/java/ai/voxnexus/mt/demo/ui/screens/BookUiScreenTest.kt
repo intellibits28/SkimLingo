@@ -24,10 +24,12 @@ import ai.voxnexus.mt.demo.ui.theme.VoxTheme
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -209,7 +211,7 @@ class BookUiScreenTest {
     }
 
     @Test
-    fun epubScreenShowsPolishElementsAndGlossaryScreenSupportsSaveAndDelete() {
+    fun epubScreenShowsPolishElementsAndCollapsibleChapters() {
         val loaded = EpubUiState(
             phase = EpubPhase.TRANSLATING,
             displayName = "sample.epub",
@@ -227,6 +229,7 @@ class BookUiScreenTest {
         )
         render(loaded)
         compose.onNodeWithTag("vnmt.epub.glossary").assertTextContains("1", substring = true)
+        compose.onNodeWithTag("vnmt.epub.glossaryManage").assertIsNotEnabled()
         compose.onNodeWithTag("vnmt.epub.suggestedFile").performScrollTo()
             .assertTextContains("sample_my_bilingual.epub", substring = true)
         compose.onNodeWithTag("vnmt.epub.burmeseFontNote").performScrollTo()
@@ -236,12 +239,22 @@ class BookUiScreenTest {
             .assertTextContains("Chapter 2", substring = true)
         compose.onNodeWithTag("vnmt.epub.chaptersToggle").performScrollTo().performClick()
         compose.onNodeWithTag("vnmt.epub.chapter.0").performScrollTo().assertExists()
+    }
 
+    @Test
+    fun glossaryScreenSupportsSuggestionSaveAndDelete() {
+        val readyState = EpubUiState(
+            phase = EpubPhase.READY,
+            displayName = "sample.epub",
+            bookTitle = "Sample EPUB",
+            glossaryEntries = listOf(GlossaryEntry("g1", "Geneva", "\u1002\u103B\u1014\u102E\u1017\u102C", "en", "my")),
+            glossaryCandidates = listOf(GlossaryCandidate("Victor", 5)),
+        )
         val glossaryCalls = mutableListOf<String>()
         compose.setContent {
             VoxTheme(dark = false) {
                 EpubGlossaryScreen(
-                    epub = loaded.copy(phase = EpubPhase.READY),
+                    epub = readyState,
                     pair = LanguagePair("en", "my"),
                     textBusy = false,
                     onBack = { glossaryCalls += "back" },
@@ -250,10 +263,14 @@ class BookUiScreenTest {
                 )
             }
         }
-        compose.onNodeWithTag("vnmt.glossary.candidate.0").performScrollTo().performClick()
-        compose.onNodeWithTag("vnmt.glossary.targetInput").performScrollTo().performTextInput("Victor-tr")
-        compose.onNodeWithTag("vnmt.glossary.save").performScrollTo().performClick()
-        compose.onNodeWithTag("vnmt.glossary.delete.g1").performScrollTo().performClick()
+        compose.onNodeWithTag("vnmt.glossary.list").performScrollToNode(hasTestTag("vnmt.glossary.candidate.0"))
+        compose.onNodeWithTag("vnmt.glossary.candidate.0").performClick()
+        compose.onNodeWithTag("vnmt.glossary.list").performScrollToNode(hasTestTag("vnmt.glossary.targetInput"))
+        compose.onNodeWithTag("vnmt.glossary.targetInput").performTextInput("Victor-tr")
+        compose.onNodeWithTag("vnmt.glossary.list").performScrollToNode(hasTestTag("vnmt.glossary.save"))
+        compose.onNodeWithTag("vnmt.glossary.save").performClick()
+        compose.onNodeWithTag("vnmt.glossary.list").performScrollToNode(hasTestTag("vnmt.glossary.delete.g1"))
+        compose.onNodeWithTag("vnmt.glossary.delete.g1").performClick()
         assertEquals(listOf("save:null:Victor:Victor-tr:false", "delete:g1"), glossaryCalls)
     }
 }

@@ -74,7 +74,8 @@ fun EpubGlossaryScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = VoxDimens.pageHorizontal),
+            .padding(horizontal = VoxDimens.pageHorizontal)
+            .testTag("vnmt.glossary.list"),
         contentPadding = PaddingValues(vertical = VoxDimens.pageVertical),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
