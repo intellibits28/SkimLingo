@@ -24,6 +24,8 @@ object InlineMarkupPolicy {
 
     /** ASCII placeholder token shape (`X<TYPE><N>X`, e.g. `XEM1X`, `XA1X`, `XSTRONG2X`). */
     val PLACEHOLDER_TOKEN_PATTERN: Regex = Regex("^X[A-Z]+[1-9][0-9]*X$")
+    private val PLACEHOLDER_TAG_EXTRACT: Regex = Regex("^X([A-Z]+?)(?:END)?[1-9][0-9]*X$")
+    private val WHITESPACE_RUN: Regex = Regex("\\s+")
 
     enum class MismatchAction {
         FAIL_PRESERVE_ORIGINAL,
@@ -52,6 +54,30 @@ object InlineMarkupPolicy {
         return expectedPlaceholders.all { token ->
             PLACEHOLDER_TOKEN_PATTERN.matches(token) && countOccurrences(translatedText, token) == 1
         }
+    }
+
+    /** Derives lowercased HTML/XHTML tag names from [placeholders] (`XEM1X` -> `"em"`, `XAEND2X` -> `"a"`). */
+    fun tagsFromPlaceholders(placeholders: Collection<String>): Set<String> {
+        if (placeholders.isEmpty()) return emptySet()
+        val tags = LinkedHashSet<String>()
+        for (token in placeholders) {
+            val match = PLACEHOLDER_TAG_EXTRACT.matchEntire(token.trim()) ?: continue
+            val rawTag = match.groupValues[1].lowercase()
+            if (rawTag.isNotEmpty()) {
+                tags += rawTag
+            }
+        }
+        return tags
+    }
+
+    /** Strips adapter-owned [placeholders] from [text] for single stylistic plain-text retry. */
+    fun stripPlaceholderTokens(text: String, placeholders: Collection<String>): String {
+        if (placeholders.isEmpty()) return text.trim()
+        var stripped = text
+        for (token in placeholders.distinct().sortedByDescending { it.length }) {
+            stripped = stripped.replace(token, " ")
+        }
+        return stripped.replace(WHITESPACE_RUN, " ").trim()
     }
 
     private fun countOccurrences(haystack: String, needle: String): Int {

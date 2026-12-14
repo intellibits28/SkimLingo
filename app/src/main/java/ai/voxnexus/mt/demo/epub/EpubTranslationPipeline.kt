@@ -68,6 +68,26 @@ class EpubTranslationPipeline(
         )
     }
 
+    suspend fun translateSingleBlock(
+        book: LoadedEpubBook,
+        blockId: BlockId,
+        translator: DocumentTranslator,
+        pair: LanguagePair,
+        plainBlockCharBudget: Int = DEFAULT_PLAIN_BLOCK_CHAR_BUDGET,
+        onPartialText: (BlockId, String) -> Unit = { _, _ -> },
+    ): DocumentTranslationResult = translator.translate(
+        document = book.document,
+        pair = pair,
+        options = DocumentTranslationOptions(
+            selectedBlockIds = setOf(blockId),
+            existingRecords = emptyMap(),
+            errorPolicy = BlockErrorPolicy.CONTINUE_NEXT_BLOCK,
+            executionMode = ExecutionMode.USER_VISIBLE_FOREGROUND,
+            maxPlainBlockChunkChars = plainBlockCharBudget,
+        ),
+        onPartialText = onPartialText,
+    )
+
     fun exportBook(
         book: LoadedEpubBook,
         records: Collection<TranslationRecord>,

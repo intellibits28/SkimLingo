@@ -1,7 +1,10 @@
 package ai.voxnexus.mt.demo.ui
 
+import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.epub.EpubExportStats
+import ai.voxnexus.mt.demo.persistence.SegmentStatus
+import ai.voxnexus.mt.demo.qa.QaFlagReason
 
 enum class EpubPhase {
     EMPTY,
@@ -14,6 +17,25 @@ enum class EpubPhase {
     EXPORTING,
     EXPORTED,
 }
+
+enum class EpubReviewFilter {
+    NEEDS_REVIEW,
+    FLAGGED,
+    FAILED,
+    EDITED,
+}
+
+data class EpubReviewItem(
+    val blockId: BlockId,
+    val chapterPath: String,
+    val chapterTitle: String,
+    val blockOrder: Int,
+    val sourceText: String,
+    val translatedText: String?,
+    val status: SegmentStatus,
+    val qaFlags: List<QaFlagReason> = emptyList(),
+    val failureDetail: String? = null,
+)
 
 data class EpubChapterUiItem(
     val path: String,
@@ -54,13 +76,22 @@ data class EpubUiState(
     val restoredBlocksCount: Int = 0,
     val cacheHitsCount: Int = 0,
     val activeChapterTitle: String? = null,
+    val flaggedBlocks: Int = 0,
+    val editedBlocks: Int = 0,
+    val passedBlocks: Int = 0,
+    val reviewItems: List<EpubReviewItem> = emptyList(),
+    val retryingBlockId: BlockId? = null,
     val error: UiText? = null,
 ) {
     val isTranslatingActive: Boolean
         get() = phase == EpubPhase.TRANSLATING || phase == EpubPhase.PAUSED_USER || phase == EpubPhase.PAUSED_THERMAL
 
     val busy: Boolean
-        get() = phase == EpubPhase.IMPORTING || isTranslatingActive || phase == EpubPhase.EXPORTING
+        get() = phase == EpubPhase.IMPORTING || isTranslatingActive || phase == EpubPhase.EXPORTING ||
+            retryingBlockId != null
+
+    val reviewIssueCount: Int
+        get() = failedBlocks + flaggedBlocks
 
     val hasBook: Boolean
         get() = bookTitle != null && phase != EpubPhase.EMPTY && phase != EpubPhase.IMPORTING

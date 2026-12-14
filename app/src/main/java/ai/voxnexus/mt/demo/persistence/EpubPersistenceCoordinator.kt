@@ -17,6 +17,7 @@ data class RehydratedBookState(
     val flaggedCount: Int,
     val cacheHitCount: Int,
     val segmentAttempts: Map<BlockId, Int>,
+    val segmentsByBlock: Map<BlockId, SegmentStateRecord> = emptyMap(),
 )
 
 /**
@@ -62,7 +63,11 @@ class EpubPersistenceCoordinator(
                 val tr = existing.translation
                 if (existing.status.isReusableForResume &&
                     tr != null &&
-                    isPlaceholderValid(block, tr)
+                    isPlaceholderValid(
+                        block = block,
+                        translation = tr,
+                        allowStylisticPlainFallback = existing.status == SegmentStatus.EDITED,
+                    )
                 ) {
                     reusableRecords[block.id] = TranslationRecord(
                         documentId = book.document.id,
@@ -187,6 +192,7 @@ class EpubPersistenceCoordinator(
             flaggedCount = flaggedCount,
             cacheHitCount = cacheHitCount,
             segmentAttempts = segmentAttempts,
+            segmentsByBlock = segmentsByBlock.toMap(),
         )
     }
 
@@ -201,12 +207,17 @@ class EpubPersistenceCoordinator(
         val block = book.document.blocks.firstOrNull { it.id == record.blockId } ?: return null
         val chapterPath = chapterPathFor(book, block)
         val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
+        val cleanQaFlags = qaFlags?.trim()?.takeIf { it.isNotEmpty() }
         val nextStatus = when (record.status) {
-            BlockStatus.COMPLETED -> SegmentStatus.DONE
+            BlockStatus.COMPLETED -> if (cleanQaFlags != null) SegmentStatus.FLAGGED else SegmentStatus.DONE
             BlockStatus.FAILED -> SegmentStatus.FAILED
             BlockStatus.CANCELLED, BlockStatus.PENDING, BlockStatus.RUNNING, BlockStatus.STALE -> SegmentStatus.PENDING
         }
-        val nextAttempts = if (nextStatus == SegmentStatus.DONE || nextStatus == SegmentStatus.FAILED) {
+        val nextAttempts = if (
+            nextStatus == SegmentStatus.DONE ||
+            nextStatus == SegmentStatus.FLAGGED ||
+            nextStatus == SegmentStatus.FAILED
+        ) {
             previousAttempts + 1
         } else {
             previousAttempts
@@ -225,7 +236,7 @@ class EpubPersistenceCoordinator(
             translation = record.translatedText,
             status = nextStatus,
             attempts = nextAttempts,
-            qaFlags = qaFlags ?: record.failure?.kind?.name,
+            qaFlags = cleanQaFlags ?: record.failure?.kind?.name,
             updatedAtMs = nowMs,
         )
         store.upsertSegment(segment)
@@ -304,6 +315,81 @@ class EpubPersistenceCoordinator(
         )
     }
 
+    suspend fun markSegmentAccepted(
+        jobId: String,
+        book: LoadedEpubBook,
+        blockId: BlockId,
+        pair: LanguagePair,
+        acceptedTranslation: String,
+        nowMs: Long,
+    ): SegmentStateRecord? {
+        val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
+        val chapterPath = chapterPathFor(book, block)
+        val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
+        val cacheHash = TranslationCacheKeys.cacheSourceHash(block.sourceText, block.expectedPlaceholders)
+        val segmentId = TranslationCacheKeys.segmentId(jobId, blockId)
+        val existingAttempts = store.loadSegments(jobId).firstOrNull { it.blockId == blockId }?.attempts ?: 0
+        val updated = SegmentStateRecord(
+            segmentId = segmentId,
+            jobId = jobId,
+            blockId = blockId,
+            spineIndex = spineIndex,
+            blockOrder = block.order,
+            chapterPath = chapterPath,
+            blockSourceHash = block.sourceHash,
+            sourceHash = cacheHash,
+            sourceText = block.sourceText,
+            translation = acceptedTranslation,
+            status = SegmentStatus.DONE,
+            attempts = existingAttempts,
+            qaFlags = null,
+            updatedAtMs = nowMs,
+        )
+        store.upsertSegment(updated)
+        store.putCachedTranslation(
+            TranslationCacheEntry(
+                sourceHash = cacheHash,
+                sourceLang = pair.source,
+                targetLang = pair.target,
+                translation = acceptedTranslation,
+                updatedAtMs = nowMs,
+            ),
+        )
+        return updated
+    }
+
+    suspend fun markSegmentKeepOriginal(
+        jobId: String,
+        book: LoadedEpubBook,
+        blockId: BlockId,
+        nowMs: Long,
+    ): SegmentStateRecord? {
+        val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
+        val chapterPath = chapterPathFor(book, block)
+        val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
+        val cacheHash = TranslationCacheKeys.cacheSourceHash(block.sourceText, block.expectedPlaceholders)
+        val segmentId = TranslationCacheKeys.segmentId(jobId, blockId)
+        val existingAttempts = store.loadSegments(jobId).firstOrNull { it.blockId == blockId }?.attempts ?: 0
+        val updated = SegmentStateRecord(
+            segmentId = segmentId,
+            jobId = jobId,
+            blockId = blockId,
+            spineIndex = spineIndex,
+            blockOrder = block.order,
+            chapterPath = chapterPath,
+            blockSourceHash = block.sourceHash,
+            sourceHash = cacheHash,
+            sourceText = block.sourceText,
+            translation = null,
+            status = SegmentStatus.PENDING,
+            attempts = existingAttempts,
+            qaFlags = null,
+            updatedAtMs = nowMs,
+        )
+        store.upsertSegment(updated)
+        return updated
+    }
+
     suspend fun saveJobProgress(
         jobId: String,
         book: LoadedEpubBook,
@@ -342,7 +428,18 @@ class EpubPersistenceCoordinator(
             ?: block.structure.parentKey
             ?: ""
 
-    private fun isPlaceholderValid(block: ContentBlock, translation: String): Boolean =
-        block.expectedPlaceholders.isEmpty() ||
-            InlineMarkupPolicy.verifyExactOncePlaceholders(translation, block.expectedPlaceholders)
+    private fun isPlaceholderValid(
+        block: ContentBlock,
+        translation: String,
+        allowStylisticPlainFallback: Boolean = false,
+    ): Boolean {
+        if (block.expectedPlaceholders.isEmpty()) return true
+        if (InlineMarkupPolicy.verifyExactOncePlaceholders(translation, block.expectedPlaceholders)) {
+            return true
+        }
+        if (!allowStylisticPlainFallback) return false
+        val tags = InlineMarkupPolicy.tagsFromPlaceholders(block.expectedPlaceholders)
+        return InlineMarkupPolicy.mismatchActionFor(tags) ==
+            InlineMarkupPolicy.MismatchAction.RETRY_PLAIN_TEXT_ONCE_WITH_WARNING
+    }
 }

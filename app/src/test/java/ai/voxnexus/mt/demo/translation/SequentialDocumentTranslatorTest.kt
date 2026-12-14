@@ -15,6 +15,7 @@ import ai.voxnexus.mt.demo.document.TranslationDocument
 import ai.voxnexus.mt.demo.document.TranslationFailure
 import ai.voxnexus.mt.demo.document.TranslationFailureKind
 import ai.voxnexus.mt.demo.document.TranslationRecord
+import ai.voxnexus.mt.demo.document.TranslationWarning
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -519,6 +520,109 @@ class SequentialDocumentTranslatorTest {
         assertEquals(listOf(chunk1), provider.calls)
         assertEquals(1, result.records.size)
         assertEquals(BlockStatus.CANCELLED, result.records.single().status)
+    }
+
+    @Test
+    fun stylisticInlineMismatchRetriesOnceAsPlainTextWithWarningWhileAnchorStaysStrict() = runTest {
+        val stylisticBlock = ContentBlock(
+            id = BlockId("b-style"),
+            order = 0,
+            kind = ContentKind.PARAGRAPH,
+            sourceText = "This XEM1X important phrase XEMEND1X appears here.",
+            sourceLocation = SourceLocation("ch1.xhtml#p[0]"),
+            structure = BlockStructure(Separation.PARAGRAPH, parentKey = "ch1", ordinalWithinParent = 0),
+            expectedPlaceholders = listOf("XEM1X", "XEMEND1X"),
+        )
+        val linkBlock = ContentBlock(
+            id = BlockId("b-link"),
+            order = 1,
+            kind = ContentKind.PARAGRAPH,
+            sourceText = "Read XEM1X note XEMEND1X in XA1X appendix XAEND1X.",
+            sourceLocation = SourceLocation("ch1.xhtml#p[1]"),
+            structure = BlockStructure(Separation.PARAGRAPH, parentKey = "ch1", ordinalWithinParent = 1),
+            expectedPlaceholders = listOf("XEM1X", "XEMEND1X", "XA1X", "XAEND1X"),
+        )
+        val doc = TranslationDocument(
+            DocumentId("epub:m5-inline"),
+            SourceRevision("epub-v1:1:m5"),
+            "epub",
+            listOf(stylisticBlock, linkBlock),
+        )
+
+        val provider = FakeOrchestratorProvider(
+            transform = { input ->
+                // Simulate small model dropping inline placeholder tokens when tokens are present.
+                input.replace(Regex("X[A-Z]+[1-9][0-9]*X"), "").replace(Regex("\\s+"), " ").trim().uppercase()
+            },
+        )
+        val result = SequentialDocumentTranslator(provider, clock = { 0L }).translate(
+            document = doc,
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(errorPolicy = BlockErrorPolicy.CONTINUE_NEXT_BLOCK),
+        )
+
+        // Stylistic block gets 1 plain-text retry; link block keeps strict FAIL_PRESERVE_ORIGINAL (no retry).
+        assertEquals(
+            listOf(
+                "This XEM1X important phrase XEMEND1X appears here.",
+                "This important phrase appears here.",
+                "Read XEM1X note XEMEND1X in XA1X appendix XAEND1X.",
+            ),
+            provider.calls,
+        )
+        assertEquals(BlockStatus.COMPLETED, result.records[0].status)
+        assertEquals("THIS IMPORTANT PHRASE APPEARS HERE.", result.records[0].translatedText)
+        assertEquals(listOf(TranslationWarning.INLINE_MARKUP_DROPPED), result.records[0].warnings)
+
+        assertEquals(BlockStatus.FAILED, result.records[1].status)
+        assertEquals(TranslationFailureKind.PLACEHOLDER_MISMATCH, result.records[1].failure?.kind)
+    }
+
+    @Test
+    fun longDenseNarrativeParagraphChunksAt180AndRecoversViaAdaptiveSubChunkOnOutputTruncation() = runTest {
+        val longDenseParagraph =
+            "When I recovered I found myself surrounded by the people of the inn; their countenances expressed a breathless terror, " +
+                "and I observed that everyone looked toward the door with trembling anxiety. " +
+                "Although two fishermen tried to calm the weeping magistrates by recounting every detail along the rocky shore, " +
+                "a heavy silence fell across the room whenever the wind rattled the shutters and echoed down the narrow street. " +
+                "Slowly I rose from the bed, gathered my scattered strength, and asked what new misfortune awaited me before morning."
+        val doc = docOf(longDenseParagraph)
+
+        // Simulate realistic ~512-token overflow when a chunk still exceeds 125 chars, recovering cleanly at half budget.
+        val provider = object : TranslationProvider {
+            override val providerId: String = "fake-adaptive"
+            override val supportedLanguages: List<String> = listOf("en", "my")
+            val calls = mutableListOf<String>()
+
+            override suspend fun translate(
+                request: TranslationRequest,
+                onPartial: (PartialTranslation) -> Unit,
+            ): ProviderResult {
+                calls += request.text
+                val truncated = request.text.length > 125
+                return ProviderResult.Completed(
+                    text = if (truncated) "[PART]" else "[${request.text}]",
+                    truncated = truncated,
+                    metrics = ProviderMetrics(wallMs = 5.0),
+                )
+            }
+
+            override fun cancel() {}
+        }
+
+        val result = SequentialDocumentTranslator(provider, clock = { 0L }).translate(
+            document = doc,
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(
+                maxPlainBlockChunkChars = DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET,
+            ),
+        )
+
+        assertEquals(180, DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET)
+        assertFalse("Long paragraph must be split before calling provider", longDenseParagraph in provider.calls)
+        assertEquals(BlockStatus.COMPLETED, result.records.single().status)
+        assertFalse(result.truncated)
+        assertTrue(provider.calls.any { it.length <= 125 })
     }
 
     @Test

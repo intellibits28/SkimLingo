@@ -79,6 +79,7 @@ fun EpubScreen(
     onTranslateOrStop: () -> Unit,
     onPauseTranslation: () -> Unit = {},
     onResumeTranslation: () -> Unit = {},
+    onOpenReview: () -> Unit = {},
     onExport: () -> Unit,
     onImportModel: () -> Unit,
     onRetryModel: () -> Unit,
@@ -147,6 +148,7 @@ fun EpubScreen(
                 onTranslateOrStop = onTranslateOrStop,
                 onPauseTranslation = onPauseTranslation,
                 onResumeTranslation = onResumeTranslation,
+                onOpenReview = onOpenReview,
                 onExport = onExport,
             )
         }
@@ -493,6 +495,7 @@ private fun EpubActionsCard(
     onTranslateOrStop: () -> Unit,
     onPauseTranslation: () -> Unit,
     onResumeTranslation: () -> Unit,
+    onOpenReview: () -> Unit,
     onExport: () -> Unit,
 ) {
     val c = LocalVox.current
@@ -585,6 +588,22 @@ private fun EpubActionsCard(
             )
             Spacer(Modifier.height(6.dp))
         }
+        val totalQaTracked = epub.passedBlocks + epub.flaggedBlocks + epub.failedBlocks + epub.editedBlocks
+        if (totalQaTracked > 0) {
+            Text(
+                text = stringResource(
+                    R.string.epub_qa_summary,
+                    epub.passedBlocks,
+                    epub.flaggedBlocks,
+                    epub.failedBlocks,
+                    epub.editedBlocks,
+                ),
+                modifier = Modifier.testTag("vnmt.epub.qaSummary"),
+                style = VoxType.caption,
+                color = if (epub.reviewIssueCount > 0) c.error else c.muted,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
 
         val stats = epub.exportStats
         if (stats != null) {
@@ -639,6 +658,17 @@ private fun EpubActionsCard(
                     onClick = onPauseTranslation,
                 )
             }
+        }
+
+        if (epub.reviewItems.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            VoxSecondaryButton(
+                text = stringResource(R.string.epub_review_action, epub.reviewIssueCount.coerceAtLeast(epub.reviewItems.size)),
+                tag = "vnmt.epub.review",
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !epub.busy,
+                onClick = onOpenReview,
+            )
         }
 
         Spacer(Modifier.height(10.dp))

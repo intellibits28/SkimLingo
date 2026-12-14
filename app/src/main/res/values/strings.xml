@@ -176,4 +176,32 @@
     <string name="epub_stop_action" tools:ignore="MissingTranslation">Stop</string>
     <string name="epub_status_paused_user" tools:ignore="MissingTranslation">Translation paused. Completed blocks are saved.</string>
 
+    <string name="epub_qa_summary" tools:ignore="MissingTranslation">QA: %1$d passed \u00b7 %2$d flagged \u00b7 %3$d failed \u00b7 %4$d edited</string>
+    <string name="epub_review_action" tools:ignore="MissingTranslation">Review segments (%1$d)</string>
+    <string name="epub_review_title" tools:ignore="MissingTranslation">Review segments</string>
+    <string name="epub_review_empty" tools:ignore="MissingTranslation">No segments match this filter.</string>
+    <string name="epub_review_filter_needs" tools:ignore="MissingTranslation">Needs review (%1$d)</string>
+    <string name="epub_review_filter_flagged" tools:ignore="MissingTranslation">Flagged (%1$d)</string>
+    <string name="epub_review_filter_failed" tools:ignore="MissingTranslation">Failed (%1$d)</string>
+    <string name="epub_review_filter_edited" tools:ignore="MissingTranslation">Edited (%1$d)</string>
+    <string name="epub_review_source_label" tools:ignore="MissingTranslation">Source</string>
+    <string name="epub_review_translation_label" tools:ignore="MissingTranslation">Translation</string>
+    <string name="epub_review_status_flagged" tools:ignore="MissingTranslation">Flagged</string>
+    <string name="epub_review_status_failed" tools:ignore="MissingTranslation">Failed</string>
+    <string name="epub_review_status_edited" tools:ignore="MissingTranslation">Edited</string>
+    <string name="epub_review_edit" tools:ignore="MissingTranslation">Edit</string>
+    <string name="epub_review_save" tools:ignore="MissingTranslation">Save</string>
+    <string name="epub_review_retranslate" tools:ignore="MissingTranslation">Re-translate</string>
+    <string name="epub_review_retranslating" tools:ignore="MissingTranslation">Re-translating\u2026</string>
+    <string name="epub_review_accept" tools:ignore="MissingTranslation">Accept</string>
+    <string name="epub_review_keep_original" tools:ignore="MissingTranslation">Keep original</string>
+    <string name="qa_flag_empty_short" tools:ignore="MissingTranslation">Empty or too short</string>
+    <string name="qa_flag_script_bleed" tools:ignore="MissingTranslation">Untranslated source words</string>
+    <string name="qa_flag_number_mismatch" tools:ignore="MissingTranslation">Number mismatch</string>
+    <string name="qa_flag_register_mix" tools:ignore="MissingTranslation">Mixed Burmese register</string>
+    <string name="qa_flag_placeholder" tools:ignore="MissingTranslation">Placeholder mismatch</string>
+    <string name="qa_flag_repetition_loop" tools:ignore="MissingTranslation">Repetition loop</string>
+    <string name="qa_flag_non_unicode_zawgyi" tools:ignore="MissingTranslation">Non-Unicode / Zawgyi</string>
+    <string name="qa_flag_inline_dropped" tools:ignore="MissingTranslation">Inline formatting dropped</string>
+
 </resources>

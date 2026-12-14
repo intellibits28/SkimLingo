@@ -2,6 +2,7 @@ package ai.voxnexus.mt.demo.ui
 
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.VnmtApp
+import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.document.LanguagePair as DocumentLanguagePair
 import ai.voxnexus.mt.demo.document.TranslationDocument
@@ -178,6 +179,18 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
     fun pauseEpub() = epubRuntime.pause()
 
     fun resumeEpub() = epubRuntime.resume()
+
+    fun editEpubSegment(blockId: BlockId, editedText: String) =
+        epubRuntime.editSegmentTranslation(blockId, editedText)
+
+    fun acceptEpubFlaggedSegment(blockId: BlockId) =
+        epubRuntime.acceptFlaggedSegment(blockId)
+
+    fun keepOriginalEpubSegment(blockId: BlockId) =
+        epubRuntime.keepOriginalSegment(blockId)
+
+    fun retranslateEpubSegment(blockId: BlockId) =
+        epubRuntime.retranslateSegment(blockId)
 
     fun cancelEpub() = epubRuntime.stopAll()
 

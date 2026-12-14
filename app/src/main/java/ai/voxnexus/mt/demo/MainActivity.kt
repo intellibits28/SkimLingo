@@ -9,6 +9,7 @@ import ai.voxnexus.mt.demo.ui.Messages
 import ai.voxnexus.mt.demo.ui.TranslateViewModel
 import ai.voxnexus.mt.demo.ui.UiText
 import ai.voxnexus.mt.demo.ui.screens.AboutScreen
+import ai.voxnexus.mt.demo.ui.screens.EpubReviewScreen
 import ai.voxnexus.mt.demo.ui.screens.EpubScreen
 import ai.voxnexus.mt.demo.ui.screens.HomeScreen
 import ai.voxnexus.mt.demo.ui.screens.LanguagePickerScreen
@@ -111,6 +112,7 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = screen != Screen.HOME) {
             screen = when (screen) {
                 Screen.LICENSES -> Screen.ABOUT
+                Screen.EPUB_REVIEW -> Screen.EPUB
                 Screen.PICK_SOURCE, Screen.PICK_TARGET -> languagePickerReturn
                 else -> Screen.HOME
             }
@@ -235,9 +237,20 @@ class MainActivity : ComponentActivity() {
                     onTranslateOrStop = translateOrStopEpub,
                     onPauseTranslation = vm::pauseEpub,
                     onResumeTranslation = vm::resumeEpub,
+                    onOpenReview = { screen = Screen.EPUB_REVIEW },
                     onExport = exportEpub,
                     onImportModel = pickModel,
                     onRetryModel = vm::retryModel,
+                )
+                Screen.EPUB_REVIEW -> EpubReviewScreen(
+                    epub = epubUi,
+                    model = model,
+                    textBusy = ui.busy,
+                    onBack = { screen = Screen.EPUB },
+                    onEditSegment = vm::editEpubSegment,
+                    onAcceptFlagged = vm::acceptEpubFlaggedSegment,
+                    onKeepOriginal = vm::keepOriginalEpubSegment,
+                    onRetranslateSegment = vm::retranslateEpubSegment,
                 )
                 Screen.PICK_SOURCE, Screen.PICK_TARGET -> {
                     val side = if (screen == Screen.PICK_SOURCE) Side.SOURCE else Side.TARGET
@@ -282,7 +295,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private enum class Screen { HOME, EPUB, PICK_SOURCE, PICK_TARGET, ABOUT, LICENSES }
+    private enum class Screen { HOME, EPUB, EPUB_REVIEW, PICK_SOURCE, PICK_TARGET, ABOUT, LICENSES }
 
     companion object {
         const val EXTRA_CASES = "vnmt.cases"

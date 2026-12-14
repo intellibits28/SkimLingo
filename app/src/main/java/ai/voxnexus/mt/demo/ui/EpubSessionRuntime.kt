@@ -1,5 +1,6 @@
 package ai.voxnexus.mt.demo.ui
 
+import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.engine.EngineRepository
 import ai.voxnexus.mt.demo.engine.ModelState
@@ -113,6 +114,15 @@ class EpubSessionRuntime(
     fun pause() = controller.pauseTranslation()
 
     fun resume() = controller.resumeTranslation()
+
+    fun editSegmentTranslation(blockId: BlockId, editedText: String) =
+        controller.editSegmentTranslation(blockId, editedText)
+
+    fun acceptFlaggedSegment(blockId: BlockId) = controller.acceptFlaggedSegment(blockId)
+
+    fun keepOriginalSegment(blockId: BlockId) = controller.keepOriginalSegment(blockId)
+
+    fun retranslateSegment(blockId: BlockId) = controller.retranslateSegment(blockId)
 
     fun stopAll() {
         epubIoCancel.set(true)

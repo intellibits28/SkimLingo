@@ -10,6 +10,7 @@ import ai.voxnexus.mt.demo.document.TranslationDocument
 import ai.voxnexus.mt.demo.document.TranslationFailure
 import ai.voxnexus.mt.demo.document.TranslationFailureKind
 import ai.voxnexus.mt.demo.document.TranslationRecord
+import ai.voxnexus.mt.demo.document.TranslationWarning
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -164,6 +165,7 @@ class SequentialDocumentTranslator(
                     blockMetrics = blockMetrics,
                     runMetrics = runMetrics,
                     stopEarlyOnTruncated = true,
+                    allowPlainAdaptiveRetry = true,
                     onPartialText = onPartialText,
                 )
             }
@@ -178,6 +180,53 @@ class SequentialDocumentTranslator(
             is ProviderResult.Completed -> {
                 blockMetrics.add(wholeResult.metrics, wholeCallStart)
                 runMetrics.add(wholeResult.metrics, wholeCallStart)
+                if (wholeResult.truncated &&
+                    plainBudget != null &&
+                    wholeText.length >= DocumentTranslationOptions.MIN_ADAPTIVE_SUBCHUNK_CHARS &&
+                    TextSegmenter.isPlainChunkableText(wholeText, block.expectedPlaceholders) &&
+                    !stop.get()
+                ) {
+                    val subBudget = (wholeText.length / 2)
+                        .coerceAtLeast(DocumentTranslationOptions.MIN_ADAPTIVE_SUBCHUNK_CHARS / 2)
+                    val subChunks = TextSegmenter.plainBlockChunks(wholeText, pair.source, subBudget)
+                    if (subChunks.size > 1) {
+                        return translateSegmentsSequentially(
+                            document = document,
+                            block = block,
+                            segments = subChunks,
+                            pair = pair,
+                            stop = stop,
+                            blockMetrics = blockMetrics,
+                            runMetrics = runMetrics,
+                            stopEarlyOnTruncated = true,
+                            allowPlainAdaptiveRetry = false,
+                            onPartialText = onPartialText,
+                        )
+                    }
+                }
+                if (!wholeResult.truncated &&
+                    block.expectedPlaceholders.isNotEmpty() &&
+                    !InlineMarkupPolicy.verifyExactOncePlaceholders(wholeResult.text, block.expectedPlaceholders)
+                ) {
+                    val tagsInBlock = InlineMarkupPolicy.tagsFromPlaceholders(block.expectedPlaceholders)
+                    if (InlineMarkupPolicy.mismatchActionFor(tagsInBlock) ==
+                        InlineMarkupPolicy.MismatchAction.RETRY_PLAIN_TEXT_ONCE_WITH_WARNING &&
+                        !stop.get()
+                    ) {
+                        return retryStylisticAsPlainText(
+                            document = document,
+                            block = block,
+                            wholeText = wholeText,
+                            originalOutput = wholeResult.text,
+                            pair = pair,
+                            plainBudget = plainBudget,
+                            stop = stop,
+                            blockMetrics = blockMetrics,
+                            runMetrics = runMetrics,
+                            onPartialText = onPartialText,
+                        )
+                    }
+                }
                 buildCompletedOrRejectedBlock(
                     document = document,
                     block = block,
@@ -284,8 +333,127 @@ class SequentialDocumentTranslator(
             blockMetrics = blockMetrics,
             runMetrics = runMetrics,
             stopEarlyOnTruncated = false,
+            allowPlainAdaptiveRetry = false,
             onPartialText = onPartialText,
         )
+    }
+
+    private suspend fun retryStylisticAsPlainText(
+        document: TranslationDocument,
+        block: ContentBlock,
+        wholeText: String,
+        originalOutput: String,
+        pair: LanguagePair,
+        plainBudget: Int?,
+        stop: AtomicBoolean,
+        blockMetrics: MetricsAccumulator,
+        runMetrics: MetricsAccumulator,
+        onPartialText: (BlockId, String) -> Unit,
+    ): BlockOutcome {
+        val plainRetryText = InlineMarkupPolicy.stripPlaceholderTokens(wholeText, block.expectedPlaceholders)
+        if (plainRetryText.isEmpty()) {
+            return buildCompletedOrRejectedBlock(
+                document = document,
+                block = block,
+                pair = pair,
+                text = originalOutput,
+                truncated = false,
+                metrics = blockMetrics.build(),
+            )
+        }
+
+        if (plainBudget != null &&
+            plainRetryText.length > plainBudget &&
+            TextSegmenter.isPlainChunkableText(plainRetryText, emptyList())
+        ) {
+            val chunks = TextSegmenter.plainBlockChunks(plainRetryText, pair.source, plainBudget)
+            if (chunks.size > 1) {
+                return translateSegmentsSequentially(
+                    document = document,
+                    block = block,
+                    segments = chunks,
+                    pair = pair,
+                    stop = stop,
+                    blockMetrics = blockMetrics,
+                    runMetrics = runMetrics,
+                    stopEarlyOnTruncated = true,
+                    allowPlainAdaptiveRetry = true,
+                    skipPlaceholderVerification = true,
+                    warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
+                    onPartialText = onPartialText,
+                )
+            }
+        }
+
+        val retryStart = clock()
+        val retryResult = provider.translate(TranslationRequest(plainRetryText, pair)) { partial ->
+            onPartialText(block.id, partial.text)
+        }
+        return when (retryResult) {
+            is ProviderResult.Completed -> {
+                blockMetrics.add(retryResult.metrics, retryStart)
+                runMetrics.add(retryResult.metrics, retryStart)
+                if (!retryResult.truncated && retryResult.text.isBlank()) {
+                    buildCompletedOrRejectedBlock(
+                        document = document,
+                        block = block,
+                        pair = pair,
+                        text = originalOutput,
+                        truncated = false,
+                        metrics = blockMetrics.build(),
+                    )
+                } else {
+                    buildCompletedOrRejectedBlock(
+                        document = document,
+                        block = block,
+                        pair = pair,
+                        text = retryResult.text,
+                        truncated = retryResult.truncated,
+                        metrics = blockMetrics.build(),
+                        skipPlaceholderVerification = true,
+                        warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
+                    )
+                }
+            }
+            is ProviderResult.Cancelled -> {
+                blockMetrics.add(retryResult.metrics, retryStart)
+                runMetrics.add(retryResult.metrics, retryStart)
+                BlockOutcome(
+                    record = TranslationRecord(
+                        documentId = document.id,
+                        blockId = block.id,
+                        sourceRevision = document.sourceRevision,
+                        sourceHash = block.sourceHash,
+                        pair = pair,
+                        status = BlockStatus.CANCELLED,
+                        translatedText = retryResult.partialText,
+                        failure = cancelledFailure(),
+                        metrics = blockMetrics.build(),
+                    ),
+                    truncated = false,
+                )
+            }
+            is ProviderResult.Failed -> {
+                retryResult.metrics?.let {
+                    blockMetrics.add(it, retryStart)
+                    runMetrics.add(it, retryStart)
+                }
+                BlockOutcome(
+                    record = TranslationRecord(
+                        documentId = document.id,
+                        blockId = block.id,
+                        sourceRevision = document.sourceRevision,
+                        sourceHash = block.sourceHash,
+                        pair = pair,
+                        status = BlockStatus.FAILED,
+                        translatedText = retryResult.partialText ?: originalOutput,
+                        failure = retryResult.failure,
+                        metrics = blockMetrics.build(),
+                    ),
+                    truncated = false,
+                )
+            }
+        }
     }
 
     private suspend fun translateSegmentsSequentially(
@@ -297,6 +465,9 @@ class SequentialDocumentTranslator(
         blockMetrics: MetricsAccumulator,
         runMetrics: MetricsAccumulator,
         stopEarlyOnTruncated: Boolean,
+        allowPlainAdaptiveRetry: Boolean,
+        skipPlaceholderVerification: Boolean = false,
+        warnings: List<TranslationWarning> = emptyList(),
         onPartialText: (BlockId, String) -> Unit,
     ): BlockOutcome {
         val joiner = TextSegmenter.joiner(pair.target)
@@ -323,6 +494,73 @@ class SequentialDocumentTranslator(
                 is ProviderResult.Completed -> {
                     blockMetrics.add(segResult.metrics, segStart)
                     runMetrics.add(segResult.metrics, segStart)
+                    if (segResult.truncated &&
+                        allowPlainAdaptiveRetry &&
+                        segmentText.length >= DocumentTranslationOptions.MIN_ADAPTIVE_SUBCHUNK_CHARS &&
+                        !stop.get()
+                    ) {
+                        val subBudget = (segmentText.length / 2)
+                            .coerceAtLeast(DocumentTranslationOptions.MIN_ADAPTIVE_SUBCHUNK_CHARS / 2)
+                        val subChunks = TextSegmenter.plainBlockChunks(segmentText, pair.source, subBudget)
+                        if (subChunks.size > 1) {
+                            val subPieces = mutableListOf<String>()
+                            var subTruncated = false
+                            for (subChunk in subChunks) {
+                                if (stop.get()) {
+                                    cancelled = true
+                                    break
+                                }
+                                val subPrefix = if (subPieces.isEmpty()) "" else joiner
+                                val subHead = head + subPieces.joinToString(joiner) + subPrefix
+                                val subStart = clock()
+                                val subRes = provider.translate(TranslationRequest(subChunk, pair)) { partial ->
+                                    onPartialText(key.blockId, subHead + partial.text)
+                                }
+                                when (subRes) {
+                                    is ProviderResult.Completed -> {
+                                        blockMetrics.add(subRes.metrics, subStart)
+                                        runMetrics.add(subRes.metrics, subStart)
+                                        subPieces += subRes.text
+                                        if (subRes.truncated) {
+                                            subTruncated = true
+                                            if (stopEarlyOnTruncated) break
+                                        }
+                                    }
+                                    is ProviderResult.Cancelled -> {
+                                        blockMetrics.add(subRes.metrics, subStart)
+                                        runMetrics.add(subRes.metrics, subStart)
+                                        if (subRes.partialText.isNotEmpty() || subPieces.isNotEmpty()) {
+                                            subPieces += subRes.partialText
+                                        }
+                                        cancelled = true
+                                        break
+                                    }
+                                    is ProviderResult.Failed -> {
+                                        subRes.metrics?.let {
+                                            blockMetrics.add(it, subStart)
+                                            runMetrics.add(it, subStart)
+                                        }
+                                        if (!subRes.partialText.isNullOrEmpty()) {
+                                            subPieces += subRes.partialText
+                                        }
+                                        segmentFailure = subRes.failure
+                                        break
+                                    }
+                                }
+                            }
+                            if (subPieces.isNotEmpty() || prefix.isEmpty()) {
+                                val joinedSub = subPieces.joinToString(joiner)
+                                assembledByKey[key] = joinedSub
+                                prefix.append(sep).append(joinedSub)
+                            }
+                            if (cancelled || segmentFailure != null) break
+                            if (subTruncated) {
+                                anyTruncated = true
+                                if (stopEarlyOnTruncated) break
+                            }
+                            continue
+                        }
+                    }
                     assembledByKey[key] = segResult.text
                     prefix.append(sep).append(segResult.text)
                     if (segResult.truncated) {
@@ -392,6 +630,8 @@ class SequentialDocumentTranslator(
                 text = assembledText,
                 truncated = anyTruncated,
                 metrics = blockMetrics.build(),
+                skipPlaceholderVerification = skipPlaceholderVerification,
+                warnings = warnings,
             )
         }
     }
@@ -403,6 +643,8 @@ class SequentialDocumentTranslator(
         text: String,
         truncated: Boolean,
         metrics: ProviderMetrics,
+        skipPlaceholderVerification: Boolean = false,
+        warnings: List<TranslationWarning> = emptyList(),
     ): BlockOutcome {
         if (truncated) {
             return BlockOutcome(
@@ -420,12 +662,14 @@ class SequentialDocumentTranslator(
                         detail = "Provider output truncated before completion",
                     ),
                     metrics = metrics,
+                    warnings = warnings,
                 ),
                 truncated = true,
             )
         }
 
-        if (block.expectedPlaceholders.isNotEmpty() &&
+        if (!skipPlaceholderVerification &&
+            block.expectedPlaceholders.isNotEmpty() &&
             !InlineMarkupPolicy.verifyExactOncePlaceholders(text, block.expectedPlaceholders)
         ) {
             return BlockOutcome(
@@ -443,6 +687,7 @@ class SequentialDocumentTranslator(
                         detail = "Expected inline placeholders were not preserved exact-once",
                     ),
                     metrics = metrics,
+                    warnings = warnings,
                 ),
                 truncated = false,
             )
@@ -459,6 +704,7 @@ class SequentialDocumentTranslator(
                 translatedText = text,
                 failure = null,
                 metrics = metrics,
+                warnings = warnings,
             ),
             truncated = false,
         )

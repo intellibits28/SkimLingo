@@ -11,7 +11,7 @@ object TextSegmenter {
     private val NO_SPACE_LANGUAGES = setOf("zh", "ja", "th", "lo", "km", "my")
     private val PLACEHOLDER_TOKEN_IN_TEXT = Regex("X[A-Z]+[1-9][0-9]*X")
     private val HTML_MARKUP_LIKE = Regex("</?[A-Za-z][A-Za-z0-9]*(?:\\s[^>]*)?>")
-    private val CLAUSE_PUNCTUATION = charArrayOf(';', ':', ',')
+    private val CLAUSE_PUNCTUATION = charArrayOf(';', ':', ',', '\u2014', '\u2013')
 
     fun isPlainChunkableText(text: String, expectedPlaceholders: List<String>): Boolean =
         expectedPlaceholders.isEmpty() &&
@@ -69,7 +69,10 @@ object TextSegmenter {
             val minSplit = maxChars / 2
             var cut = -1
             for (i in (maxChars - 1) downTo minSplit) {
-                if (rest[i] in CLAUSE_PUNCTUATION && i + 1 < rest.length && rest[i + 1].isWhitespace()) {
+                val ch = rest[i]
+                val isDash = ch == '\u2014' || ch == '\u2013'
+                val isPunctWithSpace = ch in CLAUSE_PUNCTUATION && i + 1 < rest.length && rest[i + 1].isWhitespace()
+                if (isDash || isPunctWithSpace) {
                     cut = i + 1
                     break
                 }
