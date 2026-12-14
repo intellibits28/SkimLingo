@@ -45,8 +45,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +85,7 @@ fun EpubScreen(
     onPauseTranslation: () -> Unit = {},
     onResumeTranslation: () -> Unit = {},
     onOpenReview: () -> Unit = {},
+    onOpenGlossary: () -> Unit = {},
     onExport: () -> Unit,
     onImportModel: () -> Unit,
     onRetryModel: () -> Unit,
@@ -111,6 +117,13 @@ fun EpubScreen(
             onPickTarget = onPickTarget,
         )
 
+        Spacer(Modifier.height(10.dp))
+        EpubGlossaryBar(
+            count = epub.glossaryEntries.size,
+            enabled = !epub.busy && !textBusy,
+            onOpenGlossary = onOpenGlossary,
+        )
+
         if (!ready) {
             Spacer(Modifier.height(12.dp))
             EpubModelCard(model = model, onImportModel = onImportModel, onRetryModel = onRetryModel)
@@ -128,16 +141,10 @@ fun EpubScreen(
             Spacer(Modifier.height(12.dp))
             EpubModeCard(
                 mode = epub.outputMode,
+                targetLang = pair.target,
+                suggestedFileName = epub.suggestedExportFileName,
                 enabled = !epub.busy,
                 onSelectMode = onSelectMode,
-            )
-
-            Spacer(Modifier.height(12.dp))
-            EpubChaptersCard(
-                epub = epub,
-                enabled = !epub.busy,
-                onToggleChapter = onToggleChapter,
-                onSelectAllChapters = onSelectAllChapters,
             )
 
             Spacer(Modifier.height(12.dp))
@@ -150,6 +157,14 @@ fun EpubScreen(
                 onResumeTranslation = onResumeTranslation,
                 onOpenReview = onOpenReview,
                 onExport = onExport,
+            )
+
+            Spacer(Modifier.height(12.dp))
+            EpubChaptersCard(
+                epub = epub,
+                enabled = !epub.busy,
+                onToggleChapter = onToggleChapter,
+                onSelectAllChapters = onSelectAllChapters,
             )
         }
 
@@ -167,6 +182,40 @@ fun EpubScreen(
             }
         }
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun EpubGlossaryBar(
+    count: Int,
+    enabled: Boolean,
+    onOpenGlossary: () -> Unit,
+) {
+    val c = LocalVox.current
+    val shape = RoundedCornerShape(VoxDimens.cardRadius)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(c.card)
+            .border(VoxDimens.hairline, c.line, shape)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("vnmt.epub.glossary"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.epub_glossary_bar, count),
+            modifier = Modifier.weight(1f),
+            style = VoxType.body,
+            color = c.ink,
+        )
+        VoxCompactButton(
+            text = stringResource(R.string.epub_glossary_manage),
+            tag = "vnmt.epub.glossaryManage",
+            enabled = enabled,
+            onClick = onOpenGlossary,
+        )
     }
 }
 
@@ -358,9 +407,12 @@ private fun EpubBookCard(
 @Composable
 private fun EpubModeCard(
     mode: EpubOutputMode,
+    targetLang: String,
+    suggestedFileName: String?,
     enabled: Boolean,
     onSelectMode: (EpubOutputMode) -> Unit,
 ) {
+    val c = LocalVox.current
     VoxCard(Modifier.fillMaxWidth()) {
         VoxLabel(stringResource(R.string.epub_mode_label))
         Spacer(Modifier.height(8.dp))
@@ -383,6 +435,26 @@ private fun EpubModeCard(
                 enabled = enabled,
                 tag = "vnmt.epub.mode.translationOnly",
                 onClick = { onSelectMode(EpubOutputMode.TRANSLATION_ONLY) },
+            )
+        }
+        suggestedFileName?.takeIf { it.isNotBlank() }?.let { fileName ->
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.epub_output_preview, fileName),
+                modifier = Modifier.testTag("vnmt.epub.suggestedFile"),
+                style = VoxType.caption,
+                color = c.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (targetLang.equals("my", ignoreCase = true)) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.epub_burmese_font_note),
+                modifier = Modifier.testTag("vnmt.epub.burmeseFontNote"),
+                style = VoxType.caption,
+                color = c.primaryText,
             )
         }
     }
@@ -428,10 +500,14 @@ private fun EpubChaptersCard(
 ) {
     val c = LocalVox.current
     val allSelectableSelected = epub.chapters.filter { it.blockCount > 0 }.all { it.selected }
+    var expanded by rememberSaveable(epub.displayName, epub.chapters.size) {
+        mutableStateOf(epub.chapters.size <= 6)
+    }
     VoxCard(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             VoxLabel(
                 text = stringResource(
@@ -442,6 +518,17 @@ private fun EpubChaptersCard(
                 ),
                 modifier = Modifier.weight(1f),
             )
+            if (epub.chapters.size > 6) {
+                VoxCompactButton(
+                    text = stringResource(
+                        if (expanded) R.string.epub_chapters_hide else R.string.epub_chapters_show,
+                        epub.chapters.size,
+                    ),
+                    tag = "vnmt.epub.chaptersToggle",
+                    enabled = true,
+                    onClick = { expanded = !expanded },
+                )
+            }
             VoxCompactButton(
                 text = stringResource(if (allSelectableSelected) R.string.epub_clear_all else R.string.epub_select_all),
                 tag = "vnmt.epub.selectAll",
@@ -449,38 +536,40 @@ private fun EpubChaptersCard(
                 onClick = { onSelectAllChapters(!allSelectableSelected) },
             )
         }
-        Spacer(Modifier.height(6.dp))
-        epub.chapters.forEachIndexed { idx, chapter ->
-            if (idx > 0) VoxDivider()
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = enabled && chapter.blockCount > 0, onClick = { onToggleChapter(chapter.path) })
-                    .padding(vertical = 6.dp)
-                    .testTag("vnmt.epub.chapter.${chapter.index}"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
-                    checked = chapter.selected,
-                    onCheckedChange = { onToggleChapter(chapter.path) },
-                    enabled = enabled && chapter.blockCount > 0,
-                )
-                Spacer(Modifier.width(6.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = chapter.title.ifBlank {
-                            stringResource(R.string.epub_chapter_fallback, chapter.index + 1)
-                        },
-                        style = VoxType.body,
-                        color = c.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+        if (expanded) {
+            Spacer(Modifier.height(6.dp))
+            epub.chapters.forEachIndexed { idx, chapter ->
+                if (idx > 0) VoxDivider()
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = enabled && chapter.blockCount > 0, onClick = { onToggleChapter(chapter.path) })
+                        .padding(vertical = 6.dp)
+                        .testTag("vnmt.epub.chapter.${chapter.index}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = chapter.selected,
+                        onCheckedChange = { onToggleChapter(chapter.path) },
+                        enabled = enabled && chapter.blockCount > 0,
                     )
-                    Text(
-                        text = stringResource(R.string.epub_chapter_progress, chapter.completedBlocks, chapter.blockCount),
-                        style = VoxType.caption,
-                        color = c.muted,
-                    )
+                    Spacer(Modifier.width(6.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = chapter.title.ifBlank {
+                                stringResource(R.string.epub_chapter_fallback, chapter.index + 1)
+                            },
+                            style = VoxType.body,
+                            color = c.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stringResource(R.string.epub_chapter_progress, chapter.completedBlocks, chapter.blockCount),
+                            style = VoxType.caption,
+                            color = c.muted,
+                        )
+                    }
                 }
             }
         }
@@ -502,12 +591,53 @@ private fun EpubActionsCard(
     VoxCard(Modifier.fillMaxWidth()) {
         val showProgress = epub.isTranslatingActive || epub.completedBlocks > 0
         if (showProgress) {
-            Text(
-                text = stringResource(R.string.epub_progress, epub.completedBlocks, epub.selectedTotalBlocks),
-                modifier = Modifier.testTag("vnmt.epub.status"),
-                style = VoxType.body,
-                color = c.ink,
+            val fraction = if (epub.selectedTotalBlocks > 0) {
+                (epub.completedBlocks.toFloat() / epub.selectedTotalBlocks).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val pct = (fraction * 100f).toInt().coerceIn(0, 100)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.epub_progress, epub.completedBlocks, epub.selectedTotalBlocks),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("vnmt.epub.status"),
+                    style = VoxType.body,
+                    color = c.ink,
+                )
+                Text(
+                    text = "$pct%",
+                    style = VoxType.caption,
+                    color = c.primaryText,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .testTag("vnmt.epub.progressBar"),
+                color = c.primary,
+                trackColor = c.stone,
             )
+            if (epub.isTranslatingActive && !epub.activeChapterTitle.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.epub_active_chapter, epub.activeChapterTitle),
+                    modifier = Modifier.testTag("vnmt.epub.activeChapter"),
+                    style = VoxType.caption,
+                    color = c.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (epub.phase == EpubPhase.TRANSLATING && epub.estimatedRemainingMs != null) {
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -614,9 +744,16 @@ private fun EpubActionsCard(
                 stats.flaggedBlocksIncluded,
                 stats.originalKeptBlocks,
             )
+            val summaryShape = RoundedCornerShape(VoxDimens.buttonRadius)
             Text(
                 text = summaryText,
-                modifier = Modifier.testTag("vnmt.epub.exportSummary"),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(summaryShape)
+                    .background(c.stone)
+                    .border(VoxDimens.hairline, c.line, summaryShape)
+                    .padding(10.dp)
+                    .testTag("vnmt.epub.exportSummary"),
                 style = VoxType.body,
                 color = c.primaryText,
             )

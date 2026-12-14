@@ -14,10 +14,16 @@ import ai.voxnexus.mt.demo.epub.EpubValidationErrorCode
 import ai.voxnexus.mt.demo.epub.EpubValidationIssue
 import ai.voxnexus.mt.demo.epub.LoadedEpubBook
 import ai.voxnexus.mt.demo.epub.ValidatedEpubWorkspace
+import ai.voxnexus.mt.demo.glossary.GlossaryCandidate
+import ai.voxnexus.mt.demo.glossary.GlossaryEntry
+import ai.voxnexus.mt.demo.glossary.GlossaryKeys
+import ai.voxnexus.mt.demo.glossary.GlossaryTranslationProvider
+import ai.voxnexus.mt.demo.glossary.ProperNounScanner
 import ai.voxnexus.mt.demo.persistence.BookJobStatus
 import ai.voxnexus.mt.demo.persistence.EpubPersistenceCoordinator
 import ai.voxnexus.mt.demo.persistence.EpubPersistenceStore
 import ai.voxnexus.mt.demo.persistence.NoOpEpubPersistenceStore
+import ai.voxnexus.mt.demo.persistence.RehydratedBookState
 import ai.voxnexus.mt.demo.persistence.SegmentStateRecord
 import ai.voxnexus.mt.demo.persistence.SegmentStatus
 import ai.voxnexus.mt.demo.qa.QaFlagReason
@@ -29,6 +35,8 @@ import ai.voxnexus.mt.demo.service.BookTranslationServiceHost
 import ai.voxnexus.mt.demo.service.NoOpBookTranslationServiceHost
 import ai.voxnexus.mt.demo.translation.BlockRecordSink
 import ai.voxnexus.mt.demo.translation.DocumentTranslator
+import ai.voxnexus.mt.demo.translation.SequentialDocumentTranslator
+import ai.voxnexus.mt.demo.translation.TranslationProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -64,6 +72,7 @@ class EpubSessionController(
     private val thermalTickMs: Long = EpubThermalPolicy.DEFAULT_COOLDOWN_TICK_MS,
     persistenceStore: EpubPersistenceStore = NoOpEpubPersistenceStore,
     private val serviceHost: BookTranslationServiceHost = NoOpBookTranslationServiceHost,
+    private val providerFactory: (() -> TranslationProvider?)? = null,
 ) {
     private val _state = MutableStateFlow(applyDeviceAndEta(EpubUiState()))
     val state: StateFlow<EpubUiState> = _state.asStateFlow()
@@ -73,6 +82,7 @@ class EpubSessionController(
     private val segmentStates = LinkedHashMap<BlockId, SegmentStateRecord>()
     private var recordsPair: DocumentLanguagePair? = null
     private var currentJobId: String? = null
+    private var activeGlossary: List<GlossaryEntry> = emptyList()
     private val segmentAttempts = HashMap<BlockId, Int>()
     private val persistence = EpubPersistenceCoordinator(persistenceStore)
     private val etaEstimator = EpubEtaEstimator()
@@ -113,10 +123,12 @@ class EpubSessionController(
         val cancelFlag = AtomicBoolean(false)
         activeCancelFlag = cancelFlag
         val mode = _state.value.outputMode
+        val preservedGlossary = _state.value.glossaryEntries
         _state.value = EpubUiState(
             phase = EpubPhase.IMPORTING,
             importProgress = 0f,
             outputMode = mode,
+            glossaryEntries = preservedGlossary,
         )
 
         activeJob = scope.launch(defaultDispatcher) {
@@ -135,6 +147,7 @@ class EpubSessionController(
                         _state.value = EpubUiState(
                             phase = EpubPhase.EMPTY,
                             outputMode = mode,
+                            glossaryEntries = preservedGlossary,
                             error = Messages.epub(intake.issue),
                         )
                     }
@@ -148,6 +161,7 @@ class EpubSessionController(
                                 _state.value = EpubUiState(
                                     phase = EpubPhase.EMPTY,
                                     outputMode = mode,
+                                    glossaryEntries = preservedGlossary,
                                     error = Messages.epub(extraction.issue),
                                 )
                             }
@@ -160,26 +174,20 @@ class EpubSessionController(
                                 currentBook = loaded
                                 val uiPair = pairProvider()
                                 val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
-                                val rehydrated = withContext(ioDispatcher) {
-                                    persistence.rehydrateBook(
+                                val (glossary, rehydrated) = withContext(ioDispatcher) {
+                                    val entries = persistence.loadGlossaryEntries(docPair)
+                                    val state = persistence.rehydrateBook(
                                         book = loaded,
                                         pair = docPair,
                                         mode = mode,
                                         selectedChapterPaths = null,
                                         nowMs = clockMs(),
+                                        glossaryEntries = entries,
                                     )
+                                    entries to state
                                 }
-                                synchronized(recordsLock) {
-                                    records.clear()
-                                    segmentStates.clear()
-                                    recordsPair = docPair
-                                    records.putAll(rehydrated.reusableRecords)
-                                    records.putAll(rehydrated.flaggedRecords)
-                                    segmentStates.putAll(rehydrated.segmentsByBlock)
-                                    currentJobId = rehydrated.jobId
-                                    segmentAttempts.clear()
-                                    segmentAttempts.putAll(rehydrated.segmentAttempts)
-                                }
+                                applyRehydratedState(docPair, glossary, rehydrated)
+                                val candidates = computeGlossaryCandidates(loaded, docPair, glossary)
                                 val savedSelection = rehydrated.job?.selectedChapters?.toSet().orEmpty()
                                 val countsByChapter = HashMap<String, Int>()
                                 for (block in extraction.document.blocks) {
@@ -233,6 +241,8 @@ class EpubSessionController(
                                         restoredBlocksCount = rehydrated.reusableRecords.size +
                                             rehydrated.flaggedRecords.size,
                                         cacheHitsCount = rehydrated.cacheHitCount,
+                                        glossaryEntries = glossary,
+                                        glossaryCandidates = candidates,
                                     ),
                                 )
                             }
@@ -240,12 +250,13 @@ class EpubSessionController(
                     }
                 }
             } catch (e: CancellationException) {
-                _state.value = EpubUiState(phase = EpubPhase.EMPTY, outputMode = mode)
+                _state.value = EpubUiState(phase = EpubPhase.EMPTY, outputMode = mode, glossaryEntries = preservedGlossary)
                 throw e
             } catch (_: Throwable) {
                 _state.value = EpubUiState(
                     phase = EpubPhase.EMPTY,
                     outputMode = mode,
+                    glossaryEntries = preservedGlossary,
                     error = Messages.epub(EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "EPUB intake failed")),
                 )
             } finally {
@@ -256,33 +267,31 @@ class EpubSessionController(
 
     fun onLanguagePairChanged() {
         if (_state.value.busy) return
-        val book = currentBook ?: return
         val uiPair = pairProvider()
         val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
+        val book = currentBook
+        if (book == null) {
+            refreshGlossary()
+            return
+        }
         val mode = _state.value.outputMode
         val selected = _state.value.chapters.filter { it.selected && it.blockCount > 0 }.map { it.path }.toSet()
         scope.launch(defaultDispatcher) {
-            val rehydrated = withContext(ioDispatcher) {
-                persistence.rehydrateBook(
+            val (glossary, rehydrated) = withContext(ioDispatcher) {
+                val entries = persistence.loadGlossaryEntries(docPair)
+                val state = persistence.rehydrateBook(
                     book = book,
                     pair = docPair,
                     mode = mode,
                     selectedChapterPaths = selected,
                     nowMs = clockMs(),
+                    glossaryEntries = entries,
                 )
+                entries to state
             }
             if (currentBook !== book || _state.value.busy) return@launch
-            synchronized(recordsLock) {
-                records.clear()
-                segmentStates.clear()
-                recordsPair = docPair
-                records.putAll(rehydrated.reusableRecords)
-                records.putAll(rehydrated.flaggedRecords)
-                segmentStates.putAll(rehydrated.segmentsByBlock)
-                currentJobId = rehydrated.jobId
-                segmentAttempts.clear()
-                segmentAttempts.putAll(rehydrated.segmentAttempts)
-            }
+            applyRehydratedState(docPair, glossary, rehydrated)
+            val candidates = computeGlossaryCandidates(book, docPair, glossary)
             _state.update { current ->
                 recomputeProgress(
                     current.copy(
@@ -297,6 +306,8 @@ class EpubSessionController(
                         failedBlocks = rehydrated.failedCount,
                         restoredBlocksCount = rehydrated.reusableRecords.size + rehydrated.flaggedRecords.size,
                         cacheHitsCount = rehydrated.cacheHitCount,
+                        glossaryEntries = glossary,
+                        glossaryCandidates = candidates,
                         stopped = false,
                         truncated = false,
                         error = null,
@@ -306,9 +317,191 @@ class EpubSessionController(
         }
     }
 
+    fun refreshGlossary() {
+        val uiPair = pairProvider()
+        val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
+        val book = currentBook
+        scope.launch(defaultDispatcher) {
+            val glossary = withContext(ioDispatcher) {
+                persistence.loadGlossaryEntries(docPair)
+            }
+            synchronized(recordsLock) {
+                if (recordsPair == null || recordsPair == docPair) {
+                    activeGlossary = glossary
+                }
+            }
+            val candidates = book?.let { computeGlossaryCandidates(it, docPair, glossary) }.orEmpty()
+            _state.update { current ->
+                current.copy(
+                    glossaryEntries = glossary,
+                    glossaryCandidates = candidates,
+                )
+            }
+        }
+    }
+
+    fun saveGlossaryEntry(
+        id: String?,
+        sourceTerm: String,
+        targetTerm: String,
+        caseSensitive: Boolean,
+    ) {
+        val cleanSource = sourceTerm.trim()
+        val cleanTarget = targetTerm.trim()
+        if (cleanSource.isEmpty() || cleanTarget.isEmpty() || _state.value.busy) return
+
+        val uiPair = pairProvider()
+        val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
+        val entry = GlossaryEntry(
+            id = id?.takeIf { it.isNotBlank() }
+                ?: GlossaryKeys.entryId(docPair.source, docPair.target, cleanSource),
+            sourceTerm = cleanSource,
+            targetTerm = cleanTarget,
+            sourceLang = docPair.source.trim(),
+            targetLang = docPair.target.trim(),
+            caseSensitive = caseSensitive,
+            updatedAtMs = clockMs(),
+        )
+        val book = currentBook
+        val mode = _state.value.outputMode
+        val selected = _state.value.chapters.filter { it.selected && it.blockCount > 0 }.map { it.path }.toSet()
+
+        scope.launch(defaultDispatcher) {
+            val (glossary, rehydrated) = withContext(ioDispatcher) {
+                persistence.upsertGlossaryEntry(entry)
+                val entries = persistence.loadGlossaryEntries(docPair)
+                val state = if (book != null) {
+                    persistence.rehydrateBook(
+                        book = book,
+                        pair = docPair,
+                        mode = mode,
+                        selectedChapterPaths = selected,
+                        nowMs = clockMs(),
+                        glossaryEntries = entries,
+                    )
+                } else {
+                    null
+                }
+                entries to state
+            }
+            if (rehydrated != null && currentBook === book) {
+                applyRehydratedState(docPair, glossary, rehydrated)
+            } else {
+                synchronized(recordsLock) {
+                    activeGlossary = glossary
+                }
+            }
+            val candidates = if (book != null && currentBook === book) {
+                computeGlossaryCandidates(book, docPair, glossary)
+            } else {
+                emptyList()
+            }
+            _state.update { current ->
+                if (rehydrated != null && currentBook === book) {
+                    recomputeProgress(
+                        current.copy(
+                            phase = if (
+                                rehydrated.reusableRecords.isNotEmpty() ||
+                                rehydrated.flaggedRecords.isNotEmpty()
+                            ) {
+                                EpubPhase.TRANSLATED
+                            } else {
+                                EpubPhase.READY
+                            },
+                            failedBlocks = rehydrated.failedCount,
+                            restoredBlocksCount = rehydrated.reusableRecords.size + rehydrated.flaggedRecords.size,
+                            cacheHitsCount = rehydrated.cacheHitCount,
+                            glossaryEntries = glossary,
+                            glossaryCandidates = candidates,
+                            error = null,
+                        ),
+                    )
+                } else {
+                    current.copy(
+                        glossaryEntries = glossary,
+                        glossaryCandidates = candidates,
+                        error = null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteGlossaryEntry(id: String) {
+        if (id.isBlank() || _state.value.busy) return
+        val uiPair = pairProvider()
+        val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
+        val book = currentBook
+        val mode = _state.value.outputMode
+        val selected = _state.value.chapters.filter { it.selected && it.blockCount > 0 }.map { it.path }.toSet()
+
+        scope.launch(defaultDispatcher) {
+            val (glossary, rehydrated) = withContext(ioDispatcher) {
+                persistence.deleteGlossaryEntry(id)
+                val entries = persistence.loadGlossaryEntries(docPair)
+                val state = if (book != null) {
+                    persistence.rehydrateBook(
+                        book = book,
+                        pair = docPair,
+                        mode = mode,
+                        selectedChapterPaths = selected,
+                        nowMs = clockMs(),
+                        glossaryEntries = entries,
+                    )
+                } else {
+                    null
+                }
+                entries to state
+            }
+            if (rehydrated != null && currentBook === book) {
+                applyRehydratedState(docPair, glossary, rehydrated)
+            } else {
+                synchronized(recordsLock) {
+                    activeGlossary = glossary
+                }
+            }
+            val candidates = if (book != null && currentBook === book) {
+                computeGlossaryCandidates(book, docPair, glossary)
+            } else {
+                emptyList()
+            }
+            _state.update { current ->
+                if (rehydrated != null && currentBook === book) {
+                    recomputeProgress(
+                        current.copy(
+                            phase = if (
+                                rehydrated.reusableRecords.isNotEmpty() ||
+                                rehydrated.flaggedRecords.isNotEmpty()
+                            ) {
+                                EpubPhase.TRANSLATED
+                            } else {
+                                EpubPhase.READY
+                            },
+                            failedBlocks = rehydrated.failedCount,
+                            restoredBlocksCount = rehydrated.reusableRecords.size + rehydrated.flaggedRecords.size,
+                            cacheHitsCount = rehydrated.cacheHitCount,
+                            glossaryEntries = glossary,
+                            glossaryCandidates = candidates,
+                            error = null,
+                        ),
+                    )
+                } else {
+                    current.copy(
+                        glossaryEntries = glossary,
+                        glossaryCandidates = candidates,
+                        error = null,
+                    )
+                }
+            }
+        }
+    }
+
     fun setOutputMode(mode: EpubOutputMode) {
         if (_state.value.busy) return
-        _state.update { it.copy(outputMode = mode, error = null) }
+        _state.update { current ->
+            val updated = current.copy(outputMode = mode, error = null)
+            updated.copy(suggestedExportFileName = computeSuggestedExportFileName(updated))
+        }
     }
 
     fun toggleChapter(chapterPath: String) {
@@ -344,7 +537,8 @@ class EpubSessionController(
             .toSet()
         if (selectedChapters.isEmpty()) return
 
-        val docTranslator = translatorFactory() ?: return
+        val hasTranslatorBackend = providerFactory?.invoke() != null || translatorFactory() != null
+        if (!hasTranslatorBackend) return
         val uiPair = pairProvider()
         val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
         val outputMode = _state.value.outputMode
@@ -373,7 +567,7 @@ class EpubSessionController(
         activeCancelFlag = cancelFlag
         activeStopSignal = stopSignal
         activeUserPausedSignal = userPausedSignal
-        activeTranslator = docTranslator
+        activeTranslator = null
         etaEstimator.reset()
 
         val initialChapterTitle = findActiveChapterTitle(book, selectedChapters, existingSnapshot)
@@ -401,18 +595,23 @@ class EpubSessionController(
 
         activeJob = scope.launch(defaultDispatcher) {
             var resolvedJobId: String? = null
+            var runTranslator: DocumentTranslator? = null
             try {
-                val rehydrated = withContext(ioDispatcher) {
-                    persistence.rehydrateBook(
+                val (glossarySnapshot, rehydrated) = withContext(ioDispatcher) {
+                    val entries = persistence.loadGlossaryEntries(docPair)
+                    val state = persistence.rehydrateBook(
                         book = book,
                         pair = docPair,
                         mode = outputMode,
                         selectedChapterPaths = selectedChapters,
                         nowMs = clockMs(),
+                        glossaryEntries = entries,
                     )
+                    entries to state
                 }
                 resolvedJobId = rehydrated.jobId
                 synchronized(recordsLock) {
+                    activeGlossary = glossarySnapshot
                     currentJobId = rehydrated.jobId
                     for ((blockId, rec) in rehydrated.reusableRecords) {
                         if (blockId !in existingSnapshot) {
@@ -441,6 +640,29 @@ class EpubSessionController(
                         }
                     }
                 }
+                val droppedLock = Any()
+                val droppedTerms = mutableListOf<String>()
+                val docTranslator = resolveTranslator(glossarySnapshot) { dropped ->
+                    synchronized(droppedLock) { droppedTerms.addAll(dropped) }
+                }
+                if (docTranslator == null) {
+                    _state.update { current ->
+                        recomputeProgress(
+                            current.copy(
+                                phase = if (existingSnapshot.isNotEmpty()) EpubPhase.TRANSLATED else EpubPhase.READY,
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+                runTranslator = docTranslator
+                activeTranslator = docTranslator
+                if (cancelFlag.get() || stopSignal.value) {
+                    docTranslator.cancel()
+                }
+                val glossaryKeepTerms = glossarySnapshot.mapNotNull {
+                    it.targetTerm.trim().takeIf(String::isNotEmpty)
+                }.toSet()
                 val resumedChapterTitle = findActiveChapterTitle(book, selectedChapters, existingSnapshot)
                 val startedUiState = _state.updateAndGetCompat { current ->
                     recomputeProgress(
@@ -534,13 +756,27 @@ class EpubSessionController(
                     },
                     onRecord = BlockRecordSink { record ->
                         val blockElapsedMs = (clockMs() - blockStartMs).coerceAtLeast(0L)
+                        val blockDroppedTerms = synchronized(droppedLock) {
+                            droppedTerms.toList().also { droppedTerms.clear() }
+                        }
                         val prevAttempts = synchronized(recordsLock) {
                             records[record.blockId] = record
                             segmentAttempts[record.blockId] ?: 0
                         }
                         val qaFlags = if (record.status == BlockStatus.COMPLETED) {
                             book.document.blocks.firstOrNull { it.id == record.blockId }?.let { block ->
-                                TranslationQaEvaluator.evaluate(block, record, docPair).toWireFlags()
+                                val report = TranslationQaEvaluator.evaluate(
+                                    block = block,
+                                    record = record,
+                                    pair = docPair,
+                                    keepTerms = glossaryKeepTerms,
+                                )
+                                val reasons = if (blockDroppedTerms.isNotEmpty()) {
+                                    (report.reasons + QaFlagReason.GLOSSARY_TOKEN_DROPPED).distinct()
+                                } else {
+                                    report.reasons
+                                }
+                                QaFlagsCodec.encode(reasons)
                             }
                         } else {
                             null
@@ -553,6 +789,7 @@ class EpubSessionController(
                                 previousAttempts = prevAttempts,
                                 qaFlags = qaFlags,
                                 nowMs = clockMs(),
+                                glossaryEntries = glossarySnapshot,
                             )
                         }
                         if (savedSegment != null) {
@@ -716,7 +953,7 @@ class EpubSessionController(
                 }
             } finally {
                 serviceHost.onTranslationFinished()
-                if (activeTranslator === docTranslator) activeTranslator = null
+                if (runTranslator != null && activeTranslator === runTranslator) activeTranslator = null
                 if (activeUserPausedSignal === userPausedSignal) activeUserPausedSignal = null
                 if (activeStopSignal === stopSignal) activeStopSignal = null
                 if (activeCancelFlag === cancelFlag) activeCancelFlag = null
@@ -851,7 +1088,10 @@ class EpubSessionController(
         etaEstimator.reset()
         workspace?.let { runCatching { workspaceCleaner(it) } }
         val mode = _state.value.outputMode
-        _state.value = applyDeviceAndEta(EpubUiState(phase = EpubPhase.EMPTY, outputMode = mode))
+        val preservedGlossary = _state.value.glossaryEntries
+        _state.value = applyDeviceAndEta(
+            EpubUiState(phase = EpubPhase.EMPTY, outputMode = mode, glossaryEntries = preservedGlossary),
+        )
     }
 
     fun suggestedExportFileName(): String {
@@ -875,7 +1115,8 @@ class EpubSessionController(
         val selectedChapters = _state.value.chapters.filter { it.selected && it.blockCount > 0 }.map { it.path }
 
         scope.launch(defaultDispatcher) {
-            val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters)
+            val glossarySnapshot = withContext(ioDispatcher) { persistence.loadGlossaryEntries(docPair) }
+            val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters, glossarySnapshot)
             val savedSegment = withContext(NonCancellable + ioDispatcher) {
                 persistence.markSegmentEdited(
                     jobId = jobId,
@@ -884,6 +1125,7 @@ class EpubSessionController(
                     pair = docPair,
                     editedTranslation = cleanText,
                     nowMs = clockMs(),
+                    glossaryEntries = glossarySnapshot,
                 )
             } ?: return@launch
             val updatedRecord = TranslationRecord(
@@ -928,7 +1170,8 @@ class EpubSessionController(
         val selectedChapters = _state.value.chapters.filter { it.selected && it.blockCount > 0 }.map { it.path }
 
         scope.launch(defaultDispatcher) {
-            val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters)
+            val glossarySnapshot = withContext(ioDispatcher) { persistence.loadGlossaryEntries(docPair) }
+            val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters, glossarySnapshot)
             val savedSegment = withContext(NonCancellable + ioDispatcher) {
                 persistence.markSegmentAccepted(
                     jobId = jobId,
@@ -937,6 +1180,7 @@ class EpubSessionController(
                     pair = docPair,
                     acceptedTranslation = existingTranslation,
                     nowMs = clockMs(),
+                    glossaryEntries = glossarySnapshot,
                 )
             } ?: return@launch
             val updatedRecord = TranslationRecord(
@@ -1031,13 +1275,15 @@ class EpubSessionController(
         val selectedChapters = _state.value.chapters.filter { it.selected && it.blockCount > 0 }.map { it.path }
 
         scope.launch(defaultDispatcher) {
-            val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters)
+            val glossarySnapshot = withContext(ioDispatcher) { persistence.loadGlossaryEntries(docPair) }
+            val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters, glossarySnapshot)
             val savedSegment = withContext(NonCancellable + ioDispatcher) {
                 persistence.markSegmentKeepOriginal(
                     jobId = jobId,
                     book = book,
                     blockId = blockId,
                     nowMs = clockMs(),
+                    glossaryEntries = glossarySnapshot,
                 )
             } ?: return@launch
             synchronized(recordsLock) {
@@ -1063,7 +1309,8 @@ class EpubSessionController(
         if (_state.value.busy) return
         val book = currentBook ?: return
         val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return
-        val docTranslator = translatorFactory() ?: return
+        val hasTranslatorBackend = providerFactory?.invoke() != null || translatorFactory() != null
+        if (!hasTranslatorBackend) return
         val uiPair = pairProvider()
         val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
         val mode = _state.value.outputMode
@@ -1074,7 +1321,16 @@ class EpubSessionController(
         activeJob = scope.launch(defaultDispatcher) {
             var nextError: UiText? = null
             try {
-                val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters)
+                val glossarySnapshot = withContext(ioDispatcher) { persistence.loadGlossaryEntries(docPair) }
+                val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters, glossarySnapshot)
+                val droppedLock = Any()
+                val droppedTerms = mutableListOf<String>()
+                val docTranslator = resolveTranslator(glossarySnapshot) { dropped ->
+                    synchronized(droppedLock) { droppedTerms.addAll(dropped) }
+                } ?: return@launch
+                val glossaryKeepTerms = glossarySnapshot.mapNotNull {
+                    it.targetTerm.trim().takeIf(String::isNotEmpty)
+                }.toSet()
                 val result = pipeline.translateSingleBlock(
                     book = book,
                     blockId = blockId,
@@ -1083,6 +1339,9 @@ class EpubSessionController(
                 )
                 val record = result.records.firstOrNull { it.blockId == blockId }
                 if (record != null) {
+                    val blockDroppedTerms = synchronized(droppedLock) {
+                        droppedTerms.toList().also { droppedTerms.clear() }
+                    }
                     val prevAttempts = synchronized(recordsLock) {
                         if (record.status != BlockStatus.CANCELLED) {
                             recordsPair = docPair
@@ -1091,7 +1350,18 @@ class EpubSessionController(
                         segmentAttempts[blockId] ?: 0
                     }
                     val qaFlags = if (record.status == BlockStatus.COMPLETED) {
-                        TranslationQaEvaluator.evaluate(block, record, docPair).toWireFlags()
+                        val report = TranslationQaEvaluator.evaluate(
+                            block = block,
+                            record = record,
+                            pair = docPair,
+                            keepTerms = glossaryKeepTerms,
+                        )
+                        val reasons = if (blockDroppedTerms.isNotEmpty()) {
+                            (report.reasons + QaFlagReason.GLOSSARY_TOKEN_DROPPED).distinct()
+                        } else {
+                            report.reasons
+                        }
+                        QaFlagsCodec.encode(reasons)
                     } else {
                         null
                     }
@@ -1103,6 +1373,7 @@ class EpubSessionController(
                             previousAttempts = prevAttempts,
                             qaFlags = qaFlags,
                             nowMs = clockMs(),
+                            glossaryEntries = glossarySnapshot,
                         )
                     }
                     if (savedSegment != null) {
@@ -1144,6 +1415,7 @@ class EpubSessionController(
         docPair: DocumentLanguagePair,
         mode: EpubOutputMode,
         selectedChapters: Collection<String>,
+        glossaryEntries: List<GlossaryEntry> = activeGlossary,
     ): String {
         synchronized(recordsLock) {
             if (recordsPair == docPair && currentJobId != null) {
@@ -1157,6 +1429,7 @@ class EpubSessionController(
                 mode = mode,
                 selectedChapterPaths = selectedChapters.toSet(),
                 nowMs = clockMs(),
+                glossaryEntries = glossaryEntries,
             )
         }
         synchronized(recordsLock) {
@@ -1516,18 +1789,82 @@ class EpubSessionController(
             ch.copy(completedBlocks = completedByChapter[ch.path] ?: 0)
         }
         val selectedTotal = updatedChapters.filter { it.selected && it.blockCount > 0 }.sumOf { it.blockCount }
+        val updatedWithBook = base.copy(
+            chapters = updatedChapters,
+            completedBlocks = totalCompletedSelected,
+            selectedTotalBlocks = selectedTotal,
+            passedBlocks = passedCount,
+            flaggedBlocks = flaggedCount,
+            editedBlocks = editedCount,
+            failedBlocks = failedCount,
+            flaggedCountsByReason = orderedFlagCounts,
+            reviewItems = reviewItems,
+        )
         return applyDeviceAndEta(
-            base.copy(
-                chapters = updatedChapters,
-                completedBlocks = totalCompletedSelected,
-                selectedTotalBlocks = selectedTotal,
-                passedBlocks = passedCount,
-                flaggedBlocks = flaggedCount,
-                editedBlocks = editedCount,
-                failedBlocks = failedCount,
-                flaggedCountsByReason = orderedFlagCounts,
-                reviewItems = reviewItems,
-            ),
+            updatedWithBook.copy(suggestedExportFileName = computeSuggestedExportFileName(updatedWithBook)),
+        )
+    }
+
+    private fun applyRehydratedState(
+        docPair: DocumentLanguagePair,
+        glossary: List<GlossaryEntry>,
+        rehydrated: RehydratedBookState,
+    ) {
+        synchronized(recordsLock) {
+            records.clear()
+            segmentStates.clear()
+            recordsPair = docPair
+            activeGlossary = glossary
+            records.putAll(rehydrated.reusableRecords)
+            records.putAll(rehydrated.flaggedRecords)
+            segmentStates.putAll(rehydrated.segmentsByBlock)
+            currentJobId = rehydrated.jobId
+            segmentAttempts.clear()
+            segmentAttempts.putAll(rehydrated.segmentAttempts)
+        }
+    }
+
+    private fun resolveTranslator(
+        glossary: List<GlossaryEntry>,
+        onGlossaryDropped: (List<String>) -> Unit,
+    ): DocumentTranslator? {
+        val rawProvider = providerFactory?.invoke()
+        if (rawProvider != null) {
+            val effectiveProvider = if (glossary.isNotEmpty()) {
+                GlossaryTranslationProvider(
+                    delegate = rawProvider,
+                    entries = glossary,
+                    onGlossaryDropped = onGlossaryDropped,
+                )
+            } else {
+                rawProvider
+            }
+            return SequentialDocumentTranslator(effectiveProvider)
+        }
+        return translatorFactory()
+    }
+
+    private fun computeGlossaryCandidates(
+        book: LoadedEpubBook,
+        pair: DocumentLanguagePair,
+        glossary: List<GlossaryEntry>,
+    ): List<GlossaryCandidate> {
+        if (!pair.source.trim().lowercase(java.util.Locale.ROOT).startsWith("en")) {
+            return emptyList()
+        }
+        return ProperNounScanner.scan(
+            texts = book.document.blocks.asSequence().map { it.sourceText },
+            existingSourceTerms = glossary.map { it.sourceTerm }.toSet(),
+        )
+    }
+
+    private fun computeSuggestedExportFileName(current: EpubUiState): String? {
+        if (!current.hasBook) return null
+        val name = current.displayName ?: currentBook?.workspace?.displayName ?: "book.epub"
+        return pipeline.suggestedExportFileName(
+            displayName = name,
+            mode = current.outputMode,
+            targetLanguageTag = pairProvider().target,
         )
     }
 }

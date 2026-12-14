@@ -55,6 +55,7 @@ class EpubSessionRuntime(
         deviceMonitor = deviceHealthMonitor,
         persistenceStore = persistenceStore,
         serviceHost = serviceHost,
+        providerFactory = { (engine.state.value as? ModelState.Ready)?.provider },
     )
 
     val state: StateFlow<EpubUiState> = controller.state
@@ -68,13 +69,18 @@ class EpubSessionRuntime(
     init {
         BookTranslationBridge.shared.attachCallbacks(serviceCallbacks)
         controller.observeDeviceHealth()
+        controller.refreshGlossary()
     }
 
     fun syncLanguagePair(pair: LanguagePair, notifyIfChanged: Boolean) {
         val changed = activePair.value != pair
         activePair.value = pair
-        if (changed && notifyIfChanged) {
-            controller.onLanguagePairChanged()
+        if (changed) {
+            if (notifyIfChanged) {
+                controller.onLanguagePairChanged()
+            } else {
+                controller.refreshGlossary()
+            }
         }
     }
 
@@ -126,6 +132,17 @@ class EpubSessionRuntime(
     fun keepOriginalSegment(blockId: BlockId) = controller.keepOriginalSegment(blockId)
 
     fun retranslateSegment(blockId: BlockId) = controller.retranslateSegment(blockId)
+
+    fun saveGlossaryEntry(
+        id: String?,
+        sourceTerm: String,
+        targetTerm: String,
+        caseSensitive: Boolean,
+    ) = controller.saveGlossaryEntry(id, sourceTerm, targetTerm, caseSensitive)
+
+    fun deleteGlossaryEntry(id: String) = controller.deleteGlossaryEntry(id)
+
+    fun refreshGlossary() = controller.refreshGlossary()
 
     fun stopAll() {
         epubIoCancel.set(true)

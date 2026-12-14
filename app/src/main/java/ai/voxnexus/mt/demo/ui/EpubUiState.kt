@@ -3,6 +3,8 @@ package ai.voxnexus.mt.demo.ui
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.epub.EpubExportStats
+import ai.voxnexus.mt.demo.glossary.GlossaryCandidate
+import ai.voxnexus.mt.demo.glossary.GlossaryEntry
 import ai.voxnexus.mt.demo.persistence.SegmentStatus
 import ai.voxnexus.mt.demo.qa.QaFlagReason
 
@@ -81,6 +83,9 @@ data class EpubUiState(
     val passedBlocks: Int = 0,
     val flaggedCountsByReason: Map<QaFlagReason, Int> = emptyMap(),
     val reviewItems: List<EpubReviewItem> = emptyList(),
+    val glossaryEntries: List<GlossaryEntry> = emptyList(),
+    val glossaryCandidates: List<GlossaryCandidate> = emptyList(),
+    val suggestedExportFileName: String? = null,
     val retryingBlockId: BlockId? = null,
     val error: UiText? = null,
 ) {

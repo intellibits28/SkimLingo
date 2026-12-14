@@ -3,6 +3,8 @@ package ai.voxnexus.mt.demo.persistence
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.ContentHashes
 import ai.voxnexus.mt.demo.document.EpubOutputMode
+import ai.voxnexus.mt.demo.glossary.GlossaryEntry
+import ai.voxnexus.mt.demo.glossary.GlossaryKeys
 import java.nio.charset.StandardCharsets
 
 enum class BookJobStatus {
@@ -48,6 +50,7 @@ object TranslationCacheKeys {
     fun cacheSourceHash(
         sourceText: String,
         expectedPlaceholders: List<String> = emptyList(),
+        glossaryFingerprint: String = "",
     ): String {
         val descriptor = buildString {
             append("cache-v1\u0000")
@@ -55,6 +58,10 @@ object TranslationCacheKeys {
             if (expectedPlaceholders.isNotEmpty()) {
                 append('\u0000')
                 append(expectedPlaceholders.joinToString(","))
+            }
+            if (glossaryFingerprint.isNotEmpty()) {
+                append("\u0000glossary:")
+                append(glossaryFingerprint)
             }
         }
         return ContentHashes.sha256Hex(descriptor.toByteArray(StandardCharsets.UTF_8))
@@ -129,6 +136,9 @@ interface EpubPersistenceStore {
     ): Map<String, TranslationCacheEntry>
     suspend fun putCachedTranslation(entry: TranslationCacheEntry)
     suspend fun deleteJob(jobId: String)
+    suspend fun loadGlossaryEntries(sourceLang: String, targetLang: String): List<GlossaryEntry> = emptyList()
+    suspend fun upsertGlossaryEntry(entry: GlossaryEntry) {}
+    suspend fun deleteGlossaryEntry(id: String) {}
 }
 
 object NoOpEpubPersistenceStore : EpubPersistenceStore {
@@ -156,6 +166,9 @@ object NoOpEpubPersistenceStore : EpubPersistenceStore {
     ): Map<String, TranslationCacheEntry> = emptyMap()
     override suspend fun putCachedTranslation(entry: TranslationCacheEntry) {}
     override suspend fun deleteJob(jobId: String) {}
+    override suspend fun loadGlossaryEntries(sourceLang: String, targetLang: String): List<GlossaryEntry> = emptyList()
+    override suspend fun upsertGlossaryEntry(entry: GlossaryEntry) {}
+    override suspend fun deleteGlossaryEntry(id: String) {}
 }
 
 /**
@@ -172,6 +185,7 @@ class InMemoryEpubPersistenceStore : EpubPersistenceStore {
     private val jobs = LinkedHashMap<String, BookJobRecord>()
     private val segments = LinkedHashMap<String, SegmentStateRecord>()
     private val cache = LinkedHashMap<CacheKey, TranslationCacheEntry>()
+    private val glossary = LinkedHashMap<String, GlossaryEntry>()
 
     override suspend fun loadJob(jobId: String): BookJobRecord? =
         synchronized(lock) { jobs[jobId] }
@@ -257,6 +271,50 @@ class InMemoryEpubPersistenceStore : EpubPersistenceStore {
                     iterator.remove()
                 }
             }
+        }
+    }
+
+    override suspend fun loadGlossaryEntries(sourceLang: String, targetLang: String): List<GlossaryEntry> {
+        val cleanSource = sourceLang.trim()
+        val cleanTarget = targetLang.trim()
+        return synchronized(lock) {
+            glossary.values
+                .filter {
+                    it.sourceLang.equals(cleanSource, ignoreCase = true) &&
+                        it.targetLang.equals(cleanTarget, ignoreCase = true)
+                }
+                .sortedWith(compareByDescending<GlossaryEntry> { it.updatedAtMs }.thenBy { it.sourceTerm })
+        }
+    }
+
+    override suspend fun upsertGlossaryEntry(entry: GlossaryEntry) {
+        val normalizedKey = GlossaryKeys.canonicalKey(entry.sourceLang, entry.targetLang, entry.sourceTerm)
+        val cleaned = entry.copy(
+            sourceLang = entry.sourceLang.trim(),
+            targetLang = entry.targetLang.trim(),
+            sourceTerm = entry.sourceTerm.trim(),
+            targetTerm = entry.targetTerm.trim(),
+        )
+        synchronized(lock) {
+            val iterator = glossary.entries.iterator()
+            while (iterator.hasNext()) {
+                val current = iterator.next().value
+                val currentKey = GlossaryKeys.canonicalKey(
+                    current.sourceLang,
+                    current.targetLang,
+                    current.sourceTerm,
+                )
+                if (currentKey == normalizedKey && current.id != cleaned.id) {
+                    iterator.remove()
+                }
+            }
+            glossary[cleaned.id] = cleaned
+        }
+    }
+
+    override suspend fun deleteGlossaryEntry(id: String) {
+        synchronized(lock) {
+            glossary.remove(id)
         }
     }
 }

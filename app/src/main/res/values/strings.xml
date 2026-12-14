@@ -206,5 +206,23 @@
     <string name="epub_export_success_breakdown" tools:ignore="MissingTranslation">Exported %1$s (%2$d translated, %3$d flagged included, %4$d fallback to original).</string>
     <string name="epub_review_flag_summary_title" tools:ignore="MissingTranslation">Flag summary</string>
     <string name="epub_review_accept_all_flag" tools:ignore="MissingTranslation">Accept all (%1$d)</string>
+    <string name="qa_flag_glossary_dropped" tools:ignore="MissingTranslation">Glossary term dropped</string>
+    <string name="epub_glossary_bar" tools:ignore="MissingTranslation">Glossary (%1$d)</string>
+    <string name="epub_glossary_manage" tools:ignore="MissingTranslation">Manage</string>
+    <string name="epub_glossary_title" tools:ignore="MissingTranslation">Glossary</string>
+    <string name="epub_glossary_subtitle" tools:ignore="MissingTranslation">Protected terms for %1$s -&gt; %2$s. Changes apply to matching segments.</string>
+    <string name="epub_glossary_source_label" tools:ignore="MissingTranslation">Source term</string>
+    <string name="epub_glossary_target_label" tools:ignore="MissingTranslation">Target term</string>
+    <string name="epub_glossary_case_sensitive" tools:ignore="MissingTranslation">Case sensitive</string>
+    <string name="epub_glossary_add" tools:ignore="MissingTranslation">Add term</string>
+    <string name="epub_glossary_update" tools:ignore="MissingTranslation">Update term</string>
+    <string name="epub_glossary_delete" tools:ignore="MissingTranslation">Delete</string>
+    <string name="epub_glossary_empty" tools:ignore="MissingTranslation">No glossary terms for this language pair yet.</string>
+    <string name="epub_glossary_suggestions" tools:ignore="MissingTranslation">Suggested terms from book</string>
+    <string name="epub_output_preview" tools:ignore="MissingTranslation">Output: %1$s</string>
+    <string name="epub_burmese_font_note" tools:ignore="MissingTranslation">Includes embedded Noto Sans Myanmar font for Burmese readers.</string>
+    <string name="epub_active_chapter" tools:ignore="MissingTranslation">Translating: %1$s</string>
+    <string name="epub_chapters_show" tools:ignore="MissingTranslation">Show (%1$d)</string>
+    <string name="epub_chapters_hide" tools:ignore="MissingTranslation">Hide</string>
 
 </resources>

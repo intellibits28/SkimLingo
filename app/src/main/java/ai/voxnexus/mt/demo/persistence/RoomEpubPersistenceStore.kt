@@ -1,5 +1,7 @@
 package ai.voxnexus.mt.demo.persistence
 
+import ai.voxnexus.mt.demo.glossary.GlossaryEntry
+import ai.voxnexus.mt.demo.glossary.GlossaryKeys
 import androidx.room.withTransaction
 
 /**
@@ -12,6 +14,7 @@ class RoomEpubPersistenceStore(
     private val bookJobDao = database.bookJobDao()
     private val segmentStateDao = database.segmentStateDao()
     private val translationCacheDao = database.translationCacheDao()
+    private val glossaryDao = database.glossaryDao()
 
     override suspend fun loadJob(jobId: String): BookJobRecord? =
         bookJobDao.getById(jobId)?.toRecord()
@@ -83,6 +86,28 @@ class RoomEpubPersistenceStore(
             segmentStateDao.deleteByJobId(jobId)
             bookJobDao.deleteById(jobId)
         }
+    }
+
+    override suspend fun loadGlossaryEntries(sourceLang: String, targetLang: String): List<GlossaryEntry> =
+        glossaryDao.getByLanguagePair(sourceLang.trim(), targetLang.trim()).map { it.toEntry() }
+
+    override suspend fun upsertGlossaryEntry(entry: GlossaryEntry) {
+        val cleanSourceLang = entry.sourceLang.trim()
+        val cleanTargetLang = entry.targetLang.trim()
+        val normalized = GlossaryKeys.normalizeTerm(entry.sourceTerm, caseSensitive = false)
+        val entity = GlossaryEntryEntity.fromEntry(entry)
+        database.withTransaction {
+            val existing = glossaryDao.getByLanguagePair(cleanSourceLang, cleanTargetLang)
+                .filter { it.normalizedSourceTerm == normalized && it.id != entity.id }
+            for (conflict in existing) {
+                glossaryDao.deleteById(conflict.id)
+            }
+            glossaryDao.upsert(entity)
+        }
+    }
+
+    override suspend fun deleteGlossaryEntry(id: String) {
+        glossaryDao.deleteById(id)
     }
 
     private companion object {

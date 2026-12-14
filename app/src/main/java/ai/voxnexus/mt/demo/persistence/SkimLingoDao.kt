@@ -69,3 +69,18 @@ interface TranslationCacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: TranslationCacheEntity)
 }
+
+@Dao
+interface GlossaryDao {
+    @Query(
+        "SELECT * FROM glossary_entries WHERE sourceLang = :sourceLang " +
+            "AND targetLang = :targetLang ORDER BY updatedAtMs DESC, sourceTerm ASC",
+    )
+    suspend fun getByLanguagePair(sourceLang: String, targetLang: String): List<GlossaryEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: GlossaryEntryEntity)
+
+    @Query("DELETE FROM glossary_entries WHERE id = :id")
+    suspend fun deleteById(id: String)
+}

@@ -24,15 +24,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,73 +82,76 @@ fun EpubReviewScreen(
         }
     }
 
-    Column(
+    LazyColumn(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = VoxDimens.pageHorizontal, vertical = VoxDimens.pageVertical),
+            .padding(horizontal = VoxDimens.pageHorizontal),
+        contentPadding = PaddingValues(vertical = VoxDimens.pageVertical),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        VoxPageHeader(
-            title = stringResource(R.string.epub_review_title),
-            backDescription = stringResource(R.string.back),
-            onBack = onBack,
-        )
-        Spacer(Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ReviewFilterChip(
-                label = stringResource(R.string.epub_review_filter_needs, epub.reviewIssueCount),
-                selected = filter == EpubReviewFilter.NEEDS_REVIEW,
-                tag = "vnmt.review.filter.needs",
-                onClick = { filter = EpubReviewFilter.NEEDS_REVIEW },
+        item(key = "header") {
+            VoxPageHeader(
+                title = stringResource(R.string.epub_review_title),
+                backDescription = stringResource(R.string.back),
+                onBack = onBack,
             )
-            ReviewFilterChip(
-                label = stringResource(R.string.epub_review_filter_flagged, epub.flaggedBlocks),
-                selected = filter == EpubReviewFilter.FLAGGED,
-                tag = "vnmt.review.filter.flagged",
-                onClick = { filter = EpubReviewFilter.FLAGGED },
-            )
-            ReviewFilterChip(
-                label = stringResource(R.string.epub_review_filter_failed, epub.failedBlocks),
-                selected = filter == EpubReviewFilter.FAILED,
-                tag = "vnmt.review.filter.failed",
-                onClick = { filter = EpubReviewFilter.FAILED },
-            )
-            ReviewFilterChip(
-                label = stringResource(R.string.epub_review_filter_edited, epub.editedBlocks),
-                selected = filter == EpubReviewFilter.EDITED,
-                tag = "vnmt.review.filter.edited",
-                onClick = { filter = EpubReviewFilter.EDITED },
-            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ReviewFilterChip(
+                    label = stringResource(R.string.epub_review_filter_needs, epub.reviewIssueCount),
+                    selected = filter == EpubReviewFilter.NEEDS_REVIEW,
+                    tag = "vnmt.review.filter.needs",
+                    onClick = { filter = EpubReviewFilter.NEEDS_REVIEW },
+                )
+                ReviewFilterChip(
+                    label = stringResource(R.string.epub_review_filter_flagged, epub.flaggedBlocks),
+                    selected = filter == EpubReviewFilter.FLAGGED,
+                    tag = "vnmt.review.filter.flagged",
+                    onClick = { filter = EpubReviewFilter.FLAGGED },
+                )
+                ReviewFilterChip(
+                    label = stringResource(R.string.epub_review_filter_failed, epub.failedBlocks),
+                    selected = filter == EpubReviewFilter.FAILED,
+                    tag = "vnmt.review.filter.failed",
+                    onClick = { filter = EpubReviewFilter.FAILED },
+                )
+                ReviewFilterChip(
+                    label = stringResource(R.string.epub_review_filter_edited, epub.editedBlocks),
+                    selected = filter == EpubReviewFilter.EDITED,
+                    tag = "vnmt.review.filter.edited",
+                    onClick = { filter = EpubReviewFilter.EDITED },
+                )
+            }
         }
 
         if (epub.flaggedCountsByReason.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            FlagSummaryCard(
-                countsByReason = epub.flaggedCountsByReason,
-                enabled = actionsEnabled,
-                onAcceptAllByFlag = onAcceptAllByFlag,
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
-        if (filteredItems.isEmpty()) {
-            VoxCard(Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.epub_review_empty),
-                    modifier = Modifier.testTag("vnmt.review.empty"),
-                    style = VoxType.body,
-                    color = c.muted,
+            item(key = "flagSummary") {
+                FlagSummaryCard(
+                    countsByReason = epub.flaggedCountsByReason,
+                    enabled = actionsEnabled,
+                    onAcceptAllByFlag = onAcceptAllByFlag,
                 )
             }
+        }
+
+        if (filteredItems.isEmpty()) {
+            item(key = "empty") {
+                VoxCard(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.epub_review_empty),
+                        modifier = Modifier.testTag("vnmt.review.empty"),
+                        style = VoxType.body,
+                        color = c.muted,
+                    )
+                }
+            }
         } else {
-            filteredItems.forEachIndexed { idx, item ->
-                if (idx > 0) Spacer(Modifier.height(10.dp))
+            items(filteredItems, key = { it.blockId.value }) { item ->
                 val isEditing = editingBlockIdValue == item.blockId.value
                 val isRetryingThis = epub.retryingBlockId == item.blockId
                 ReviewSegmentCard(
@@ -179,7 +184,10 @@ fun EpubReviewScreen(
                 )
             }
         }
-        Spacer(Modifier.height(16.dp))
+
+        item(key = "bottomSpacer") {
+            Spacer(Modifier.height(6.dp))
+        }
     }
 }
 
@@ -303,8 +311,12 @@ private fun ReviewSegmentCard(
                 )
             }
         } else {
-            val previewText = item.translatedText?.takeIf { it.isNotBlank() } ?: "-"
-            Text(text = previewText, style = VoxType.body, color = c.muted)
+            val nonBlankTranslation = item.translatedText?.takeIf { it.isNotBlank() }
+            Text(
+                text = nonBlankTranslation ?: "-",
+                style = VoxType.body,
+                color = if (nonBlankTranslation != null) c.ink else c.muted,
+            )
             Spacer(Modifier.height(10.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -393,4 +405,5 @@ private fun qaFlagLabel(flag: QaFlagReason): String = when (flag) {
     QaFlagReason.REPETITION_LOOP -> stringResource(R.string.qa_flag_repetition_loop)
     QaFlagReason.NON_UNICODE_ZAWGYI -> stringResource(R.string.qa_flag_non_unicode_zawgyi)
     QaFlagReason.INLINE_MARKUP_DROPPED -> stringResource(R.string.qa_flag_inline_dropped)
+    QaFlagReason.GLOSSARY_TOKEN_DROPPED -> stringResource(R.string.qa_flag_glossary_dropped)
 }

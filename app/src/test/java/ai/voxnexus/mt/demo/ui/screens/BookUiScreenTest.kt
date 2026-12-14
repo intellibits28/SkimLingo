@@ -8,6 +8,8 @@ import ai.voxnexus.mt.demo.engine.PartialListener
 import ai.voxnexus.mt.demo.engine.TranslationBackend
 import ai.voxnexus.mt.demo.engine.Translator
 import ai.voxnexus.mt.demo.epub.EpubExportStats
+import ai.voxnexus.mt.demo.glossary.GlossaryCandidate
+import ai.voxnexus.mt.demo.glossary.GlossaryEntry
 import ai.voxnexus.mt.demo.model.PreparedModel
 import ai.voxnexus.mt.demo.ui.BatteryAdvisoryKind
 import ai.voxnexus.mt.demo.ui.EpubBatteryAdvisory
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -87,6 +90,7 @@ class BookUiScreenTest {
                     onToggleChapter = { calls += "toggle:$it" },
                     onSelectAllChapters = { calls += "selectAll:$it" },
                     onTranslateOrStop = { calls += "translateOrStop" },
+                    onOpenGlossary = { calls += "glossary" },
                     onExport = { calls += "export" },
                     onImportModel = { calls += "importModel" },
                     onRetryModel = { calls += "retryModel" },
@@ -202,5 +206,54 @@ class BookUiScreenTest {
         compose.onNodeWithTag("vnmt.epub.thermalStatus").performScrollTo().assertTextContains("15s", substring = true)
         compose.onNodeWithTag("vnmt.epub.translate").performScrollTo().assertIsEnabled().performClick()
         assertEquals(listOf("translateOrStop"), calls)
+    }
+
+    @Test
+    fun epubScreenShowsPolishElementsAndGlossaryScreenSupportsSaveAndDelete() {
+        val loaded = EpubUiState(
+            phase = EpubPhase.TRANSLATING,
+            displayName = "sample.epub",
+            bookTitle = "Sample EPUB",
+            chapters = List(8) { idx ->
+                EpubChapterUiItem("OEBPS/ch${idx + 1}.xhtml", idx, "Chapter ${idx + 1}", blockCount = 10, completedBlocks = 2, selected = true)
+            },
+            totalBlocks = 80,
+            completedBlocks = 16,
+            selectedTotalBlocks = 80,
+            activeChapterTitle = "Chapter 2",
+            suggestedExportFileName = "sample_my_bilingual.epub",
+            glossaryEntries = listOf(GlossaryEntry("g1", "Geneva", "\u1002\u103B\u1014\u102E\u1017\u102C", "en", "my")),
+            glossaryCandidates = listOf(GlossaryCandidate("Victor", 5)),
+        )
+        render(loaded)
+        compose.onNodeWithTag("vnmt.epub.glossary").assertTextContains("1", substring = true)
+        compose.onNodeWithTag("vnmt.epub.suggestedFile").performScrollTo()
+            .assertTextContains("sample_my_bilingual.epub", substring = true)
+        compose.onNodeWithTag("vnmt.epub.burmeseFontNote").performScrollTo()
+            .assertTextContains("Noto Sans Myanmar", substring = true)
+        compose.onNodeWithTag("vnmt.epub.progressBar").performScrollTo().assertExists()
+        compose.onNodeWithTag("vnmt.epub.activeChapter").performScrollTo()
+            .assertTextContains("Chapter 2", substring = true)
+        compose.onNodeWithTag("vnmt.epub.chaptersToggle").performScrollTo().performClick()
+        compose.onNodeWithTag("vnmt.epub.chapter.0").performScrollTo().assertExists()
+
+        val glossaryCalls = mutableListOf<String>()
+        compose.setContent {
+            VoxTheme(dark = false) {
+                EpubGlossaryScreen(
+                    epub = loaded.copy(phase = EpubPhase.READY),
+                    pair = LanguagePair("en", "my"),
+                    textBusy = false,
+                    onBack = { glossaryCalls += "back" },
+                    onSaveEntry = { id, src, tr, cs -> glossaryCalls += "save:$id:$src:$tr:$cs" },
+                    onDeleteEntry = { id -> glossaryCalls += "delete:$id" },
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.glossary.candidate.0").performScrollTo().performClick()
+        compose.onNodeWithTag("vnmt.glossary.targetInput").performScrollTo().performTextInput("Victor-tr")
+        compose.onNodeWithTag("vnmt.glossary.save").performScrollTo().performClick()
+        compose.onNodeWithTag("vnmt.glossary.delete.g1").performScrollTo().performClick()
+        assertEquals(listOf("save:null:Victor:Victor-tr:false", "delete:g1"), glossaryCalls)
     }
 }

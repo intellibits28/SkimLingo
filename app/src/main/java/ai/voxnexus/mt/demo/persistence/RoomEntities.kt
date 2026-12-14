@@ -2,6 +2,8 @@ package ai.voxnexus.mt.demo.persistence
 
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.EpubOutputMode
+import ai.voxnexus.mt.demo.glossary.GlossaryEntry
+import ai.voxnexus.mt.demo.glossary.GlossaryKeys
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -168,5 +170,60 @@ data class TranslationCacheEntity(
             translation = entry.translation,
             updatedAtMs = entry.updatedAtMs,
         )
+    }
+}
+
+@Entity(
+    tableName = "glossary_entries",
+    indices = [
+        Index(
+            name = "index_glossary_entries_sourceLang_targetLang",
+            value = ["sourceLang", "targetLang"],
+        ),
+        Index(
+            name = "index_glossary_entries_sourceLang_targetLang_normalizedSourceTerm",
+            value = ["sourceLang", "targetLang", "normalizedSourceTerm"],
+            unique = true,
+        ),
+    ],
+)
+data class GlossaryEntryEntity(
+    @PrimaryKey
+    val id: String,
+    val sourceLang: String,
+    val targetLang: String,
+    val sourceTerm: String,
+    val normalizedSourceTerm: String,
+    val targetTerm: String,
+    val caseSensitive: Boolean,
+    val updatedAtMs: Long,
+) {
+    fun toEntry(): GlossaryEntry = GlossaryEntry(
+        id = id,
+        sourceTerm = sourceTerm,
+        targetTerm = targetTerm,
+        sourceLang = sourceLang,
+        targetLang = targetLang,
+        caseSensitive = caseSensitive,
+        updatedAtMs = updatedAtMs,
+    )
+
+    companion object {
+        fun fromEntry(entry: GlossaryEntry): GlossaryEntryEntity {
+            val cleanSourceLang = entry.sourceLang.trim()
+            val cleanTargetLang = entry.targetLang.trim()
+            val cleanSourceTerm = entry.sourceTerm.trim()
+            val cleanTargetTerm = entry.targetTerm.trim()
+            return GlossaryEntryEntity(
+                id = entry.id,
+                sourceLang = cleanSourceLang,
+                targetLang = cleanTargetLang,
+                sourceTerm = cleanSourceTerm,
+                normalizedSourceTerm = GlossaryKeys.normalizeTerm(cleanSourceTerm, caseSensitive = false),
+                targetTerm = cleanTargetTerm,
+                caseSensitive = entry.caseSensitive,
+                updatedAtMs = entry.updatedAtMs,
+            )
+        }
     }
 }

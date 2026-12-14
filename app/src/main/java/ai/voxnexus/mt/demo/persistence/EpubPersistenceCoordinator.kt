@@ -8,6 +8,8 @@ import ai.voxnexus.mt.demo.document.InlineMarkupPolicy
 import ai.voxnexus.mt.demo.document.LanguagePair
 import ai.voxnexus.mt.demo.document.TranslationRecord
 import ai.voxnexus.mt.demo.epub.LoadedEpubBook
+import ai.voxnexus.mt.demo.glossary.GlossaryEntry
+import ai.voxnexus.mt.demo.glossary.GlossaryProcessor
 
 data class RehydratedBookState(
     val jobId: String,
@@ -28,12 +30,24 @@ data class RehydratedBookState(
 class EpubPersistenceCoordinator(
     private val store: EpubPersistenceStore,
 ) {
+    suspend fun loadGlossaryEntries(pair: LanguagePair): List<GlossaryEntry> =
+        store.loadGlossaryEntries(pair.source, pair.target)
+
+    suspend fun upsertGlossaryEntry(entry: GlossaryEntry) {
+        store.upsertGlossaryEntry(entry)
+    }
+
+    suspend fun deleteGlossaryEntry(id: String) {
+        store.deleteGlossaryEntry(id)
+    }
+
     suspend fun rehydrateBook(
         book: LoadedEpubBook,
         pair: LanguagePair,
         mode: EpubOutputMode,
         selectedChapterPaths: Set<String>?,
         nowMs: Long,
+        glossaryEntries: List<GlossaryEntry> = emptyList(),
     ): RehydratedBookState {
         val jobId = TranslationCacheKeys.jobId(
             bookSha256 = book.workspace.sourceSha256,
@@ -56,58 +70,76 @@ class EpubPersistenceCoordinator(
         for (block in book.document.blocks) {
             val chapterPath = chapterPathFor(book, block)
             val spineIndex = chapterIndexByPath[chapterPath] ?: -1
-            val cacheHash = TranslationCacheKeys.cacheSourceHash(block.sourceText, block.expectedPlaceholders)
+            val cacheHash = TranslationCacheKeys.cacheSourceHash(
+                block.sourceText,
+                block.expectedPlaceholders,
+                GlossaryProcessor.blockFingerprint(block.sourceText, glossaryEntries),
+            )
             val existing = existingSegmentsByBlock[block.id]
 
             if (existing != null && existing.blockSourceHash == block.sourceHash) {
-                segmentsByBlock[block.id] = existing
-                segmentAttempts[block.id] = existing.attempts
                 val tr = existing.translation
-                if (existing.status.isReusableForResume &&
-                    tr != null &&
-                    isPlaceholderValid(
-                        block = block,
-                        translation = tr,
-                        allowStylisticPlainFallback = existing.status == SegmentStatus.EDITED,
+                if (existing.status != SegmentStatus.EDITED && existing.sourceHash != cacheHash) {
+                    val invalidated = existing.copy(
+                        sourceHash = cacheHash,
+                        translation = null,
+                        status = SegmentStatus.PENDING,
+                        qaFlags = null,
+                        updatedAtMs = nowMs,
                     )
-                ) {
-                    reusableRecords[block.id] = TranslationRecord(
-                        documentId = book.document.id,
-                        blockId = block.id,
-                        sourceRevision = book.document.sourceRevision,
-                        sourceHash = block.sourceHash,
-                        pair = pair,
-                        status = BlockStatus.COMPLETED,
-                        translatedText = tr,
-                    )
+                    segmentsByBlock[block.id] = invalidated
+                    segmentAttempts[block.id] = existing.attempts
+                    segmentsToUpsert += invalidated
+                    cacheLookupBlocks += block to invalidated
                 } else {
-                    when (existing.status) {
-                        SegmentStatus.FAILED -> {
-                            failedCount++
-                            cacheLookupBlocks += block to existing
-                        }
-                        SegmentStatus.FLAGGED -> {
-                            flaggedCount++
-                            if (!tr.isNullOrBlank() &&
-                                isPlaceholderValid(
-                                    block = block,
-                                    translation = tr,
-                                    allowStylisticPlainFallback = true,
-                                )
-                            ) {
-                                flaggedRecords[block.id] = TranslationRecord(
-                                    documentId = book.document.id,
-                                    blockId = block.id,
-                                    sourceRevision = book.document.sourceRevision,
-                                    sourceHash = block.sourceHash,
-                                    pair = pair,
-                                    status = BlockStatus.COMPLETED,
-                                    translatedText = tr,
-                                )
+                    segmentsByBlock[block.id] = existing
+                    segmentAttempts[block.id] = existing.attempts
+                    if (existing.status.isReusableForResume &&
+                        tr != null &&
+                        isPlaceholderValid(
+                            block = block,
+                            translation = tr,
+                            allowStylisticPlainFallback = existing.status == SegmentStatus.EDITED,
+                        )
+                    ) {
+                        reusableRecords[block.id] = TranslationRecord(
+                            documentId = book.document.id,
+                            blockId = block.id,
+                            sourceRevision = book.document.sourceRevision,
+                            sourceHash = block.sourceHash,
+                            pair = pair,
+                            status = BlockStatus.COMPLETED,
+                            translatedText = tr,
+                        )
+                    } else {
+                        when (existing.status) {
+                            SegmentStatus.FAILED -> {
+                                failedCount++
+                                cacheLookupBlocks += block to existing
                             }
+                            SegmentStatus.FLAGGED -> {
+                                flaggedCount++
+                                if (!tr.isNullOrBlank() &&
+                                    isPlaceholderValid(
+                                        block = block,
+                                        translation = tr,
+                                        allowStylisticPlainFallback = true,
+                                    )
+                                ) {
+                                    flaggedRecords[block.id] = TranslationRecord(
+                                        documentId = book.document.id,
+                                        blockId = block.id,
+                                        sourceRevision = book.document.sourceRevision,
+                                        sourceHash = block.sourceHash,
+                                        pair = pair,
+                                        status = BlockStatus.COMPLETED,
+                                        translatedText = tr,
+                                    )
+                                }
+                            }
+                            SegmentStatus.PENDING -> cacheLookupBlocks += block to existing
+                            SegmentStatus.DONE, SegmentStatus.EDITED -> cacheLookupBlocks += block to existing
                         }
-                        SegmentStatus.PENDING -> cacheLookupBlocks += block to existing
-                        SegmentStatus.DONE, SegmentStatus.EDITED -> cacheLookupBlocks += block to existing
                     }
                 }
             } else {
@@ -194,7 +226,9 @@ class EpubPersistenceCoordinator(
             initialJob
         } else if (cacheHitCount > 0 ||
             existingJob.totalBlocks != book.document.blocks.size ||
-            existingJob.completedBlocks != translatedCount
+            existingJob.completedBlocks != translatedCount ||
+            existingJob.failedBlocks != failedCount ||
+            existingJob.flaggedBlocks != flaggedCount
         ) {
             val refreshedJob = existingJob.copy(
                 totalBlocks = book.document.blocks.size,
@@ -229,6 +263,7 @@ class EpubPersistenceCoordinator(
         previousAttempts: Int,
         qaFlags: String? = null,
         nowMs: Long,
+        glossaryEntries: List<GlossaryEntry> = emptyList(),
     ): SegmentStateRecord? {
         val block = book.document.blocks.firstOrNull { it.id == record.blockId } ?: return null
         val chapterPath = chapterPathFor(book, block)
@@ -248,7 +283,11 @@ class EpubPersistenceCoordinator(
         } else {
             previousAttempts
         }
-        val cacheHash = TranslationCacheKeys.cacheSourceHash(block.sourceText, block.expectedPlaceholders)
+        val cacheHash = TranslationCacheKeys.cacheSourceHash(
+            block.sourceText,
+            block.expectedPlaceholders,
+            GlossaryProcessor.blockFingerprint(block.sourceText, glossaryEntries),
+        )
         val segment = SegmentStateRecord(
             segmentId = TranslationCacheKeys.segmentId(jobId, block.id),
             jobId = jobId,
@@ -289,11 +328,16 @@ class EpubPersistenceCoordinator(
         pair: LanguagePair,
         editedTranslation: String,
         nowMs: Long,
+        glossaryEntries: List<GlossaryEntry> = emptyList(),
     ): SegmentStateRecord? {
         val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
         val chapterPath = chapterPathFor(book, block)
         val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
-        val cacheHash = TranslationCacheKeys.cacheSourceHash(block.sourceText, block.expectedPlaceholders)
+        val cacheHash = TranslationCacheKeys.cacheSourceHash(
+            block.sourceText,
+            block.expectedPlaceholders,
+            GlossaryProcessor.blockFingerprint(block.sourceText, glossaryEntries),
+        )
         val segmentId = TranslationCacheKeys.segmentId(jobId, blockId)
         val existingAttempts = store.loadSegments(jobId).firstOrNull { it.blockId == blockId }?.attempts ?: 0
         val updated = SegmentStateRecord(
@@ -348,11 +392,16 @@ class EpubPersistenceCoordinator(
         pair: LanguagePair,
         acceptedTranslation: String,
         nowMs: Long,
+        glossaryEntries: List<GlossaryEntry> = emptyList(),
     ): SegmentStateRecord? {
         val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
         val chapterPath = chapterPathFor(book, block)
         val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
-        val cacheHash = TranslationCacheKeys.cacheSourceHash(block.sourceText, block.expectedPlaceholders)
+        val cacheHash = TranslationCacheKeys.cacheSourceHash(
+            block.sourceText,
+            block.expectedPlaceholders,
+            GlossaryProcessor.blockFingerprint(block.sourceText, glossaryEntries),
+        )
         val segmentId = TranslationCacheKeys.segmentId(jobId, blockId)
         val existingAttempts = store.loadSegments(jobId).firstOrNull { it.blockId == blockId }?.attempts ?: 0
         val updated = SegmentStateRecord(
@@ -444,11 +493,16 @@ class EpubPersistenceCoordinator(
         book: LoadedEpubBook,
         blockId: BlockId,
         nowMs: Long,
+        glossaryEntries: List<GlossaryEntry> = emptyList(),
     ): SegmentStateRecord? {
         val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
         val chapterPath = chapterPathFor(book, block)
         val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
-        val cacheHash = TranslationCacheKeys.cacheSourceHash(block.sourceText, block.expectedPlaceholders)
+        val cacheHash = TranslationCacheKeys.cacheSourceHash(
+            block.sourceText,
+            block.expectedPlaceholders,
+            GlossaryProcessor.blockFingerprint(block.sourceText, glossaryEntries),
+        )
         val segmentId = TranslationCacheKeys.segmentId(jobId, blockId)
         val existingAttempts = store.loadSegments(jobId).firstOrNull { it.blockId == blockId }?.attempts ?: 0
         val updated = SegmentStateRecord(

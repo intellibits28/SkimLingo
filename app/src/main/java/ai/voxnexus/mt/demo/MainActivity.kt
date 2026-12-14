@@ -9,6 +9,7 @@ import ai.voxnexus.mt.demo.ui.Messages
 import ai.voxnexus.mt.demo.ui.TranslateViewModel
 import ai.voxnexus.mt.demo.ui.UiText
 import ai.voxnexus.mt.demo.ui.screens.AboutScreen
+import ai.voxnexus.mt.demo.ui.screens.EpubGlossaryScreen
 import ai.voxnexus.mt.demo.ui.screens.EpubReviewScreen
 import ai.voxnexus.mt.demo.ui.screens.EpubScreen
 import ai.voxnexus.mt.demo.ui.screens.HomeScreen
@@ -112,7 +113,7 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = screen != Screen.HOME) {
             screen = when (screen) {
                 Screen.LICENSES -> Screen.ABOUT
-                Screen.EPUB_REVIEW -> Screen.EPUB
+                Screen.EPUB_REVIEW, Screen.EPUB_GLOSSARY -> Screen.EPUB
                 Screen.PICK_SOURCE, Screen.PICK_TARGET -> languagePickerReturn
                 else -> Screen.HOME
             }
@@ -238,6 +239,7 @@ class MainActivity : ComponentActivity() {
                     onPauseTranslation = vm::pauseEpub,
                     onResumeTranslation = vm::resumeEpub,
                     onOpenReview = { screen = Screen.EPUB_REVIEW },
+                    onOpenGlossary = { screen = Screen.EPUB_GLOSSARY },
                     onExport = exportEpub,
                     onImportModel = pickModel,
                     onRetryModel = vm::retryModel,
@@ -252,6 +254,14 @@ class MainActivity : ComponentActivity() {
                     onKeepOriginal = vm::keepOriginalEpubSegment,
                     onRetranslateSegment = vm::retranslateEpubSegment,
                     onAcceptAllByFlag = vm::acceptAllEpubFlaggedByReason,
+                )
+                Screen.EPUB_GLOSSARY -> EpubGlossaryScreen(
+                    epub = epubUi,
+                    pair = ui.pair,
+                    textBusy = ui.busy,
+                    onBack = { screen = Screen.EPUB },
+                    onSaveEntry = vm::saveEpubGlossaryEntry,
+                    onDeleteEntry = vm::deleteEpubGlossaryEntry,
                 )
                 Screen.PICK_SOURCE, Screen.PICK_TARGET -> {
                     val side = if (screen == Screen.PICK_SOURCE) Side.SOURCE else Side.TARGET
@@ -296,7 +306,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private enum class Screen { HOME, EPUB, EPUB_REVIEW, PICK_SOURCE, PICK_TARGET, ABOUT, LICENSES }
+    private enum class Screen { HOME, EPUB, EPUB_REVIEW, EPUB_GLOSSARY, PICK_SOURCE, PICK_TARGET, ABOUT, LICENSES }
 
     companion object {
         const val EXTRA_CASES = "vnmt.cases"

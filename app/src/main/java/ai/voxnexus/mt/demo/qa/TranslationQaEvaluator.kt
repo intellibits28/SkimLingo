@@ -16,6 +16,7 @@ enum class QaFlagReason {
     REPETITION_LOOP,
     NON_UNICODE_ZAWGYI,
     INLINE_MARKUP_DROPPED,
+    GLOSSARY_TOKEN_DROPPED,
 }
 
 data class QaFinding(

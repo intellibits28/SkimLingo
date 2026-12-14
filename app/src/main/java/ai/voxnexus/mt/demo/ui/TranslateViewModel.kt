@@ -196,6 +196,16 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
     fun retranslateEpubSegment(blockId: BlockId) =
         epubRuntime.retranslateSegment(blockId)
 
+    fun saveEpubGlossaryEntry(
+        id: String?,
+        sourceTerm: String,
+        targetTerm: String,
+        caseSensitive: Boolean,
+    ) = epubRuntime.saveGlossaryEntry(id, sourceTerm, targetTerm, caseSensitive)
+
+    fun deleteEpubGlossaryEntry(id: String) =
+        epubRuntime.deleteGlossaryEntry(id)
+
     fun cancelEpub() = epubRuntime.stopAll()
 
     fun clearEpub() = epubRuntime.clearBook()

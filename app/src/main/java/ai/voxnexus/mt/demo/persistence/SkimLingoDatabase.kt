@@ -4,23 +4,53 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
         BookJobEntity::class,
         SegmentStateEntity::class,
         TranslationCacheEntity::class,
+        GlossaryEntryEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class SkimLingoDatabase : RoomDatabase() {
     abstract fun bookJobDao(): BookJobDao
     abstract fun segmentStateDao(): SegmentStateDao
     abstract fun translationCacheDao(): TranslationCacheDao
+    abstract fun glossaryDao(): GlossaryDao
 
     companion object {
         private const val DB_NAME = "skimlingo_epub.db"
+
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `glossary_entries` (" +
+                        "`id` TEXT NOT NULL, " +
+                        "`sourceLang` TEXT NOT NULL, " +
+                        "`targetLang` TEXT NOT NULL, " +
+                        "`sourceTerm` TEXT NOT NULL, " +
+                        "`normalizedSourceTerm` TEXT NOT NULL, " +
+                        "`targetTerm` TEXT NOT NULL, " +
+                        "`caseSensitive` INTEGER NOT NULL, " +
+                        "`updatedAtMs` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_glossary_entries_sourceLang_targetLang` " +
+                        "ON `glossary_entries` (`sourceLang`, `targetLang`)",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS " +
+                        "`index_glossary_entries_sourceLang_targetLang_normalizedSourceTerm` " +
+                        "ON `glossary_entries` (`sourceLang`, `targetLang`, `normalizedSourceTerm`)",
+                )
+            }
+        }
 
         @Volatile
         private var instance: SkimLingoDatabase? = null
@@ -33,7 +63,10 @@ abstract class SkimLingoDatabase : RoomDatabase() {
                     context.applicationContext,
                     SkimLingoDatabase::class.java,
                     DB_NAME,
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
         }
     }
