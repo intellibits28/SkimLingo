@@ -579,16 +579,19 @@ class SequentialDocumentTranslatorTest {
     }
 
     @Test
-    fun longDenseNarrativeParagraphChunksAt180AndRecoversViaAdaptiveSubChunkOnOutputTruncation() = runTest {
-        val longDenseParagraph =
+    fun longDenseNarrativeParagraphUses640BudgetAndMultiLevelAdaptiveSubChunkRecovery() = runTest {
+        val mediumParagraph =
             "When I recovered I found myself surrounded by the people of the inn; their countenances expressed a breathless terror, " +
-                "and I observed that everyone looked toward the door with trembling anxiety. " +
-                "Although two fishermen tried to calm the weeping magistrates by recounting every detail along the rocky shore, " +
-                "a heavy silence fell across the room whenever the wind rattled the shutters and echoed down the narrow street. " +
-                "Slowly I rose from the bed, gathered my scattered strength, and asked what new misfortune awaited me before morning."
-        val doc = docOf(longDenseParagraph)
+                "and everyone looked toward the door with trembling anxiety. " +
+                "Two fishermen tried to calm the weeping magistrates by recounting every detail along the rocky shore before dawn broke."
+        val longDenseParagraph = mediumParagraph + " " +
+            "A heavy silence fell across the room whenever the wind rattled the shutters and echoed down the narrow street. " +
+            "Slowly I rose from the bed, gathered my scattered strength, and asked what new misfortune awaited me before morning. " +
+            "Nobody answered my question at first, yet every eye turned once more toward the dark staircase leading down to the courtyard."
+        assertTrue(mediumParagraph.length in 250..640)
+        assertTrue(longDenseParagraph.length > 640)
 
-        // Simulate realistic ~512-token overflow when a chunk still exceeds 125 chars, recovering cleanly at half budget.
+        // Simulate ~512-token overflow above 125 chars so 640-char chunks recover through recursive half splitting.
         val provider = object : TranslationProvider {
             override val providerId: String = "fake-adaptive"
             override val supportedLanguages: List<String> = listOf("en", "my")
@@ -611,18 +614,52 @@ class SequentialDocumentTranslatorTest {
         }
 
         val result = SequentialDocumentTranslator(provider, clock = { 0L }).translate(
-            document = doc,
+            document = docOf(longDenseParagraph),
             pair = LanguagePair("en", "my"),
             options = DocumentTranslationOptions(
                 maxPlainBlockChunkChars = DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET,
             ),
         )
 
-        assertEquals(180, DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET)
-        assertFalse("Long paragraph must be split before calling provider", longDenseParagraph in provider.calls)
+        assertEquals(640, DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET)
+        assertEquals(3, DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH)
+        assertFalse("Long paragraph > 640 must split before calling provider", longDenseParagraph in provider.calls)
         assertEquals(BlockStatus.COMPLETED, result.records.single().status)
         assertFalse(result.truncated)
         assertTrue(provider.calls.any { it.length <= 125 })
+
+        // Medium paragraph <= 640 stays 1 single coherent call when no truncation occurs.
+        val singleCallProvider = FakeOrchestratorProvider(transform = { "OK:$it" })
+        val mediumResult = SequentialDocumentTranslator(singleCallProvider, clock = { 0L }).translate(
+            document = docOf(mediumParagraph),
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(
+                maxPlainBlockChunkChars = DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET,
+            ),
+        )
+        assertEquals(listOf(mediumParagraph), singleCallProvider.calls)
+        assertEquals(BlockStatus.COMPLETED, mediumResult.records.single().status)
+
+        // Irreducible short chunk (< MIN_ADAPTIVE_SUBCHUNK_CHARS) still fails cleanly with OUTPUT_TRUNCATED.
+        val alwaysTruncatedProvider = object : TranslationProvider {
+            override val providerId: String = "always-trunc"
+            override val supportedLanguages: List<String> = listOf("en", "my")
+            override suspend fun translate(
+                request: TranslationRequest,
+                onPartial: (PartialTranslation) -> Unit,
+            ): ProviderResult = ProviderResult.Completed("[PART]", truncated = true, metrics = ProviderMetrics(wallMs = 1.0))
+            override fun cancel() {}
+        }
+        val shortTruncated = SequentialDocumentTranslator(alwaysTruncatedProvider, clock = { 0L }).translate(
+            document = docOf("Brief line."),
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(
+                maxPlainBlockChunkChars = DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET,
+            ),
+        )
+        assertTrue(shortTruncated.truncated)
+        assertEquals(BlockStatus.FAILED, shortTruncated.records.single().status)
+        assertEquals(TranslationFailureKind.OUTPUT_TRUNCATED, shortTruncated.records.single().failure?.kind)
     }
 
     @Test

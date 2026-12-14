@@ -1,5 +1,6 @@
 package ai.voxnexus.mt.demo.ui
 
+import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.BlockStatus
 import ai.voxnexus.mt.demo.document.EpubOutputMode
@@ -16,6 +17,8 @@ import ai.voxnexus.mt.demo.epub.LoadedEpubBook
 import ai.voxnexus.mt.demo.epub.ValidatedEpubWorkspace
 import ai.voxnexus.mt.demo.glossary.GlossaryCandidate
 import ai.voxnexus.mt.demo.glossary.GlossaryEntry
+import ai.voxnexus.mt.demo.glossary.GlossaryJsonCodec
+import ai.voxnexus.mt.demo.glossary.GlossaryJsonDecodeResult
 import ai.voxnexus.mt.demo.glossary.GlossaryKeys
 import ai.voxnexus.mt.demo.glossary.GlossaryTranslationProvider
 import ai.voxnexus.mt.demo.glossary.ProperNounScanner
@@ -308,6 +311,7 @@ class EpubSessionController(
                         cacheHitsCount = rehydrated.cacheHitCount,
                         glossaryEntries = glossary,
                         glossaryCandidates = candidates,
+                        glossaryStatus = null,
                         stopped = false,
                         truncated = false,
                         error = null,
@@ -362,67 +366,9 @@ class EpubSessionController(
             caseSensitive = caseSensitive,
             updatedAtMs = clockMs(),
         )
-        val book = currentBook
-        val mode = _state.value.outputMode
-        val selected = _state.value.chapters.filter { it.selected && it.blockCount > 0 }.map { it.path }.toSet()
-
         scope.launch(defaultDispatcher) {
-            val (glossary, rehydrated) = withContext(ioDispatcher) {
+            reloadGlossaryAndRehydrate(docPair, nextStatus = null) {
                 persistence.upsertGlossaryEntry(entry)
-                val entries = persistence.loadGlossaryEntries(docPair)
-                val state = if (book != null) {
-                    persistence.rehydrateBook(
-                        book = book,
-                        pair = docPair,
-                        mode = mode,
-                        selectedChapterPaths = selected,
-                        nowMs = clockMs(),
-                        glossaryEntries = entries,
-                    )
-                } else {
-                    null
-                }
-                entries to state
-            }
-            if (rehydrated != null && currentBook === book) {
-                applyRehydratedState(docPair, glossary, rehydrated)
-            } else {
-                synchronized(recordsLock) {
-                    activeGlossary = glossary
-                }
-            }
-            val candidates = if (book != null && currentBook === book) {
-                computeGlossaryCandidates(book, docPair, glossary)
-            } else {
-                emptyList()
-            }
-            _state.update { current ->
-                if (rehydrated != null && currentBook === book) {
-                    recomputeProgress(
-                        current.copy(
-                            phase = if (
-                                rehydrated.reusableRecords.isNotEmpty() ||
-                                rehydrated.flaggedRecords.isNotEmpty()
-                            ) {
-                                EpubPhase.TRANSLATED
-                            } else {
-                                EpubPhase.READY
-                            },
-                            failedBlocks = rehydrated.failedCount,
-                            restoredBlocksCount = rehydrated.reusableRecords.size + rehydrated.flaggedRecords.size,
-                            cacheHitsCount = rehydrated.cacheHitCount,
-                            glossaryEntries = glossary,
-                            glossaryCandidates = candidates,
-                            error = null,
-                        ),
-                    )
-                } else {
-                    current.copy(
-                        glossaryEntries = glossary,
-                        glossaryCandidates = candidates,
-                        error = null,
-                    )
-                }
             }
         }
     }
@@ -431,67 +377,160 @@ class EpubSessionController(
         if (id.isBlank() || _state.value.busy) return
         val uiPair = pairProvider()
         val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
+        scope.launch(defaultDispatcher) {
+            reloadGlossaryAndRehydrate(docPair, nextStatus = null) {
+                persistence.deleteGlossaryEntry(id)
+            }
+        }
+    }
+
+    fun exportGlossaryJson(): String {
+        val uiPair = pairProvider()
+        val entries = synchronized(recordsLock) {
+            if (activeGlossary.isNotEmpty()) activeGlossary else _state.value.glossaryEntries
+        }
+        return GlossaryJsonCodec.encode(uiPair.source, uiPair.target, entries)
+    }
+
+    fun suggestedGlossaryFileName(): String {
+        val uiPair = pairProvider()
+        val src = uiPair.source.trim().replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "src" }
+        val tgt = uiPair.target.trim().replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "tgt" }
+        return "skimlingo_glossary_${src}_${tgt}.json"
+    }
+
+    fun importGlossaryJson(rawJson: String) {
+        if (_state.value.busy) return
+        val uiPair = pairProvider()
+        val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
+        when (
+            val decoded = GlossaryJsonCodec.decode(
+                rawJson = rawJson,
+                defaultSourceLang = docPair.source,
+                defaultTargetLang = docPair.target,
+                nowMs = clockMs(),
+            )
+        ) {
+            is GlossaryJsonDecodeResult.Failure -> {
+                _state.update {
+                    it.copy(
+                        glossaryStatus = null,
+                        error = UiText(R.string.epub_glossary_import_failed),
+                    )
+                }
+            }
+            is GlossaryJsonDecodeResult.Success -> {
+                val activeEntries = decoded.entries.filter {
+                    it.sourceLang.equals(docPair.source.trim(), ignoreCase = true) &&
+                        it.targetLang.equals(docPair.target.trim(), ignoreCase = true)
+                }
+                scope.launch(defaultDispatcher) {
+                    reloadGlossaryAndRehydrate(
+                        docPair = docPair,
+                        nextStatus = UiText(R.string.epub_glossary_imported, listOf(decoded.entries.size)),
+                    ) {
+                        for (entry in decoded.entries) {
+                            persistence.upsertGlossaryEntry(entry)
+                        }
+                    }
+                    if (activeEntries.isEmpty()) {
+                        _state.update {
+                            it.copy(
+                                glossaryStatus = UiText(
+                                    R.string.epub_glossary_imported,
+                                    listOf(decoded.entries.size),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun notifyGlossaryExported(count: Int) {
+        _state.update {
+            it.copy(
+                glossaryStatus = UiText(R.string.epub_glossary_exported, listOf(count)),
+                error = null,
+            )
+        }
+    }
+
+    fun notifyGlossaryIoError() {
+        _state.update {
+            it.copy(
+                glossaryStatus = null,
+                error = UiText(R.string.epub_glossary_io_error),
+            )
+        }
+    }
+
+    private suspend fun reloadGlossaryAndRehydrate(
+        docPair: DocumentLanguagePair,
+        nextStatus: UiText?,
+        mutate: suspend () -> Unit,
+    ) {
         val book = currentBook
         val mode = _state.value.outputMode
         val selected = _state.value.chapters.filter { it.selected && it.blockCount > 0 }.map { it.path }.toSet()
-
-        scope.launch(defaultDispatcher) {
-            val (glossary, rehydrated) = withContext(ioDispatcher) {
-                persistence.deleteGlossaryEntry(id)
-                val entries = persistence.loadGlossaryEntries(docPair)
-                val state = if (book != null) {
-                    persistence.rehydrateBook(
-                        book = book,
-                        pair = docPair,
-                        mode = mode,
-                        selectedChapterPaths = selected,
-                        nowMs = clockMs(),
-                        glossaryEntries = entries,
-                    )
-                } else {
-                    null
-                }
-                entries to state
+        val (glossary, rehydrated) = withContext(ioDispatcher) {
+            mutate()
+            val entries = persistence.loadGlossaryEntries(docPair)
+            val state = if (book != null) {
+                persistence.rehydrateBook(
+                    book = book,
+                    pair = docPair,
+                    mode = mode,
+                    selectedChapterPaths = selected,
+                    nowMs = clockMs(),
+                    glossaryEntries = entries,
+                )
+            } else {
+                null
             }
+            entries to state
+        }
+        if (rehydrated != null && currentBook === book) {
+            applyRehydratedState(docPair, glossary, rehydrated)
+        } else {
+            synchronized(recordsLock) {
+                activeGlossary = glossary
+            }
+        }
+        val candidates = if (book != null && currentBook === book) {
+            computeGlossaryCandidates(book, docPair, glossary)
+        } else {
+            emptyList()
+        }
+        _state.update { current ->
             if (rehydrated != null && currentBook === book) {
-                applyRehydratedState(docPair, glossary, rehydrated)
-            } else {
-                synchronized(recordsLock) {
-                    activeGlossary = glossary
-                }
-            }
-            val candidates = if (book != null && currentBook === book) {
-                computeGlossaryCandidates(book, docPair, glossary)
-            } else {
-                emptyList()
-            }
-            _state.update { current ->
-                if (rehydrated != null && currentBook === book) {
-                    recomputeProgress(
-                        current.copy(
-                            phase = if (
-                                rehydrated.reusableRecords.isNotEmpty() ||
-                                rehydrated.flaggedRecords.isNotEmpty()
-                            ) {
-                                EpubPhase.TRANSLATED
-                            } else {
-                                EpubPhase.READY
-                            },
-                            failedBlocks = rehydrated.failedCount,
-                            restoredBlocksCount = rehydrated.reusableRecords.size + rehydrated.flaggedRecords.size,
-                            cacheHitsCount = rehydrated.cacheHitCount,
-                            glossaryEntries = glossary,
-                            glossaryCandidates = candidates,
-                            error = null,
-                        ),
-                    )
-                } else {
+                recomputeProgress(
                     current.copy(
+                        phase = if (
+                            rehydrated.reusableRecords.isNotEmpty() ||
+                            rehydrated.flaggedRecords.isNotEmpty()
+                        ) {
+                            EpubPhase.TRANSLATED
+                        } else {
+                            EpubPhase.READY
+                        },
+                        failedBlocks = rehydrated.failedCount,
+                        restoredBlocksCount = rehydrated.reusableRecords.size + rehydrated.flaggedRecords.size,
+                        cacheHitsCount = rehydrated.cacheHitCount,
                         glossaryEntries = glossary,
                         glossaryCandidates = candidates,
+                        glossaryStatus = nextStatus,
                         error = null,
-                    )
-                }
+                    ),
+                )
+            } else {
+                current.copy(
+                    glossaryEntries = glossary,
+                    glossaryCandidates = candidates,
+                    glossaryStatus = nextStatus,
+                    error = null,
+                )
             }
         }
     }

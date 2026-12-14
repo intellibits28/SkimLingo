@@ -56,6 +56,8 @@ fun EpubGlossaryScreen(
     onBack: () -> Unit,
     onSaveEntry: (id: String?, sourceTerm: String, targetTerm: String, caseSensitive: Boolean) -> Unit,
     onDeleteEntry: (id: String) -> Unit,
+    onImportGlossary: () -> Unit = {},
+    onExportGlossary: () -> Unit = {},
 ) {
     val c = LocalVox.current
     val editable = !epub.busy && !textBusy
@@ -86,16 +88,52 @@ fun EpubGlossaryScreen(
                 onBack = onBack,
             )
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = stringResource(
-                    R.string.epub_glossary_subtitle,
-                    Languages.nativeName(pair.source),
-                    Languages.nativeName(pair.target),
-                ),
-                style = VoxType.caption,
-                color = c.muted,
-            )
-        }
+                Text(
+                    text = stringResource(
+                        R.string.epub_glossary_subtitle,
+                        Languages.nativeName(pair.source),
+                        Languages.nativeName(pair.target),
+                    ),
+                    style = VoxType.caption,
+                    color = c.muted,
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    VoxCompactButton(
+                        text = stringResource(R.string.epub_glossary_import),
+                        tag = "vnmt.glossary.import",
+                        enabled = editable,
+                        onClick = onImportGlossary,
+                    )
+                    VoxCompactButton(
+                        text = stringResource(R.string.epub_glossary_export),
+                        tag = "vnmt.glossary.export",
+                        enabled = editable && epub.glossaryEntries.isNotEmpty(),
+                        onClick = onExportGlossary,
+                    )
+                }
+                epub.glossaryStatus?.let { status ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = status.resolve(),
+                        modifier = Modifier.testTag("vnmt.glossary.status"),
+                        style = VoxType.caption,
+                        color = c.primaryText,
+                    )
+                }
+                epub.error?.let { err ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = err.resolve(),
+                        modifier = Modifier.testTag("vnmt.glossary.error"),
+                        style = VoxType.caption,
+                        color = c.error,
+                    )
+                }
+            }
 
         item(key = "editor") {
             VoxCard(Modifier.fillMaxWidth()) {

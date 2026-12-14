@@ -6,6 +6,7 @@ import ai.voxnexus.mt.demo.engine.EngineRepository
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.epub.AndroidEpubExporter
 import ai.voxnexus.mt.demo.epub.AndroidEpubIntake
+import ai.voxnexus.mt.demo.glossary.GlossaryJsonCodec
 import ai.voxnexus.mt.demo.persistence.EpubPersistenceStore
 import ai.voxnexus.mt.demo.persistence.RoomEpubPersistenceStore
 import ai.voxnexus.mt.demo.persistence.SkimLingoDatabase
@@ -21,6 +22,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -28,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * driven by [ai.voxnexus.mt.demo.service.BookTranslationService] survive Activity/ViewModel lifecycle changes.
  */
 class EpubSessionRuntime(
-    app: Application,
+    private val app: Application,
     private val engine: EngineRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -143,6 +147,50 @@ class EpubSessionRuntime(
     fun deleteGlossaryEntry(id: String) = controller.deleteGlossaryEntry(id)
 
     fun refreshGlossary() = controller.refreshGlossary()
+
+    fun suggestedGlossaryFileName(): String = controller.suggestedGlossaryFileName()
+
+    fun exportGlossaryToUri(destinationUri: Uri) {
+        if (state.value.busy) return
+        val json = controller.exportGlossaryJson()
+        val count = state.value.glossaryEntries.size
+        scope.launch(Dispatchers.IO) {
+            val ok = runCatching {
+                app.contentResolver.openOutputStream(destinationUri, "wt")?.use { out ->
+                    out.write(json.toByteArray(StandardCharsets.UTF_8))
+                    out.flush()
+                } ?: error("Cannot open glossary output stream")
+            }.isSuccess
+            if (ok) controller.notifyGlossaryExported(count) else controller.notifyGlossaryIoError()
+        }
+    }
+
+    fun importGlossaryFromUri(sourceUri: Uri) {
+        if (state.value.busy) return
+        scope.launch(Dispatchers.IO) {
+            val rawJson = runCatching {
+                app.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    val maxBytes = GlossaryJsonCodec.MAX_JSON_BYTES
+                    val buffer = ByteArray(8192)
+                    val out = ByteArrayOutputStream()
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        if (out.size() + n > maxBytes + 1) {
+                            error("Glossary JSON exceeds size limit")
+                        }
+                        out.write(buffer, 0, n)
+                    }
+                    out.toString(StandardCharsets.UTF_8.name())
+                } ?: error("Cannot open glossary input stream")
+            }.getOrNull()
+            if (rawJson != null) {
+                controller.importGlossaryJson(rawJson)
+            } else {
+                controller.notifyGlossaryIoError()
+            }
+        }
+    }
 
     fun stopAll() {
         epubIoCancel.set(true)

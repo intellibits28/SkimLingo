@@ -85,6 +85,7 @@ data class EpubUiState(
     val reviewItems: List<EpubReviewItem> = emptyList(),
     val glossaryEntries: List<GlossaryEntry> = emptyList(),
     val glossaryCandidates: List<GlossaryCandidate> = emptyList(),
+    val glossaryStatus: UiText? = null,
     val suggestedExportFileName: String? = null,
     val retryingBlockId: BlockId? = null,
     val error: UiText? = null,

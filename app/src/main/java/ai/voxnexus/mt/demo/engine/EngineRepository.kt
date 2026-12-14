@@ -115,6 +115,7 @@ class EngineRepository(private val app: Application) {
                 put("cpu_variant", info.cpuVariant)
                 put("engine", info.engineVersion)
                 put("languages", info.languages.size)
+                model.sha256?.let { put("sha256_prefix", it.take(12)) }
             })
             _state.value = ModelState.Ready(translator, info)
         } catch (e: CancellationException) {

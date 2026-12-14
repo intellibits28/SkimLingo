@@ -84,17 +84,20 @@ data class DocumentTranslationOptions(
         const val DEFAULT_MAX_FALLBACK_CHARS: Int = 200
 
         /**
-         * Conservative character budget (180 chars) for proactive sentence/clause chunking of long
-         * plain-text blocks. Token-dense target scripts such as Burmese expand significantly beyond
-         * Latin character counts inside a ~512-token output limit.
+         * Character budget (640 chars, roughly 150-200 English source tokens) for proactive
+         * sentence/clause chunking of long plain-text blocks. Multi-level adaptive sub-chunking
+         * splits further on [TranslationFailureKind.OUTPUT_TRUNCATED] when dense target scripts expand.
          */
-        const val DEFAULT_PLAIN_BLOCK_CHAR_BUDGET: Int = 180
+        const val DEFAULT_PLAIN_BLOCK_CHAR_BUDGET: Int = 640
 
         /**
          * Minimum plain segment length eligible for adaptive half-budget sub-chunk recovery if a
          * chunk still hits [TranslationFailureKind.OUTPUT_TRUNCATED].
          */
         const val MIN_ADAPTIVE_SUBCHUNK_CHARS: Int = 80
+
+        /** Maximum recursive half-budget split depth (`640 -> ~320 -> ~160 -> ~80`). */
+        const val MAX_ADAPTIVE_SUBCHUNK_DEPTH: Int = 3
     }
 }
 

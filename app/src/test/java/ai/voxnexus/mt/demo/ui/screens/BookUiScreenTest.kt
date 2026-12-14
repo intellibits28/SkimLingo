@@ -260,9 +260,13 @@ class BookUiScreenTest {
                     onBack = { glossaryCalls += "back" },
                     onSaveEntry = { id, src, tr, cs -> glossaryCalls += "save:$id:$src:$tr:$cs" },
                     onDeleteEntry = { id -> glossaryCalls += "delete:$id" },
+                    onImportGlossary = { glossaryCalls += "import" },
+                    onExportGlossary = { glossaryCalls += "export" },
                 )
             }
         }
+        compose.onNodeWithTag("vnmt.glossary.import").performClick()
+        compose.onNodeWithTag("vnmt.glossary.export").performClick()
         compose.onNodeWithTag("vnmt.glossary.list").performScrollToNode(hasTestTag("vnmt.glossary.candidate.0"))
         compose.onNodeWithTag("vnmt.glossary.candidate.0").performClick()
         compose.onNodeWithTag("vnmt.glossary.list").performScrollToNode(hasTestTag("vnmt.glossary.targetInput"))
@@ -271,6 +275,9 @@ class BookUiScreenTest {
         compose.onNodeWithTag("vnmt.glossary.save").performClick()
         compose.onNodeWithTag("vnmt.glossary.list").performScrollToNode(hasTestTag("vnmt.glossary.delete.g1"))
         compose.onNodeWithTag("vnmt.glossary.delete.g1").performClick()
-        assertEquals(listOf("save:null:Victor:Victor-tr:false", "delete:g1"), glossaryCalls)
+        assertEquals(
+            listOf("import", "export", "save:null:Victor:Victor-tr:false", "delete:g1"),
+            glossaryCalls,
+        )
     }
 }

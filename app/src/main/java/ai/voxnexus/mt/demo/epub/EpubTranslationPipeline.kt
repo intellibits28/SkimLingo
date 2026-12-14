@@ -137,8 +137,8 @@ class EpubTranslationPipeline(
         private const val DEFAULT_FILE_STEM = "book"
 
         /**
-         * Conservative plain-block character budget for EPUB prose (240 chars) so token-heavy
-         * target languages such as Burmese fit safely within the ~512-token output budget.
+         * Plain-block character budget (~150-200 English source tokens at 640 chars) paired with
+         * bounded multi-level adaptive sub-chunk recovery on output token truncation.
          */
         const val DEFAULT_PLAIN_BLOCK_CHAR_BUDGET: Int =
             DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET

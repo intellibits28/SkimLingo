@@ -206,6 +206,15 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
     fun deleteEpubGlossaryEntry(id: String) =
         epubRuntime.deleteGlossaryEntry(id)
 
+    fun importEpubGlossary(uri: Uri) =
+        epubRuntime.importGlossaryFromUri(uri)
+
+    fun exportEpubGlossary(uri: Uri) =
+        epubRuntime.exportGlossaryToUri(uri)
+
+    fun suggestedEpubGlossaryFileName(): String =
+        epubRuntime.suggestedGlossaryFileName()
+
     fun cancelEpub() = epubRuntime.stopAll()
 
     fun clearEpub() = epubRuntime.clearBook()

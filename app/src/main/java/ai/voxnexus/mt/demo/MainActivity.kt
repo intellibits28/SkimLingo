@@ -146,6 +146,24 @@ class MainActivity : ComponentActivity() {
         val exportEpub = {
             epubCreator.launch(vm.suggestedEpubExportFileName())
         }
+        val glossaryOpener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                vm.importEpubGlossary(uri)
+            }
+        }
+        val importGlossary = {
+            glossaryOpener.launch(arrayOf("application/json", "text/plain", "*/*"))
+        }
+        val glossaryCreator = rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("application/json"),
+        ) { uri ->
+            if (uri != null) {
+                vm.exportEpubGlossary(uri)
+            }
+        }
+        val exportGlossary = {
+            glossaryCreator.launch(vm.suggestedEpubGlossaryFileName())
+        }
         val notificationPermissionLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission(),
         ) {
@@ -262,6 +280,8 @@ class MainActivity : ComponentActivity() {
                     onBack = { screen = Screen.EPUB },
                     onSaveEntry = vm::saveEpubGlossaryEntry,
                     onDeleteEntry = vm::deleteEpubGlossaryEntry,
+                    onImportGlossary = importGlossary,
+                    onExportGlossary = exportGlossary,
                 )
                 Screen.PICK_SOURCE, Screen.PICK_TARGET -> {
                     val side = if (screen == Screen.PICK_SOURCE) Side.SOURCE else Side.TARGET

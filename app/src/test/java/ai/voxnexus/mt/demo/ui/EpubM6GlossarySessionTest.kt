@@ -7,6 +7,7 @@ import ai.voxnexus.mt.demo.epub.EpubInputAdapter
 import ai.voxnexus.mt.demo.epub.EpubOutputAdapter
 import ai.voxnexus.mt.demo.epub.EpubTranslationPipeline
 import ai.voxnexus.mt.demo.epub.EpubWorkspaceImporter
+import ai.voxnexus.mt.demo.glossary.GlossaryJsonCodec
 import ai.voxnexus.mt.demo.persistence.InMemoryEpubPersistenceStore
 import ai.voxnexus.mt.demo.qa.QaFlagReason
 import ai.voxnexus.mt.demo.translation.PartialTranslation
@@ -153,6 +154,75 @@ class EpubM6GlossarySessionTest {
         assertTrue(
             controller.state.value.flaggedCountsByReason.containsKey(QaFlagReason.GLOSSARY_TOKEN_DROPPED),
         )
+    }
+
+    @Test
+    fun controllerExportsAndImportsGlossaryJsonAndInvalidatesAffectedSegments() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryEpubPersistenceStore()
+        val importer = EpubWorkspaceImporter(
+            workspaceRoot = File(tempFolder.root, "ws_json"),
+            freeSpaceProvider = { 512L * 1024L * 1024L },
+        )
+        val pipeline = EpubTranslationPipeline(
+            inputAdapter = EpubInputAdapter(),
+            outputAdapter = EpubOutputAdapter(freeSpaceProvider = { 512L * 1024L * 1024L }),
+        )
+        val fakeProvider = object : TranslationProvider {
+            override val providerId: String = "fake-json"
+            override val supportedLanguages: List<String> = listOf("en", "my")
+            override suspend fun translate(
+                request: TranslationRequest,
+                onPartial: (PartialTranslation) -> Unit,
+            ): ProviderResult = ProviderResult.Completed(
+                text = "my:${request.text}",
+                truncated = false,
+                metrics = ProviderMetrics(wallMs = 5.0),
+            )
+            override fun cancel() {}
+        }
+
+        val controller = EpubSessionController(
+            scope = this,
+            pipeline = pipeline,
+            pairProvider = { LanguagePair("en", "my") },
+            translatorFactory = { SequentialDocumentTranslator(fakeProvider) },
+            ioDispatcher = dispatcher,
+            defaultDispatcher = dispatcher,
+            persistenceStore = store,
+            providerFactory = { fakeProvider },
+        )
+
+        val epubFile = buildEpub(listOf("Welcome to Geneva.", "Quiet ocean view."))
+        controller.importBook { _, _ -> importer.importStream(epubFile::inputStream, "json_test.epub") }
+        advanceUntilIdle()
+        controller.translateOrStop()
+        advanceUntilIdle()
+        assertEquals(2, controller.state.value.completedBlocks)
+        assertEquals("skimlingo_glossary_en_my.json", controller.suggestedGlossaryFileName())
+
+        val seedJson = GlossaryJsonCodec.encode(
+            "en",
+            "my",
+            listOf(
+                ai.voxnexus.mt.demo.glossary.GlossaryEntry(
+                    id = "seed",
+                    sourceTerm = "Geneva",
+                    targetTerm = "\u1002\u103B\u1014\u102E\u1017\u102C",
+                    sourceLang = "en",
+                    targetLang = "my",
+                ),
+            ),
+        )
+        controller.importGlossaryJson(seedJson)
+        advanceUntilIdle()
+
+        assertEquals(1, controller.state.value.glossaryEntries.size)
+        assertTrue(controller.state.value.glossaryStatus != null)
+        // Only "Welcome to Geneva." is invalidated; "Quiet ocean view." stays completed.
+        assertEquals(1, controller.state.value.completedBlocks)
+        val exportedJson = controller.exportGlossaryJson()
+        assertTrue(exportedJson.contains("Geneva"))
     }
 
     private fun readZipEntry(zipFile: File, entryPath: String): String =

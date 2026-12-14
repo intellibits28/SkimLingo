@@ -23,6 +23,7 @@ data class PreparedModel(
     val source: Source,
     /** Time spent copying the model into private storage, 0 when it was already in place. */
     val copyMs: Long,
+    val sha256: String? = null,
 ) {
     enum class Source { IMPORTED, BUNDLED, PUSHED }
 }
@@ -52,7 +53,11 @@ class ModelStore(private val context: Context) {
     }
 
     /** Copies a GGUF chosen by the user into private storage; it replaces any earlier import. */
-    suspend fun import(uri: Uri, onProgress: (Float) -> Unit): PreparedModel = withContext(Dispatchers.IO) {
+    suspend fun import(
+        uri: Uri,
+        onProgress: (Float) -> Unit,
+        expectedSha256: String? = null,
+    ): PreparedModel = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         var name = "model.gguf"
         var size = -1L
@@ -65,16 +70,40 @@ class ModelStore(private val context: Context) {
         val input = resolver.openInputStream(uri) ?: throw ModelException(ModelException.Kind.IO)
         input.use { stream ->
             val magic = ByteArray(4)
-            if (stream.readFully(magic) != 4 || String(magic, Charsets.US_ASCII) != "GGUF") {
+            val magicRead = stream.readFully(magic)
+            if (!ModelIntegrityVerifier.verifyGgufHeader(magic, magicRead)) {
                 throw ModelException(ModelException.Kind.NOT_GGUF)
+            }
+            val cleanExpectedSha = expectedSha256?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanExpectedSha != null && !ModelIntegrityVerifier.isValidSha256Hex(cleanExpectedSha)) {
+                throw ModelException(ModelException.Kind.DAMAGED)
             }
             val t0 = SystemClock.elapsedRealtime()
             dir.mkdirs()
             val target = File(dir, IMPORTED)
             File(dir, IMPORTED_INFO).delete()
-            val written = copyTo(sequenceOf<Any>(magic, stream), target, size.takeIf { it > 0 }, null, onProgress)
-            File(dir, IMPORTED_INFO).writeText(JSONObject().put("name", name).put("size", written).toString())
-            PreparedModel(target, name, written, PreparedModel.Source.IMPORTED, SystemClock.elapsedRealtime() - t0)
+            val stats = copyTo(
+                head = sequenceOf<Any>(magic, stream),
+                target = target,
+                size = size.takeIf { it > 0 },
+                sha256 = cleanExpectedSha,
+                onProgress = onProgress,
+            )
+            File(dir, IMPORTED_INFO).writeText(
+                JSONObject()
+                    .put("name", name)
+                    .put("size", stats.bytesWritten)
+                    .put("sha256", stats.sha256Hex)
+                    .toString(),
+            )
+            PreparedModel(
+                file = target,
+                name = name,
+                sizeBytes = stats.bytesWritten,
+                source = PreparedModel.Source.IMPORTED,
+                copyMs = SystemClock.elapsedRealtime() - t0,
+                sha256 = stats.sha256Hex,
+            )
         }
     }
 
@@ -90,8 +119,15 @@ class ModelStore(private val context: Context) {
         val info = File(dir, IMPORTED_INFO)
         if (!f.isFile || !info.isFile) return null
         val json = runCatching { JSONObject(info.readText()) }.getOrNull() ?: return null
-        if (json.optLong("size") != f.length()) return null
-        return PreparedModel(f, json.optString("name", f.name), f.length(), PreparedModel.Source.IMPORTED, 0)
+        val name = json.optString("name", f.name)
+        val expectedSize = json.optLong("size", -1L)
+        val recordedSha = json.optString("sha256", "").trim().takeIf { it.isNotEmpty() }
+        val metadata = ImportedModelMetadata(name = name, sizeBytes = expectedSize, sha256Hex = recordedSha)
+        if (!ModelIntegrityVerifier.verifyImportedFileIntegrity(f, metadata)) {
+            return null
+        }
+        val resolvedSha = recordedSha ?: runCatching { ModelIntegrityVerifier.computeSha256Hex(f) }.getOrNull()
+        return PreparedModel(f, name, f.length(), PreparedModel.Source.IMPORTED, 0, sha256 = resolvedSha)
     }
 
     private fun bundledModel(onProgress: (Float) -> Unit): PreparedModel {
@@ -108,7 +144,7 @@ class ModelStore(private val context: Context) {
         val target = File(dir, asset)
         val marker = File(dir, "$asset.sha256")
         if (target.length() == size && marker.isFile && marker.readText().trim() == sha256) {
-            return PreparedModel(target, name, size, PreparedModel.Source.BUNDLED, 0)
+            return PreparedModel(target, name, size, PreparedModel.Source.BUNDLED, 0, sha256 = sha256)
         }
 
         // a different or partial copy: drop it and copy again
@@ -123,14 +159,20 @@ class ModelStore(private val context: Context) {
             }
         }
         marker.writeText(sha256)
-        return PreparedModel(target, name, size, PreparedModel.Source.BUNDLED, SystemClock.elapsedRealtime() - t0)
+        return PreparedModel(target, name, size, PreparedModel.Source.BUNDLED, SystemClock.elapsedRealtime() - t0, sha256 = sha256)
     }
 
     /**
      * Writes the [head] chunks and then the stream to [target] through a temporary file, after checking the
-     * free space when the size is known; verifies [sha256] when given. Returns the number of bytes written.
+     * free space when the size is known; verifies [sha256] when given. Returns byte count and SHA-256 digest.
      */
-    private fun copyTo(head: Sequence<Any>, target: File, size: Long?, sha256: String?, onProgress: (Float) -> Unit): Long {
+    private fun copyTo(
+        head: Sequence<Any>,
+        target: File,
+        size: Long?,
+        sha256: String?,
+        onProgress: (Float) -> Unit,
+    ): ModelCopyStats {
         if (size != null) ensureSpace(size)
         val tmp = File(target.path + ".tmp")
         val digest = MessageDigest.getInstance("SHA-256")
@@ -159,13 +201,13 @@ class ModelStore(private val context: Context) {
                 output.fd.sync()
             }
             if (size != null && written != size) throw ModelException(ModelException.Kind.DAMAGED, written)
-            if (sha256 != null) {
-                val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                if (actual != sha256) throw ModelException(ModelException.Kind.DAMAGED, written)
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!ModelIntegrityVerifier.verifyExpectedSha256(actualSha, sha256)) {
+                throw ModelException(ModelException.Kind.DAMAGED, written)
             }
             if (!tmp.renameTo(target)) throw ModelException(ModelException.Kind.IO)
             ok = true
-            return written
+            return ModelCopyStats(bytesWritten = written, sha256Hex = actualSha)
         } catch (e: ModelException) {
             throw e
         } catch (e: IOException) {

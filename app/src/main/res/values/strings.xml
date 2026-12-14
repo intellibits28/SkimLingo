@@ -224,5 +224,11 @@
     <string name="epub_active_chapter" tools:ignore="MissingTranslation">Translating: %1$s</string>
     <string name="epub_chapters_show" tools:ignore="MissingTranslation">Show (%1$d)</string>
     <string name="epub_chapters_hide" tools:ignore="MissingTranslation">Hide</string>
+    <string name="epub_glossary_import" tools:ignore="MissingTranslation">Import JSON</string>
+    <string name="epub_glossary_export" tools:ignore="MissingTranslation">Export JSON</string>
+    <string name="epub_glossary_imported" tools:ignore="MissingTranslation">Imported %1$d glossary term(s).</string>
+    <string name="epub_glossary_exported" tools:ignore="MissingTranslation">Exported %1$d glossary term(s).</string>
+    <string name="epub_glossary_import_failed" tools:ignore="MissingTranslation">Could not parse the selected glossary JSON file.</string>
+    <string name="epub_glossary_io_error" tools:ignore="MissingTranslation">Could not read or write the glossary file.</string>
 
 </resources>

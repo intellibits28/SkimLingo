@@ -165,7 +165,7 @@ class SequentialDocumentTranslator(
                     blockMetrics = blockMetrics,
                     runMetrics = runMetrics,
                     stopEarlyOnTruncated = true,
-                    allowPlainAdaptiveRetry = true,
+                    adaptiveDepth = DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH,
                     onPartialText = onPartialText,
                 )
             }
@@ -199,7 +199,7 @@ class SequentialDocumentTranslator(
                             blockMetrics = blockMetrics,
                             runMetrics = runMetrics,
                             stopEarlyOnTruncated = true,
-                            allowPlainAdaptiveRetry = false,
+                            adaptiveDepth = (DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH - 1).coerceAtLeast(1),
                             onPartialText = onPartialText,
                         )
                     }
@@ -333,7 +333,7 @@ class SequentialDocumentTranslator(
             blockMetrics = blockMetrics,
             runMetrics = runMetrics,
             stopEarlyOnTruncated = false,
-            allowPlainAdaptiveRetry = false,
+            adaptiveDepth = 0,
             onPartialText = onPartialText,
         )
     }
@@ -377,7 +377,7 @@ class SequentialDocumentTranslator(
                     blockMetrics = blockMetrics,
                     runMetrics = runMetrics,
                     stopEarlyOnTruncated = true,
-                    allowPlainAdaptiveRetry = true,
+                    adaptiveDepth = DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH,
                     skipPlaceholderVerification = true,
                     warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
                     onPartialText = onPartialText,
@@ -456,6 +456,13 @@ class SequentialDocumentTranslator(
         }
     }
 
+    private data class SegmentPieceOutcome(
+        val text: String?,
+        val truncated: Boolean,
+        val cancelled: Boolean,
+        val failure: TranslationFailure?,
+    )
+
     private suspend fun translateSegmentsSequentially(
         document: TranslationDocument,
         block: ContentBlock,
@@ -465,7 +472,7 @@ class SequentialDocumentTranslator(
         blockMetrics: MetricsAccumulator,
         runMetrics: MetricsAccumulator,
         stopEarlyOnTruncated: Boolean,
-        allowPlainAdaptiveRetry: Boolean,
+        adaptiveDepth: Int,
         skipPlaceholderVerification: Boolean = false,
         warnings: List<TranslationWarning> = emptyList(),
         onPartialText: (BlockId, String) -> Unit,
@@ -485,110 +492,50 @@ class SequentialDocumentTranslator(
             val key = SegmentKey(block.id, index)
             val sep = if (prefix.isEmpty()) "" else joiner
             val head = prefix.toString() + sep
-            val segStart = clock()
-            val segResult = provider.translate(TranslationRequest(segmentText, pair)) { partial ->
-                onPartialText(key.blockId, head + partial.text)
-            }
+            val outcome = translateAdaptiveSegment(
+                blockId = block.id,
+                segmentText = segmentText,
+                pair = pair,
+                joiner = joiner,
+                headPrefix = head,
+                stop = stop,
+                blockMetrics = blockMetrics,
+                runMetrics = runMetrics,
+                stopEarlyOnTruncated = stopEarlyOnTruncated,
+                remainingAdaptiveDepth = adaptiveDepth,
+                onPartialText = onPartialText,
+            )
 
-            when (segResult) {
-                is ProviderResult.Completed -> {
-                    blockMetrics.add(segResult.metrics, segStart)
-                    runMetrics.add(segResult.metrics, segStart)
-                    if (segResult.truncated &&
-                        allowPlainAdaptiveRetry &&
-                        segmentText.length >= DocumentTranslationOptions.MIN_ADAPTIVE_SUBCHUNK_CHARS &&
-                        !stop.get()
-                    ) {
-                        val subBudget = (segmentText.length / 2)
-                            .coerceAtLeast(DocumentTranslationOptions.MIN_ADAPTIVE_SUBCHUNK_CHARS / 2)
-                        val subChunks = TextSegmenter.plainBlockChunks(segmentText, pair.source, subBudget)
-                        if (subChunks.size > 1) {
-                            val subPieces = mutableListOf<String>()
-                            var subTruncated = false
-                            for (subChunk in subChunks) {
-                                if (stop.get()) {
-                                    cancelled = true
-                                    break
-                                }
-                                val subPrefix = if (subPieces.isEmpty()) "" else joiner
-                                val subHead = head + subPieces.joinToString(joiner) + subPrefix
-                                val subStart = clock()
-                                val subRes = provider.translate(TranslationRequest(subChunk, pair)) { partial ->
-                                    onPartialText(key.blockId, subHead + partial.text)
-                                }
-                                when (subRes) {
-                                    is ProviderResult.Completed -> {
-                                        blockMetrics.add(subRes.metrics, subStart)
-                                        runMetrics.add(subRes.metrics, subStart)
-                                        subPieces += subRes.text
-                                        if (subRes.truncated) {
-                                            subTruncated = true
-                                            if (stopEarlyOnTruncated) break
-                                        }
-                                    }
-                                    is ProviderResult.Cancelled -> {
-                                        blockMetrics.add(subRes.metrics, subStart)
-                                        runMetrics.add(subRes.metrics, subStart)
-                                        if (subRes.partialText.isNotEmpty() || subPieces.isNotEmpty()) {
-                                            subPieces += subRes.partialText
-                                        }
-                                        cancelled = true
-                                        break
-                                    }
-                                    is ProviderResult.Failed -> {
-                                        subRes.metrics?.let {
-                                            blockMetrics.add(it, subStart)
-                                            runMetrics.add(it, subStart)
-                                        }
-                                        if (!subRes.partialText.isNullOrEmpty()) {
-                                            subPieces += subRes.partialText
-                                        }
-                                        segmentFailure = subRes.failure
-                                        break
-                                    }
-                                }
-                            }
-                            if (subPieces.isNotEmpty() || prefix.isEmpty()) {
-                                val joinedSub = subPieces.joinToString(joiner)
-                                assembledByKey[key] = joinedSub
-                                prefix.append(sep).append(joinedSub)
-                            }
-                            if (cancelled || segmentFailure != null) break
-                            if (subTruncated) {
-                                anyTruncated = true
-                                if (stopEarlyOnTruncated) break
-                            }
-                            continue
-                        }
+            when {
+                outcome.cancelled -> {
+                    val piece = outcome.text
+                    if (!piece.isNullOrEmpty() || prefix.isEmpty()) {
+                        val safe = piece.orEmpty()
+                        assembledByKey[key] = safe
+                        prefix.append(sep).append(safe)
                     }
-                    assembledByKey[key] = segResult.text
-                    prefix.append(sep).append(segResult.text)
-                    if (segResult.truncated) {
-                        anyTruncated = true
-                        if (stopEarlyOnTruncated) break
-                    }
-                }
-                is ProviderResult.Cancelled -> {
-                    blockMetrics.add(segResult.metrics, segStart)
-                    runMetrics.add(segResult.metrics, segStart)
-                    if (segResult.partialText.isNotEmpty() || prefix.isEmpty()) {
-                        assembledByKey[key] = segResult.partialText
-                        prefix.append(sep).append(segResult.partialText)
-                    }
+                    if (outcome.truncated) anyTruncated = true
                     cancelled = true
                     break
                 }
-                is ProviderResult.Failed -> {
-                    segResult.metrics?.let {
-                        blockMetrics.add(it, segStart)
-                        runMetrics.add(it, segStart)
+                outcome.failure != null -> {
+                    val piece = outcome.text
+                    if (!piece.isNullOrEmpty()) {
+                        assembledByKey[key] = piece
+                        prefix.append(sep).append(piece)
                     }
-                    if (!segResult.partialText.isNullOrEmpty()) {
-                        assembledByKey[key] = segResult.partialText
-                        prefix.append(sep).append(segResult.partialText)
-                    }
-                    segmentFailure = segResult.failure
+                    if (outcome.truncated) anyTruncated = true
+                    segmentFailure = outcome.failure
                     break
+                }
+                else -> {
+                    val piece = outcome.text.orEmpty()
+                    assembledByKey[key] = piece
+                    prefix.append(sep).append(piece)
+                    if (outcome.truncated) {
+                        anyTruncated = true
+                        if (stopEarlyOnTruncated) break
+                    }
                 }
             }
         }
@@ -633,6 +580,129 @@ class SequentialDocumentTranslator(
                 skipPlaceholderVerification = skipPlaceholderVerification,
                 warnings = warnings,
             )
+        }
+    }
+
+    private suspend fun translateAdaptiveSegment(
+        blockId: BlockId,
+        segmentText: String,
+        pair: LanguagePair,
+        joiner: String,
+        headPrefix: String,
+        stop: AtomicBoolean,
+        blockMetrics: MetricsAccumulator,
+        runMetrics: MetricsAccumulator,
+        stopEarlyOnTruncated: Boolean,
+        remainingAdaptiveDepth: Int,
+        onPartialText: (BlockId, String) -> Unit,
+    ): SegmentPieceOutcome {
+        if (stop.get()) {
+            return SegmentPieceOutcome(text = null, truncated = false, cancelled = true, failure = null)
+        }
+        val segStart = clock()
+        val segResult = provider.translate(TranslationRequest(segmentText, pair)) { partial ->
+            onPartialText(blockId, headPrefix + partial.text)
+        }
+        return when (segResult) {
+            is ProviderResult.Completed -> {
+                blockMetrics.add(segResult.metrics, segStart)
+                runMetrics.add(segResult.metrics, segStart)
+                if (segResult.truncated &&
+                    remainingAdaptiveDepth > 0 &&
+                    segmentText.length >= DocumentTranslationOptions.MIN_ADAPTIVE_SUBCHUNK_CHARS &&
+                    !stop.get()
+                ) {
+                    val subBudget = (segmentText.length / 2)
+                        .coerceAtLeast(DocumentTranslationOptions.MIN_ADAPTIVE_SUBCHUNK_CHARS / 2)
+                    val subChunks = TextSegmenter.plainBlockChunks(segmentText, pair.source, subBudget)
+                    if (subChunks.size > 1) {
+                        val subPieces = mutableListOf<String>()
+                        var anySubTruncated = false
+                        var subCancelled = false
+                        var subFailure: TranslationFailure? = null
+                        for (subChunk in subChunks) {
+                            if (stop.get()) {
+                                subCancelled = true
+                                break
+                            }
+                            val subHead = if (subPieces.isEmpty()) {
+                                headPrefix
+                            } else {
+                                headPrefix + subPieces.joinToString(joiner) + joiner
+                            }
+                            val subOutcome = translateAdaptiveSegment(
+                                blockId = blockId,
+                                segmentText = subChunk,
+                                pair = pair,
+                                joiner = joiner,
+                                headPrefix = subHead,
+                                stop = stop,
+                                blockMetrics = blockMetrics,
+                                runMetrics = runMetrics,
+                                stopEarlyOnTruncated = stopEarlyOnTruncated,
+                                remainingAdaptiveDepth = remainingAdaptiveDepth - 1,
+                                onPartialText = onPartialText,
+                            )
+                            if (subOutcome.cancelled) {
+                                val piece = subOutcome.text
+                                if (!piece.isNullOrEmpty() || subPieces.isNotEmpty()) {
+                                    subPieces += piece.orEmpty()
+                                }
+                                if (subOutcome.truncated) anySubTruncated = true
+                                subCancelled = true
+                                break
+                            }
+                            if (subOutcome.failure != null) {
+                                val piece = subOutcome.text
+                                if (!piece.isNullOrEmpty()) subPieces += piece
+                                if (subOutcome.truncated) anySubTruncated = true
+                                subFailure = subOutcome.failure
+                                break
+                            }
+                            subPieces += subOutcome.text.orEmpty()
+                            if (subOutcome.truncated) {
+                                anySubTruncated = true
+                                if (stopEarlyOnTruncated) break
+                            }
+                        }
+                        val joined = subPieces.takeIf { it.isNotEmpty() }?.joinToString(joiner)
+                        return SegmentPieceOutcome(
+                            text = joined,
+                            truncated = anySubTruncated,
+                            cancelled = subCancelled,
+                            failure = subFailure,
+                        )
+                    }
+                }
+                SegmentPieceOutcome(
+                    text = segResult.text,
+                    truncated = segResult.truncated,
+                    cancelled = false,
+                    failure = null,
+                )
+            }
+            is ProviderResult.Cancelled -> {
+                blockMetrics.add(segResult.metrics, segStart)
+                runMetrics.add(segResult.metrics, segStart)
+                SegmentPieceOutcome(
+                    text = segResult.partialText,
+                    truncated = false,
+                    cancelled = true,
+                    failure = null,
+                )
+            }
+            is ProviderResult.Failed -> {
+                segResult.metrics?.let {
+                    blockMetrics.add(it, segStart)
+                    runMetrics.add(it, segStart)
+                }
+                SegmentPieceOutcome(
+                    text = segResult.partialText?.takeIf { it.isNotEmpty() },
+                    truncated = false,
+                    cancelled = false,
+                    failure = segResult.failure,
+                )
+            }
         }
     }
 
