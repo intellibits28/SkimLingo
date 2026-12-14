@@ -155,7 +155,7 @@ class BookUiScreenTest {
     }
 
     @Test
-    fun translatingAndThermalPauseStatesShowEtaBatteryAdvisoryAndEnabledStop() {
+    fun translatingStateShowsEtaBatteryAdvisoryAndEnabledStop() {
         val translating = EpubUiState(
             phase = EpubPhase.TRANSLATING,
             displayName = "sample.epub",
@@ -181,9 +181,20 @@ class BookUiScreenTest {
         compose.onNodeWithTag("vnmt.epub.batteryAdvisory").performScrollTo().assertTextContains("18%", substring = true)
         compose.onNodeWithTag("vnmt.epub.translate").performScrollTo().assertIsEnabled().performClick()
         assertEquals(listOf("translateOrStop"), calls)
+    }
 
-        val pausedThermal = translating.copy(
+    @Test
+    fun thermalPauseStateShowsCountdownAndEnabledStop() {
+        val pausedThermal = EpubUiState(
             phase = EpubPhase.PAUSED_THERMAL,
+            displayName = "sample.epub",
+            bookTitle = "Sample EPUB",
+            chapters = listOf(
+                EpubChapterUiItem("OEBPS/ch1.xhtml", 0, "Chapter One", blockCount = 120, completedBlocks = 20, selected = true),
+            ),
+            totalBlocks = 120,
+            completedBlocks = 20,
+            selectedTotalBlocks = 120,
             thermalLevel = ThermalLevel.MODERATE,
             thermalCooldownRemainingMs = 15_000L,
         )

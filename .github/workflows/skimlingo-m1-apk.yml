@@ -47,7 +47,11 @@ jobs:
           fi
           others=$(printf '%s\n' "$permissions" \
               | sed -n "s/^uses-permission: name='\([^']*\)'.*/\1/p" \
-              | grep -v -x -e 'ai.skimlingo.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION' || true)
+              | grep -v -x \
+                  -e 'ai.skimlingo.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION' \
+                  -e 'android.permission.FOREGROUND_SERVICE' \
+                  -e 'android.permission.FOREGROUND_SERVICE_DATA_SYNC' \
+                  -e 'android.permission.POST_NOTIFICATIONS' || true)
           if [ -n "$others" ]; then
             echo "::error::unexpected APK permissions: $others"
             exit 1
