@@ -1,6 +1,7 @@
 package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
+import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.ui.BatteryAdvisoryKind
@@ -143,6 +144,7 @@ fun EpubScreen(
             Spacer(Modifier.height(12.dp))
             EpubModeCard(
                 mode = epub.outputMode,
+                bookFormat = epub.bookFormat,
                 targetLang = pair.target,
                 suggestedFileName = epub.suggestedExportFileName,
                 enabled = !epub.busy,
@@ -366,12 +368,32 @@ private fun EpubBookCard(
                 VoxPrimaryButton(stringResource(R.string.epub_open), "vnmt.epub.open", onClick = onOpenEpub)
             }
             else -> {
-                Text(
-                    epub.bookTitle.orEmpty(),
-                    Modifier.testTag("vnmt.epub.bookTitle"),
-                    style = VoxType.header,
-                    color = c.ink,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        epub.bookTitle.orEmpty(),
+                        Modifier
+                            .weight(1f)
+                            .testTag("vnmt.epub.bookTitle"),
+                        style = VoxType.header,
+                        color = c.ink,
+                    )
+                    val badgeShape = RoundedCornerShape(VoxDimens.buttonRadius)
+                    Text(
+                        text = epub.bookFormat.badgeLabel,
+                        modifier = Modifier
+                            .clip(badgeShape)
+                            .background(c.stone)
+                            .border(VoxDimens.hairline, c.line, badgeShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("vnmt.epub.formatBadge"),
+                        style = VoxType.caption,
+                        color = c.primaryText,
+                    )
+                }
                 epub.author?.takeIf { it.isNotBlank() }?.let { author ->
                     Spacer(Modifier.height(2.dp))
                     Text(author, style = VoxType.caption, color = c.muted)
@@ -388,6 +410,15 @@ private fun EpubBookCard(
                     style = VoxType.caption,
                     color = c.muted,
                 )
+                if (epub.encodingFallbackUsed && !epub.detectedEncoding.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.book_encoding_fallback_note, epub.detectedEncoding),
+                        modifier = Modifier.testTag("vnmt.epub.encodingNote"),
+                        style = VoxType.caption,
+                        color = c.primaryText,
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -415,6 +446,7 @@ private fun EpubBookCard(
 @Composable
 private fun EpubModeCard(
     mode: EpubOutputMode,
+    bookFormat: BookFormat,
     targetLang: String,
     suggestedFileName: String?,
     enabled: Boolean,
@@ -456,7 +488,7 @@ private fun EpubModeCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (targetLang.equals("my", ignoreCase = true)) {
+        if (bookFormat == BookFormat.EPUB && targetLang.equals("my", ignoreCase = true)) {
             Spacer(Modifier.height(4.dp))
             Text(
                 text = stringResource(R.string.epub_burmese_font_note),
@@ -811,7 +843,10 @@ private fun EpubActionsCard(
         Spacer(Modifier.height(10.dp))
         val isExporting = epub.phase == EpubPhase.EXPORTING
         VoxSecondaryButton(
-            text = stringResource(if (isExporting) R.string.epub_exporting else R.string.epub_export),
+            text = stringResource(
+                if (isExporting) R.string.book_exporting_format else R.string.book_export_format,
+                epub.bookFormat.badgeLabel,
+            ),
             tag = "vnmt.epub.export",
             modifier = Modifier.fillMaxWidth(),
             enabled = epub.canExport,

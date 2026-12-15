@@ -103,15 +103,15 @@
     <string name="licenses_intro">Software included in this app and the licenses it is used under. Tap an entry to read the license.</string>
     <string name="about_motto">Translation that stays with you.</string>
 
-    <string name="epub_nav" translatable="false">EPUB</string>
-    <string name="epub_title" tools:ignore="MissingTranslation">EPUB translation</string>
-    <string name="epub_open" tools:ignore="MissingTranslation">Open EPUB</string>
-    <string name="epub_open_another" tools:ignore="MissingTranslation">Open another EPUB</string>
+    <string name="epub_nav" translatable="false">Books</string>
+    <string name="epub_title" tools:ignore="MissingTranslation">Books &amp; files</string>
+    <string name="epub_open" tools:ignore="MissingTranslation">Open file</string>
+    <string name="epub_open_another" tools:ignore="MissingTranslation">Open another file</string>
     <string name="epub_clear" tools:ignore="MissingTranslation">Close book</string>
     <string name="epub_cancel" tools:ignore="MissingTranslation">Cancel</string>
-    <string name="epub_importing" tools:ignore="MissingTranslation">Validating EPUB\u2026 %1$d%%</string>
-    <string name="epub_empty_title" tools:ignore="MissingTranslation">Translate reflowable EPUBs offline</string>
-    <string name="epub_empty_subtitle" tools:ignore="MissingTranslation">Pick a DRM-free reflowable .epub file from your device. Your book stays in private app storage until you export it.</string>
+    <string name="epub_importing" tools:ignore="MissingTranslation">Importing file\u2026 %1$d%%</string>
+    <string name="epub_empty_title" tools:ignore="MissingTranslation">Translate EPUB, Markdown &amp; TXT offline</string>
+    <string name="epub_empty_subtitle" tools:ignore="MissingTranslation">Pick a DRM-free .epub, .md, or .txt file from your device. Your file stays in private app storage until you export it.</string>
     <string name="epub_book_summary" tools:ignore="MissingTranslation">%1$s \u00b7 %2$d chapters \u00b7 %3$d blocks</string>
     <string name="epub_mode_label" tools:ignore="MissingTranslation">Export mode</string>
     <string name="epub_mode_bilingual" tools:ignore="MissingTranslation">Bilingual</string>
@@ -230,5 +230,11 @@
     <string name="epub_glossary_exported" tools:ignore="MissingTranslation">Exported %1$d glossary term(s).</string>
     <string name="epub_glossary_import_failed" tools:ignore="MissingTranslation">Could not parse the selected glossary JSON file.</string>
     <string name="epub_glossary_io_error" tools:ignore="MissingTranslation">Could not read or write the glossary file.</string>
+    <string name="book_error_empty_file" tools:ignore="MissingTranslation">The selected file is empty or contains no translatable text.</string>
+    <string name="book_error_unreadable_encoding" tools:ignore="MissingTranslation">Could not detect the file\u2019s text encoding reliably. Save it as UTF-8 and try again.</string>
+    <string name="book_error_unsupported_format" tools:ignore="MissingTranslation">Unsupported file format. Please pick an .epub, .md, or .txt file.</string>
+    <string name="book_encoding_fallback_note" tools:ignore="MissingTranslation">Decoded using %1$s fallback encoding.</string>
+    <string name="book_export_format" tools:ignore="MissingTranslation">Export %1$s</string>
+    <string name="book_exporting_format" tools:ignore="MissingTranslation">Exporting %1$s\u2026</string>
 
 </resources>

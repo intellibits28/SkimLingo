@@ -1,6 +1,12 @@
 package ai.voxnexus.mt.demo.ui
 
 import ai.voxnexus.mt.demo.R
+import ai.voxnexus.mt.demo.book.BookExtractionResult
+import ai.voxnexus.mt.demo.book.BookFormat
+import ai.voxnexus.mt.demo.book.BookIntakeResult
+import ai.voxnexus.mt.demo.book.BookTranslationPipeline
+import ai.voxnexus.mt.demo.book.BookWorkspace
+import ai.voxnexus.mt.demo.book.LoadedBook
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.BlockStatus
 import ai.voxnexus.mt.demo.document.EpubOutputMode
@@ -8,7 +14,6 @@ import ai.voxnexus.mt.demo.document.LanguagePair as DocumentLanguagePair
 import ai.voxnexus.mt.demo.document.TranslationRecord
 import ai.voxnexus.mt.demo.epub.EpubExportOptions
 import ai.voxnexus.mt.demo.epub.EpubExportResult
-import ai.voxnexus.mt.demo.epub.EpubExtractionResult
 import ai.voxnexus.mt.demo.epub.EpubIntakeResult
 import ai.voxnexus.mt.demo.epub.EpubTranslationPipeline
 import ai.voxnexus.mt.demo.epub.EpubValidationErrorCode
@@ -76,6 +81,10 @@ class EpubSessionController(
     persistenceStore: EpubPersistenceStore = NoOpEpubPersistenceStore,
     private val serviceHost: BookTranslationServiceHost = NoOpBookTranslationServiceHost,
     private val providerFactory: (() -> TranslationProvider?)? = null,
+    private val bookPipeline: BookTranslationPipeline = BookTranslationPipeline(pipeline),
+    private val bookWorkspaceCleaner: (BookWorkspace) -> Unit = { ws ->
+        if (ws.epubWorkspace != null) workspaceCleaner(ws.epubWorkspace) else ws.workspaceDir.deleteRecursively()
+    },
 ) {
     private val _state = MutableStateFlow(applyDeviceAndEta(EpubUiState()))
     val state: StateFlow<EpubUiState> = _state.asStateFlow()
@@ -90,7 +99,7 @@ class EpubSessionController(
     private val persistence = EpubPersistenceCoordinator(persistenceStore)
     private val etaEstimator = EpubEtaEstimator()
 
-    private var currentBook: LoadedEpubBook? = null
+    private var currentBook: LoadedBook? = null
     private var activeJob: Job? = null
     private var activeCancelFlag: AtomicBoolean? = null
     private var activeStopSignal: MutableStateFlow<Boolean>? = null
@@ -111,6 +120,17 @@ class EpubSessionController(
     fun importBook(
         runIntake: suspend (onProgress: (Float) -> Unit, isCancelled: () -> Boolean) -> EpubIntakeResult,
     ) {
+        importAnyBook { onProgress, isCancelled ->
+            when (val res = runIntake(onProgress, isCancelled)) {
+                is EpubIntakeResult.Valid -> BookIntakeResult.Valid(BookWorkspace.fromEpub(res.workspace))
+                is EpubIntakeResult.Rejected -> BookIntakeResult.Rejected(res.issue)
+            }
+        }
+    }
+
+    fun importAnyBook(
+        runIntake: suspend (onProgress: (Float) -> Unit, isCancelled: () -> Boolean) -> BookIntakeResult,
+    ) {
         if (_state.value.busy) return
         val previousWorkspace = currentBook?.workspace
         currentBook = null
@@ -121,7 +141,7 @@ class EpubSessionController(
             currentJobId = null
             segmentAttempts.clear()
         }
-        previousWorkspace?.let { runCatching { workspaceCleaner(it) } }
+        previousWorkspace?.let { runCatching { bookWorkspaceCleaner(it) } }
 
         val cancelFlag = AtomicBoolean(false)
         activeCancelFlag = cancelFlag
@@ -146,7 +166,7 @@ class EpubSessionController(
                 }
 
                 when (intake) {
-                    is EpubIntakeResult.Rejected -> {
+                    is BookIntakeResult.Rejected -> {
                         _state.value = EpubUiState(
                             phase = EpubPhase.EMPTY,
                             outputMode = mode,
@@ -154,13 +174,16 @@ class EpubSessionController(
                             error = Messages.epub(intake.issue),
                         )
                     }
-                    is EpubIntakeResult.Valid -> {
+                    is BookIntakeResult.Valid -> {
                         val extraction = withContext(ioDispatcher) {
-                            pipeline.extractLoadedBook(intake.workspace) { cancelFlag.get() }
+                            bookPipeline.extractLoadedBook(
+                                workspace = intake.workspace,
+                                decodedText = intake.decodedText,
+                            ) { cancelFlag.get() }
                         }
                         when (extraction) {
-                            is EpubExtractionResult.Failure -> {
-                                runCatching { workspaceCleaner(intake.workspace) }
+                            is BookExtractionResult.Failure -> {
+                                runCatching { bookWorkspaceCleaner(intake.workspace) }
                                 _state.value = EpubUiState(
                                     phase = EpubPhase.EMPTY,
                                     outputMode = mode,
@@ -168,18 +191,14 @@ class EpubSessionController(
                                     error = Messages.epub(extraction.issue),
                                 )
                             }
-                            is EpubExtractionResult.Success -> {
-                                val loaded = LoadedEpubBook(
-                                    workspace = intake.workspace,
-                                    document = extraction.document,
-                                    reconstruction = extraction.reconstruction,
-                                )
+                            is BookExtractionResult.Success -> {
+                                val loaded = extraction.book
                                 currentBook = loaded
                                 val uiPair = pairProvider()
                                 val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
                                 val (glossary, rehydrated) = withContext(ioDispatcher) {
                                     val entries = persistence.loadGlossaryEntries(docPair)
-                                    val state = persistence.rehydrateBook(
+                                    val state = persistence.rehydrateLoadedBook(
                                         book = loaded,
                                         pair = docPair,
                                         mode = mode,
@@ -193,35 +212,34 @@ class EpubSessionController(
                                 val candidates = computeGlossaryCandidates(loaded, docPair, glossary)
                                 val savedSelection = rehydrated.job?.selectedChapters?.toSet().orEmpty()
                                 val countsByChapter = HashMap<String, Int>()
-                                for (block in extraction.document.blocks) {
-                                    val chapterPath = extraction.reconstruction.blocksById[block.id]?.chapterPath
-                                        ?: block.structure.parentKey
-                                    if (chapterPath != null) {
+                                for (block in loaded.document.blocks) {
+                                    val chapterPath = loaded.chapterPathFor(block)
+                                    if (chapterPath.isNotEmpty()) {
                                         countsByChapter[chapterPath] = (countsByChapter[chapterPath] ?: 0) + 1
                                     }
                                 }
                                 val hasValidSavedSelection = savedSelection.isNotEmpty() &&
-                                    extraction.reconstruction.spineChapters.any { ch ->
-                                        (countsByChapter[ch.resolvedPath] ?: 0) > 0 && ch.resolvedPath in savedSelection
+                                    loaded.chapters.any { ch ->
+                                        (countsByChapter[ch.key] ?: 0) > 0 && ch.key in savedSelection
                                     }
-                                val chapterItems = extraction.reconstruction.spineChapters.map { ch ->
-                                    val count = countsByChapter[ch.resolvedPath] ?: 0
+                                val chapterItems = loaded.chapters.map { ch ->
+                                    val count = countsByChapter[ch.key] ?: 0
                                     EpubChapterUiItem(
-                                        path = ch.resolvedPath,
+                                        path = ch.key,
                                         index = ch.index,
                                         title = ch.label?.takeIf { it.isNotBlank() } ?: "",
                                         blockCount = count,
                                         completedBlocks = 0,
                                         selected = if (hasValidSavedSelection) {
-                                            count > 0 && ch.resolvedPath in savedSelection
+                                            count > 0 && ch.key in savedSelection
                                         } else {
                                             count > 0
                                         },
                                     )
                                 }
-                                val resolvedTitle = extraction.document.metadata?.title
+                                val resolvedTitle = loaded.document.metadata?.title
                                     ?.takeIf { it.isNotBlank() }
-                                    ?: intake.workspace.displayName
+                                    ?: loaded.workspace.displayName
                                 val initialPhase = if (
                                     rehydrated.reusableRecords.isNotEmpty() ||
                                     rehydrated.flaggedRecords.isNotEmpty()
@@ -233,13 +251,16 @@ class EpubSessionController(
                                 _state.value = recomputeProgress(
                                     EpubUiState(
                                         phase = initialPhase,
-                                        displayName = intake.workspace.displayName,
+                                        displayName = loaded.workspace.displayName,
+                                        bookFormat = loaded.workspace.format,
+                                        detectedEncoding = loaded.workspace.detectedEncoding,
+                                        encodingFallbackUsed = loaded.workspace.encodingFallbackUsed,
                                         bookTitle = resolvedTitle,
-                                        author = extraction.document.metadata?.author,
-                                        declaredLanguage = extraction.document.metadata?.declaredLanguage,
+                                        author = loaded.document.metadata?.author,
+                                        declaredLanguage = loaded.document.metadata?.declaredLanguage,
                                         outputMode = mode,
                                         chapters = chapterItems,
-                                        totalBlocks = extraction.document.blocks.size,
+                                        totalBlocks = loaded.document.blocks.size,
                                         failedBlocks = rehydrated.failedCount,
                                         restoredBlocksCount = rehydrated.reusableRecords.size +
                                             rehydrated.flaggedRecords.size,
@@ -260,7 +281,7 @@ class EpubSessionController(
                     phase = EpubPhase.EMPTY,
                     outputMode = mode,
                     glossaryEntries = preservedGlossary,
-                    error = Messages.epub(EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "EPUB intake failed")),
+                    error = Messages.epub(EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "Book intake failed")),
                 )
             } finally {
                 if (activeCancelFlag === cancelFlag) activeCancelFlag = null
@@ -282,7 +303,7 @@ class EpubSessionController(
         scope.launch(defaultDispatcher) {
             val (glossary, rehydrated) = withContext(ioDispatcher) {
                 val entries = persistence.loadGlossaryEntries(docPair)
-                val state = persistence.rehydrateBook(
+                val state = persistence.rehydrateLoadedBook(
                     book = book,
                     pair = docPair,
                     mode = mode,
@@ -478,7 +499,7 @@ class EpubSessionController(
             mutate()
             val entries = persistence.loadGlossaryEntries(docPair)
             val state = if (book != null) {
-                persistence.rehydrateBook(
+                persistence.rehydrateLoadedBook(
                     book = book,
                     pair = docPair,
                     mode = mode,
@@ -638,7 +659,7 @@ class EpubSessionController(
             try {
                 val (glossarySnapshot, rehydrated) = withContext(ioDispatcher) {
                     val entries = persistence.loadGlossaryEntries(docPair)
-                    val state = persistence.rehydrateBook(
+                    val state = persistence.rehydrateLoadedBook(
                         book = book,
                         pair = docPair,
                         mode = outputMode,
@@ -715,9 +736,8 @@ class EpubSessionController(
                 serviceHost.onTranslationStarted(notificationSnapshot(startedUiState))
 
                 val blocksToTranslateCount = book.document.blocks.count { block ->
-                    val chapterPath = book.reconstruction.blocksById[block.id]?.chapterPath
-                        ?: block.structure.parentKey
-                    chapterPath != null &&
+                    val chapterPath = book.chapterPathFor(block)
+                    chapterPath.isNotEmpty() &&
                         chapterPath in selectedChapters &&
                         block.id !in existingSnapshot
                 }
@@ -733,7 +753,7 @@ class EpubSessionController(
                         segmentStates.values.count { it.status == SegmentStatus.FLAGGED }
                     }
                     withContext(NonCancellable + ioDispatcher) {
-                        persistence.saveJobProgress(
+                        persistence.saveLoadedJobProgress(
                             jobId = rehydrated.jobId,
                             book = book,
                             pair = docPair,
@@ -784,7 +804,7 @@ class EpubSessionController(
 
                 var processedInRun = 0
                 var blockStartMs = clockMs()
-                val result = pipeline.translateBook(
+                val result = bookPipeline.translateBook(
                     book = book,
                     translator = docTranslator,
                     pair = docPair,
@@ -821,7 +841,7 @@ class EpubSessionController(
                             null
                         }
                         val savedSegment = withContext(NonCancellable + ioDispatcher) {
-                            persistence.persistBlockOutcome(
+                            persistence.persistLoadedBlockOutcome(
                                 jobId = rehydrated.jobId,
                                 book = book,
                                 record = record,
@@ -919,7 +939,7 @@ class EpubSessionController(
                         segmentStates.values.count { it.status == SegmentStatus.FLAGGED }
                     }
                     withContext(NonCancellable + ioDispatcher) {
-                        persistence.saveJobProgress(
+                        persistence.saveLoadedJobProgress(
                             jobId = jobId,
                             book = book,
                             pair = docPair,
@@ -960,7 +980,7 @@ class EpubSessionController(
                         segmentStates.values.count { it.status == SegmentStatus.FLAGGED }
                     }
                     withContext(NonCancellable + ioDispatcher) {
-                        persistence.saveJobProgress(
+                        persistence.saveLoadedJobProgress(
                             jobId = jobId,
                             book = book,
                             pair = docPair,
@@ -1004,6 +1024,24 @@ class EpubSessionController(
         exportedDisplayName: String = suggestedExportFileName(),
         runExport: suspend (
             book: LoadedEpubBook,
+            records: Collection<TranslationRecord>,
+            options: EpubExportOptions,
+            isCancelled: () -> Boolean,
+        ) -> EpubExportResult,
+    ) {
+        exportAnyBook(exportedDisplayName) { book, records, options, isCancelled ->
+            val epubBook = book.asEpubOrNull()
+                ?: return@exportAnyBook EpubExportResult.Failure(
+                    EpubValidationIssue(EpubValidationErrorCode.UNSUPPORTED_FORMAT, "Expected EPUB book"),
+                )
+            runExport(epubBook, records, options, isCancelled)
+        }
+    }
+
+    fun exportAnyBook(
+        exportedDisplayName: String = suggestedExportFileName(),
+        runExport: suspend (
+            book: LoadedBook,
             records: Collection<TranslationRecord>,
             options: EpubExportOptions,
             isCancelled: () -> Boolean,
@@ -1125,7 +1163,7 @@ class EpubSessionController(
             segmentAttempts.clear()
         }
         etaEstimator.reset()
-        workspace?.let { runCatching { workspaceCleaner(it) } }
+        workspace?.let { runCatching { bookWorkspaceCleaner(it) } }
         val mode = _state.value.outputMode
         val preservedGlossary = _state.value.glossaryEntries
         _state.value = applyDeviceAndEta(
@@ -1135,11 +1173,13 @@ class EpubSessionController(
 
     fun suggestedExportFileName(): String {
         val current = _state.value
-        val name = current.displayName ?: currentBook?.workspace?.displayName ?: "book.epub"
-        return pipeline.suggestedExportFileName(
+        val format = currentBook?.workspace?.format ?: current.bookFormat
+        val name = current.displayName ?: currentBook?.workspace?.displayName ?: "book.${format.extension}"
+        return bookPipeline.suggestedExportFileName(
             displayName = name,
             mode = current.outputMode,
             targetLanguageTag = pairProvider().target,
+            format = format,
         )
     }
 
@@ -1157,7 +1197,7 @@ class EpubSessionController(
             val glossarySnapshot = withContext(ioDispatcher) { persistence.loadGlossaryEntries(docPair) }
             val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters, glossarySnapshot)
             val savedSegment = withContext(NonCancellable + ioDispatcher) {
-                persistence.markSegmentEdited(
+                persistence.markLoadedSegmentEdited(
                     jobId = jobId,
                     book = book,
                     blockId = blockId,
@@ -1212,7 +1252,7 @@ class EpubSessionController(
             val glossarySnapshot = withContext(ioDispatcher) { persistence.loadGlossaryEntries(docPair) }
             val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters, glossarySnapshot)
             val savedSegment = withContext(NonCancellable + ioDispatcher) {
-                persistence.markSegmentAccepted(
+                persistence.markLoadedSegmentAccepted(
                     jobId = jobId,
                     book = book,
                     blockId = blockId,
@@ -1317,7 +1357,7 @@ class EpubSessionController(
             val glossarySnapshot = withContext(ioDispatcher) { persistence.loadGlossaryEntries(docPair) }
             val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters, glossarySnapshot)
             val savedSegment = withContext(NonCancellable + ioDispatcher) {
-                persistence.markSegmentKeepOriginal(
+                persistence.markLoadedSegmentKeepOriginal(
                     jobId = jobId,
                     book = book,
                     blockId = blockId,
@@ -1370,7 +1410,7 @@ class EpubSessionController(
                 val glossaryKeepTerms = glossarySnapshot.mapNotNull {
                     it.targetTerm.trim().takeIf(String::isNotEmpty)
                 }.toSet()
-                val result = pipeline.translateSingleBlock(
+                val result = bookPipeline.translateSingleBlock(
                     book = book,
                     blockId = blockId,
                     translator = docTranslator,
@@ -1405,7 +1445,7 @@ class EpubSessionController(
                         null
                     }
                     val savedSegment = withContext(NonCancellable + ioDispatcher) {
-                        persistence.persistBlockOutcome(
+                        persistence.persistLoadedBlockOutcome(
                             jobId = jobId,
                             book = book,
                             record = record,
@@ -1450,7 +1490,7 @@ class EpubSessionController(
     }
 
     private suspend fun ensureActiveJobId(
-        book: LoadedEpubBook,
+        book: LoadedBook,
         docPair: DocumentLanguagePair,
         mode: EpubOutputMode,
         selectedChapters: Collection<String>,
@@ -1462,7 +1502,7 @@ class EpubSessionController(
             }
         }
         val rehydrated = withContext(ioDispatcher) {
-            persistence.rehydrateBook(
+            persistence.rehydrateLoadedBook(
                 book = book,
                 pair = docPair,
                 mode = mode,
@@ -1492,7 +1532,7 @@ class EpubSessionController(
 
     private suspend fun saveReviewJobSnapshot(
         jobId: String,
-        book: LoadedEpubBook,
+        book: LoadedBook,
         docPair: DocumentLanguagePair,
         mode: EpubOutputMode,
         selectedChapters: Collection<String>,
@@ -1510,7 +1550,7 @@ class EpubSessionController(
             else -> BookJobStatus.READY
         }
         withContext(NonCancellable + ioDispatcher) {
-            persistence.saveJobProgress(
+            persistence.saveLoadedJobProgress(
                 jobId = jobId,
                 book = book,
                 pair = docPair,
@@ -1662,7 +1702,7 @@ class EpubSessionController(
 
     private fun notificationSnapshot(ui: EpubUiState): BookTranslationNotificationState =
         BookTranslationNotificationState(
-            bookTitle = ui.bookTitle?.takeIf { it.isNotBlank() } ?: ui.displayName ?: "EPUB",
+            bookTitle = ui.bookTitle?.takeIf { it.isNotBlank() } ?: ui.displayName ?: ui.bookFormat.badgeLabel,
             chapterTitle = ui.activeChapterTitle,
             completedBlocks = ui.completedBlocks,
             totalBlocks = ui.selectedTotalBlocks,
@@ -1677,23 +1717,23 @@ class EpubSessionController(
         )
 
     private fun findActiveChapterTitle(
-        book: LoadedEpubBook,
+        book: LoadedBook,
         selectedChapters: Set<String>,
         existingSnapshot: Map<BlockId, TranslationRecord>,
     ): String? {
         val nextPending = book.document.blocks.firstOrNull { block ->
-            val chapterPath = book.reconstruction.blocksById[block.id]?.chapterPath
-                ?: block.structure.parentKey
-            chapterPath != null && chapterPath in selectedChapters && block.id !in existingSnapshot
-        } ?: return book.reconstruction.spineChapters.firstOrNull { it.resolvedPath in selectedChapters }?.let { ch ->
+            val chapterPath = book.chapterPathFor(block)
+            chapterPath.isNotEmpty() && chapterPath in selectedChapters && block.id !in existingSnapshot
+        } ?: return book.chapters.firstOrNull { it.key in selectedChapters }?.let { ch ->
             ch.label?.takeIf { it.isNotBlank() } ?: "Chapter ${ch.index + 1}"
         }
         return chapterLabelForBlock(book, nextPending.id)
     }
 
-    private fun chapterLabelForBlock(book: LoadedEpubBook, blockId: BlockId): String? {
-        val chapterPath = book.reconstruction.blocksById[blockId]?.chapterPath ?: return null
-        val chapter = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }
+    private fun chapterLabelForBlock(book: LoadedBook, blockId: BlockId): String? {
+        val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
+        val chapterPath = book.chapterPathFor(block)
+        val chapter = book.chapters.firstOrNull { it.key == chapterPath }
             ?: return null
         return chapter.label?.takeIf { it.isNotBlank() } ?: "Chapter ${chapter.index + 1}"
     }
@@ -1745,10 +1785,14 @@ class EpubSessionController(
         val rawFlagCounts = HashMap<QaFlagReason, Int>()
         val reviewItems = mutableListOf<EpubReviewItem>()
 
+        val blocksById = book.document.blocks.associateBy { it.id }
+
         synchronized(recordsLock) {
             for (record in records.values) {
                 if (record.status != BlockStatus.COMPLETED || record.translatedText.isNullOrBlank()) continue
-                val chapterPath = book.reconstruction.blocksById[record.blockId]?.chapterPath ?: continue
+                val block = blocksById[record.blockId] ?: continue
+                val chapterPath = book.chapterPathFor(block)
+                if (chapterPath.isEmpty()) continue
                 completedByChapter[chapterPath] = (completedByChapter[chapterPath] ?: 0) + 1
                 if (chapterPath in selectedPaths) {
                     totalCompletedSelected++
@@ -1884,7 +1928,7 @@ class EpubSessionController(
     }
 
     private fun computeGlossaryCandidates(
-        book: LoadedEpubBook,
+        book: LoadedBook,
         pair: DocumentLanguagePair,
         glossary: List<GlossaryEntry>,
     ): List<GlossaryCandidate> {
@@ -1899,11 +1943,13 @@ class EpubSessionController(
 
     private fun computeSuggestedExportFileName(current: EpubUiState): String? {
         if (!current.hasBook) return null
-        val name = current.displayName ?: currentBook?.workspace?.displayName ?: "book.epub"
-        return pipeline.suggestedExportFileName(
+        val format = currentBook?.workspace?.format ?: current.bookFormat
+        val name = current.displayName ?: currentBook?.workspace?.displayName ?: "book.${format.extension}"
+        return bookPipeline.suggestedExportFileName(
             displayName = name,
             mode = current.outputMode,
             targetLanguageTag = pairProvider().target,
+            format = format,
         )
     }
 }

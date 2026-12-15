@@ -1,5 +1,6 @@
 package ai.voxnexus.mt.demo.persistence
 
+import ai.voxnexus.mt.demo.book.LoadedBook
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.BlockStatus
 import ai.voxnexus.mt.demo.document.ContentBlock
@@ -58,6 +59,22 @@ class EpubPersistenceCoordinator(
         selectedChapterPaths: Set<String>?,
         nowMs: Long,
         glossaryEntries: List<GlossaryEntry> = emptyList(),
+    ): RehydratedBookState = rehydrateLoadedBook(
+        book = LoadedBook.fromEpub(book),
+        pair = pair,
+        mode = mode,
+        selectedChapterPaths = selectedChapterPaths,
+        nowMs = nowMs,
+        glossaryEntries = glossaryEntries,
+    )
+
+    suspend fun rehydrateLoadedBook(
+        book: LoadedBook,
+        pair: LanguagePair,
+        mode: EpubOutputMode,
+        selectedChapterPaths: Set<String>?,
+        nowMs: Long,
+        glossaryEntries: List<GlossaryEntry> = emptyList(),
     ): RehydratedBookState {
         val jobId = TranslationCacheKeys.jobId(
             bookSha256 = book.workspace.sourceSha256,
@@ -66,7 +83,7 @@ class EpubPersistenceCoordinator(
         )
         val existingJob = store.loadJob(jobId)
         val existingSegmentsByBlock = store.loadSegments(jobId).associateBy { it.blockId }
-        val chapterIndexByPath = book.reconstruction.spineChapters.associate { it.resolvedPath to it.index }
+        val chapterIndexByPath = book.chapters.associate { it.key to it.index }
 
         val reusableRecords = LinkedHashMap<BlockId, TranslationRecord>()
         val flaggedRecords = LinkedHashMap<BlockId, TranslationRecord>()
@@ -78,7 +95,7 @@ class EpubPersistenceCoordinator(
         var flaggedCount = 0
 
         for (block in book.document.blocks) {
-            val chapterPath = chapterPathFor(book, block)
+            val chapterPath = book.chapterPathFor(block)
             val spineIndex = chapterIndexByPath[chapterPath] ?: -1
             val cacheHash = cacheSourceHashFor(block, glossaryEntries)
             val existing = existingSegmentsByBlock[block.id]
@@ -270,10 +287,28 @@ class EpubPersistenceCoordinator(
         qaFlags: String? = null,
         nowMs: Long,
         glossaryEntries: List<GlossaryEntry> = emptyList(),
+    ): SegmentStateRecord? = persistLoadedBlockOutcome(
+        jobId = jobId,
+        book = LoadedBook.fromEpub(book),
+        record = record,
+        previousAttempts = previousAttempts,
+        qaFlags = qaFlags,
+        nowMs = nowMs,
+        glossaryEntries = glossaryEntries,
+    )
+
+    suspend fun persistLoadedBlockOutcome(
+        jobId: String,
+        book: LoadedBook,
+        record: TranslationRecord,
+        previousAttempts: Int,
+        qaFlags: String? = null,
+        nowMs: Long,
+        glossaryEntries: List<GlossaryEntry> = emptyList(),
     ): SegmentStateRecord? {
         val block = book.document.blocks.firstOrNull { it.id == record.blockId } ?: return null
-        val chapterPath = chapterPathFor(book, block)
-        val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
+        val chapterPath = book.chapterPathFor(block)
+        val spineIndex = book.chapters.firstOrNull { it.key == chapterPath }?.index ?: -1
         val cleanQaFlags = qaFlags?.trim()?.takeIf { it.isNotEmpty() }
         val nextStatus = when (record.status) {
             BlockStatus.COMPLETED -> if (cleanQaFlags != null) SegmentStatus.FLAGGED else SegmentStatus.DONE
@@ -331,10 +366,28 @@ class EpubPersistenceCoordinator(
         editedTranslation: String,
         nowMs: Long,
         glossaryEntries: List<GlossaryEntry> = emptyList(),
+    ): SegmentStateRecord? = markLoadedSegmentEdited(
+        jobId = jobId,
+        book = LoadedBook.fromEpub(book),
+        blockId = blockId,
+        pair = pair,
+        editedTranslation = editedTranslation,
+        nowMs = nowMs,
+        glossaryEntries = glossaryEntries,
+    )
+
+    suspend fun markLoadedSegmentEdited(
+        jobId: String,
+        book: LoadedBook,
+        blockId: BlockId,
+        pair: LanguagePair,
+        editedTranslation: String,
+        nowMs: Long,
+        glossaryEntries: List<GlossaryEntry> = emptyList(),
     ): SegmentStateRecord? {
         val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
-        val chapterPath = chapterPathFor(book, block)
-        val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
+        val chapterPath = book.chapterPathFor(block)
+        val spineIndex = book.chapters.firstOrNull { it.key == chapterPath }?.index ?: -1
         val cacheHash = cacheSourceHashFor(block, glossaryEntries)
         val segmentId = TranslationCacheKeys.segmentId(jobId, blockId)
         val existingAttempts = store.loadSegments(jobId).firstOrNull { it.blockId == blockId }?.attempts ?: 0
@@ -391,10 +444,28 @@ class EpubPersistenceCoordinator(
         acceptedTranslation: String,
         nowMs: Long,
         glossaryEntries: List<GlossaryEntry> = emptyList(),
+    ): SegmentStateRecord? = markLoadedSegmentAccepted(
+        jobId = jobId,
+        book = LoadedBook.fromEpub(book),
+        blockId = blockId,
+        pair = pair,
+        acceptedTranslation = acceptedTranslation,
+        nowMs = nowMs,
+        glossaryEntries = glossaryEntries,
+    )
+
+    suspend fun markLoadedSegmentAccepted(
+        jobId: String,
+        book: LoadedBook,
+        blockId: BlockId,
+        pair: LanguagePair,
+        acceptedTranslation: String,
+        nowMs: Long,
+        glossaryEntries: List<GlossaryEntry> = emptyList(),
     ): SegmentStateRecord? {
         val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
-        val chapterPath = chapterPathFor(book, block)
-        val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
+        val chapterPath = book.chapterPathFor(block)
+        val spineIndex = book.chapters.firstOrNull { it.key == chapterPath }?.index ?: -1
         val cacheHash = cacheSourceHashFor(block, glossaryEntries)
         val segmentId = TranslationCacheKeys.segmentId(jobId, blockId)
         val existingAttempts = store.loadSegments(jobId).firstOrNull { it.blockId == blockId }?.attempts ?: 0
@@ -488,10 +559,24 @@ class EpubPersistenceCoordinator(
         blockId: BlockId,
         nowMs: Long,
         glossaryEntries: List<GlossaryEntry> = emptyList(),
+    ): SegmentStateRecord? = markLoadedSegmentKeepOriginal(
+        jobId = jobId,
+        book = LoadedBook.fromEpub(book),
+        blockId = blockId,
+        nowMs = nowMs,
+        glossaryEntries = glossaryEntries,
+    )
+
+    suspend fun markLoadedSegmentKeepOriginal(
+        jobId: String,
+        book: LoadedBook,
+        blockId: BlockId,
+        nowMs: Long,
+        glossaryEntries: List<GlossaryEntry> = emptyList(),
     ): SegmentStateRecord? {
         val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
-        val chapterPath = chapterPathFor(book, block)
-        val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
+        val chapterPath = book.chapterPathFor(block)
+        val spineIndex = book.chapters.firstOrNull { it.key == chapterPath }?.index ?: -1
         val cacheHash = cacheSourceHashFor(block, glossaryEntries)
         val segmentId = TranslationCacheKeys.segmentId(jobId, blockId)
         val existingAttempts = store.loadSegments(jobId).firstOrNull { it.blockId == blockId }?.attempts ?: 0
@@ -527,6 +612,32 @@ class EpubPersistenceCoordinator(
         status: BookJobStatus,
         nowMs: Long,
     ) {
+        saveLoadedJobProgress(
+            jobId = jobId,
+            book = LoadedBook.fromEpub(book),
+            pair = pair,
+            mode = mode,
+            selectedChapters = selectedChapters,
+            completedBlocks = completedBlocks,
+            failedBlocks = failedBlocks,
+            flaggedBlocks = flaggedBlocks,
+            status = status,
+            nowMs = nowMs,
+        )
+    }
+
+    suspend fun saveLoadedJobProgress(
+        jobId: String,
+        book: LoadedBook,
+        pair: LanguagePair,
+        mode: EpubOutputMode,
+        selectedChapters: Collection<String>,
+        completedBlocks: Int,
+        failedBlocks: Int,
+        flaggedBlocks: Int,
+        status: BookJobStatus,
+        nowMs: Long,
+    ) {
         val existing = store.loadJob(jobId)
         val record = BookJobRecord(
             jobId = jobId,
@@ -547,11 +658,6 @@ class EpubPersistenceCoordinator(
         )
         store.upsertJob(record)
     }
-
-    private fun chapterPathFor(book: LoadedEpubBook, block: ContentBlock): String =
-        book.reconstruction.blocksById[block.id]?.chapterPath
-            ?: block.structure.parentKey
-            ?: ""
 
     private fun isPlaceholderValid(
         block: ContentBlock,

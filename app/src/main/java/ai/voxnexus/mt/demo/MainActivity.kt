@@ -1,5 +1,6 @@
 package ai.voxnexus.mt.demo
 
+import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.service.BookTranslationService
 import ai.voxnexus.mt.demo.ui.LanguagePair
@@ -133,7 +134,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         val openEpub = {
-            epubOpener.launch(arrayOf("application/epub+zip", "application/octet-stream", "*/*"))
+            epubOpener.launch(
+                arrayOf(
+                    "application/epub+zip",
+                    "text/markdown",
+                    "text/x-markdown",
+                    "text/plain",
+                    "application/octet-stream",
+                    "*/*",
+                ),
+            )
         }
 
         val epubCreator = rememberLauncherForActivityResult(
@@ -143,8 +153,27 @@ class MainActivity : ComponentActivity() {
                 vm.exportEpub(uri)
             }
         }
+        val markdownCreator = rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("text/markdown"),
+        ) { uri ->
+            if (uri != null) {
+                vm.exportEpub(uri)
+            }
+        }
+        val textCreator = rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("text/plain"),
+        ) { uri ->
+            if (uri != null) {
+                vm.exportEpub(uri)
+            }
+        }
         val exportEpub = {
-            epubCreator.launch(vm.suggestedEpubExportFileName())
+            val fileName = vm.suggestedEpubExportFileName()
+            when (vm.suggestedEpubExportFormat()) {
+                BookFormat.EPUB -> epubCreator.launch(fileName)
+                BookFormat.MARKDOWN -> markdownCreator.launch(fileName)
+                BookFormat.TEXT -> textCreator.launch(fileName)
+            }
         }
         val glossaryOpener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {

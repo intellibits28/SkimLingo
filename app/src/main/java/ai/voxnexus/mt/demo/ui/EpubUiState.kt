@@ -1,5 +1,6 @@
 package ai.voxnexus.mt.demo.ui
 
+import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.epub.EpubExportStats
@@ -52,6 +53,9 @@ data class EpubUiState(
     val phase: EpubPhase = EpubPhase.EMPTY,
     val importProgress: Float = 0f,
     val displayName: String? = null,
+    val bookFormat: BookFormat = BookFormat.EPUB,
+    val detectedEncoding: String? = null,
+    val encodingFallbackUsed: Boolean = false,
     val bookTitle: String? = null,
     val author: String? = null,
     val declaredLanguage: String? = null,

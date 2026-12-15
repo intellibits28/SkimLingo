@@ -1,11 +1,11 @@
 package ai.voxnexus.mt.demo.ui
 
+import ai.voxnexus.mt.demo.book.AndroidBookExporter
+import ai.voxnexus.mt.demo.book.AndroidBookIntake
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.engine.EngineRepository
 import ai.voxnexus.mt.demo.engine.ModelState
-import ai.voxnexus.mt.demo.epub.AndroidEpubExporter
-import ai.voxnexus.mt.demo.epub.AndroidEpubIntake
 import ai.voxnexus.mt.demo.glossary.GlossaryJsonCodec
 import ai.voxnexus.mt.demo.persistence.EpubPersistenceStore
 import ai.voxnexus.mt.demo.persistence.RoomEpubPersistenceStore
@@ -36,8 +36,8 @@ class EpubSessionRuntime(
     private val engine: EngineRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val epubIntake = AndroidEpubIntake(app)
-    private val epubExporter = AndroidEpubExporter(app)
+    private val bookIntake = AndroidBookIntake(app)
+    private val bookExporter = AndroidBookExporter(app)
     private val deviceHealthMonitor = AndroidDeviceHealthMonitor(app)
     private val persistenceStore: EpubPersistenceStore = RoomEpubPersistenceStore(
         SkimLingoDatabase.getInstance(app),
@@ -55,11 +55,12 @@ class EpubSessionRuntime(
             val ready = engine.state.value as? ModelState.Ready ?: return@EpubSessionController null
             SequentialDocumentTranslator(ready.provider)
         },
-        workspaceCleaner = { epubIntake.deleteWorkspace(it) },
+        workspaceCleaner = { it.workspaceDir.deleteRecursively() },
         deviceMonitor = deviceHealthMonitor,
         persistenceStore = persistenceStore,
         serviceHost = serviceHost,
         providerFactory = { (engine.state.value as? ModelState.Ready)?.provider },
+        bookWorkspaceCleaner = { bookIntake.deleteWorkspace(it) },
     )
 
     val state: StateFlow<EpubUiState> = controller.state
@@ -92,8 +93,8 @@ class EpubSessionRuntime(
         if (state.value.busy) return
         val cancelFlag = AtomicBoolean(false)
         epubIoCancel = cancelFlag
-        controller.importBook { onProgress, _ ->
-            epubIntake.importUri(uri, onProgress, cancelFlag)
+        controller.importAnyBook { onProgress, _ ->
+            bookIntake.importUri(uri, onProgress, cancelFlag)
         }
     }
 
@@ -101,11 +102,9 @@ class EpubSessionRuntime(
         if (!state.value.canExport) return
         val cancelFlag = AtomicBoolean(false)
         epubIoCancel = cancelFlag
-        controller.exportBook { book, records, options, _ ->
-            epubExporter.exportToUri(
-                workspace = book.workspace,
-                document = book.document,
-                reconstruction = book.reconstruction,
+        controller.exportAnyBook { book, records, options, _ ->
+            bookExporter.exportToUri(
+                book = book,
                 records = records,
                 destinationUri = destinationUri,
                 options = options,

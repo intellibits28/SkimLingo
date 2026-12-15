@@ -1,6 +1,7 @@
 package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
+import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.engine.EngineInfo
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.engine.NativeResult
@@ -284,5 +285,38 @@ class BookUiScreenTest {
             listOf("import", "export", "save:null:Victor:Victor-tr:false", "delete:g1"),
             glossaryCalls,
         )
+    }
+
+    @Test
+    fun markdownAndTxtShowFormatBadgeFallbackEncodingAndFormatExportLabel() {
+        val txtFallback = EpubUiState(
+            phase = EpubPhase.TRANSLATED,
+            displayName = "article.txt",
+            bookFormat = BookFormat.TEXT,
+            detectedEncoding = "windows-1252",
+            encodingFallbackUsed = true,
+            bookTitle = "article",
+            chapters = listOf(
+                EpubChapterUiItem("txt:ch:0", 0, "article", blockCount = 3, completedBlocks = 3, selected = true),
+            ),
+            totalBlocks = 3,
+            completedBlocks = 3,
+            selectedTotalBlocks = 3,
+            suggestedExportFileName = "article_my_bilingual.txt",
+        )
+        render(txtFallback)
+        compose.onNodeWithTag("vnmt.epub.formatBadge").assertTextContains("TXT")
+        compose.onNodeWithTag("vnmt.epub.bookSummary").assertTextContains("1 chapters", substring = true)
+        compose.onNodeWithTag("vnmt.epub.encodingNote").assertTextContains("windows-1252", substring = true)
+        compose.onNodeWithTag("vnmt.epub.burmeseFontNote").assertDoesNotExist()
+        compose.onNodeWithTag("vnmt.epub.export").performScrollTo().assertTextContains("Export TXT")
+
+        val mdRejected = EpubUiState(
+            phase = EpubPhase.EMPTY,
+            error = UiText(R.string.book_error_unreadable_encoding),
+        )
+        render(mdRejected)
+        compose.onNodeWithTag("vnmt.epub.error").performScrollTo()
+            .assertTextContains("text encoding", substring = true)
     }
 }

@@ -2,6 +2,7 @@ package ai.voxnexus.mt.demo.ui
 
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.VnmtApp
+import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.document.LanguagePair as DocumentLanguagePair
@@ -220,6 +221,8 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
     fun clearEpub() = epubRuntime.clearBook()
 
     fun suggestedEpubExportFileName(): String = epubRuntime.suggestedExportFileName()
+
+    fun suggestedEpubExportFormat(): BookFormat = epubUi.value.bookFormat
 
     /** Translate, or stop the running translation. */
     fun translateOrStop() {
