@@ -16,11 +16,11 @@ import ai.voxnexus.mt.demo.ui.Links
 import ai.voxnexus.mt.demo.ui.UiState
 import ai.voxnexus.mt.demo.ui.UiText
 import ai.voxnexus.mt.demo.ui.theme.VoxTheme
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -28,8 +28,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -190,9 +191,15 @@ class HomeScreenTest {
     fun compactPortraitTopBarDisplaysWordmarkWithoutClipping() {
         home(UiState(pair))
         compose.onNodeWithTag("vnmt.wordmark").assertIsDisplayed().assertTextContains("SkimLingo")
-        val bounds = compose.onNodeWithTag("vnmt.wordmark").getUnclippedBoundsInRoot()
-        assertTrue("Wordmark should fit cleanly in portrait", bounds.right - bounds.left >= 80.dp)
-        assertTrue("Wordmark should remain single-line", bounds.bottom - bounds.top <= 40.dp)
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("vnmt.wordmark")
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action?.invoke(layouts)
+        assertTrue("Expected text layout result for wordmark", layouts.isNotEmpty())
+        val layout = layouts.first()
+        assertEquals(1, layout.lineCount)
+        assertFalse("Wordmark should not overflow horizontally in portrait", layout.hasVisualOverflow)
         compose.onNodeWithTag("vnmt.epub").assertIsDisplayed()
         compose.onNodeWithTag("vnmt.theme").assertIsDisplayed()
         compose.onNodeWithTag("vnmt.about").assertIsDisplayed()
