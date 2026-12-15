@@ -39,6 +39,18 @@ enum class SegmentStatus(val wireValue: String) {
  * Pure Kotlin/JVM with zero Android or Room dependencies.
  */
 object TranslationCacheKeys {
+    /**
+     * Version of the plain-block chunking strategy included in [cacheSourceHash].
+     *
+     * - v1: legacy 180-char plain-block chunk budget (pre-versioned hashes without a chunk suffix).
+     * - v2: 640-char plain-block chunk budget with bounded multi-level adaptive sub-chunk recovery.
+     *
+     * Any future change to chunking behavior, sentence/clause splitting rules, adaptive sub-chunk
+     * depth/floor, or plain-block character budget MUST bump this constant so stale translations
+     * produced under previous chunking are not silently reused from cache.
+     */
+    const val CHUNKING_VERSION: Int = 2
+
     fun jobId(
         bookSha256: String,
         sourceLang: String,
@@ -51,7 +63,9 @@ object TranslationCacheKeys {
         sourceText: String,
         expectedPlaceholders: List<String> = emptyList(),
         glossaryFingerprint: String = "",
+        chunkingVersion: Int = CHUNKING_VERSION,
     ): String {
+        require(chunkingVersion > 0) { "chunkingVersion must be positive" }
         val descriptor = buildString {
             append("cache-v1\u0000")
             append(sourceText.trim())
@@ -62,6 +76,10 @@ object TranslationCacheKeys {
             if (glossaryFingerprint.isNotEmpty()) {
                 append("\u0000glossary:")
                 append(glossaryFingerprint)
+            }
+            if (chunkingVersion > 1) {
+                append("\u0000chunk:v")
+                append(chunkingVersion)
             }
         }
         return ContentHashes.sha256Hex(descriptor.toByteArray(StandardCharsets.UTF_8))

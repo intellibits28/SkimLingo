@@ -224,7 +224,13 @@ class EpubGlossaryCacheInvalidationTest {
             glossaryEntries = emptyList(),
         )
         assertEquals("old-geneva", afterDelete.reusableRecords[blocks[0].id]?.translatedText)
+        assertEquals("steady-weather", afterDelete.reusableRecords[blocks[1].id]?.translatedText)
+        assertEquals("user-edited", afterDelete.reusableRecords[blocks[2].id]?.translatedText)
         assertEquals(1, afterDelete.cacheHitCount)
+        assertFalse(
+            TranslationCacheKeys.cacheSourceHash(blocks[0].sourceText, emptyList(), fpV1, chunkingVersion = 1) ==
+                TranslationCacheKeys.cacheSourceHash(blocks[0].sourceText, emptyList(), fpV1, chunkingVersion = 2),
+        )
     }
 
     private fun loadBook(epubFile: File, displayName: String): LoadedEpubBook {

@@ -134,6 +134,89 @@ class EpubPersistenceAndCacheTest {
     }
 
     @Test
+    fun chunkingVersionBumpMissesStaleCacheAndPreservesEditedSegments() = runTest {
+        assertEquals(2, TranslationCacheKeys.CHUNKING_VERSION)
+        val hashV1 = TranslationCacheKeys.cacheSourceHash("Hello world", chunkingVersion = 1)
+        val hashV2 = TranslationCacheKeys.cacheSourceHash("Hello world", chunkingVersion = 2)
+        val hashV3 = TranslationCacheKeys.cacheSourceHash("Hello world", chunkingVersion = 3)
+        assertEquals(TranslationCacheKeys.cacheSourceHash("Hello world"), hashV2)
+        assertNotEquals(hashV1, hashV2)
+        assertNotEquals(hashV2, hashV3)
+
+        val store = InMemoryEpubPersistenceStore()
+        store.putCachedTranslation(
+            TranslationCacheEntry(
+                sourceHash = hashV1,
+                sourceLang = "en",
+                targetLang = "my",
+                translation = "v1-cached",
+                updatedAtMs = 50L,
+            ),
+        )
+        assertNotNull(store.getCachedTranslation(hashV1, "en", "my"))
+        assertNull(store.getCachedTranslation(hashV2, "en", "my"))
+
+        val book = loadBook(buildEpub(listOf("One", "Two", "Three")), "chunk_bump.epub")
+        val pair = DocumentLanguagePair("en", "my")
+        val blocks = book.document.blocks
+        assertEquals(3, blocks.size)
+
+        // Simulate a book persisted under legacy chunkingVersion = 1 (180-char budget)
+        val coordinatorV1 = EpubPersistenceCoordinator(store, chunkingVersion = 1)
+        val initial = coordinatorV1.rehydrateBook(book, pair, EpubOutputMode.BILINGUAL, null, nowMs = 100L)
+        coordinatorV1.persistBlockOutcome(
+            jobId = initial.jobId,
+            book = book,
+            record = TranslationRecord(
+                documentId = book.document.id,
+                blockId = blocks[0].id,
+                sourceRevision = book.document.sourceRevision,
+                sourceHash = blocks[0].sourceHash,
+                pair = pair,
+                status = BlockStatus.COMPLETED,
+                translatedText = "v1-done-One",
+            ),
+            previousAttempts = 0,
+            nowMs = 110L,
+        )
+        coordinatorV1.persistBlockOutcome(
+            jobId = initial.jobId,
+            book = book,
+            record = TranslationRecord(
+                documentId = book.document.id,
+                blockId = blocks[1].id,
+                sourceRevision = book.document.sourceRevision,
+                sourceHash = blocks[1].sourceHash,
+                pair = pair,
+                status = BlockStatus.COMPLETED,
+                translatedText = "v1-flagged-Two",
+            ),
+            previousAttempts = 0,
+            qaFlags = "REPETITION_LOOP",
+            nowMs = 120L,
+        )
+        coordinatorV1.markSegmentEdited(initial.jobId, book, blocks[2].id, pair, "user-edited-Three", nowMs = 130L)
+
+        // Rehydrate under current chunkingVersion = 2 (640-char budget)
+        val coordinatorV2 = EpubPersistenceCoordinator(store)
+        val upgraded = coordinatorV2.rehydrateBook(book, pair, EpubOutputMode.BILINGUAL, null, nowMs = 200L)
+
+        assertEquals(0, upgraded.cacheHitCount)
+        assertEquals(1, upgraded.reusableRecords.size)
+        assertNull(upgraded.reusableRecords[blocks[0].id])
+        assertNull(upgraded.reusableRecords[blocks[1].id])
+        assertEquals("user-edited-Three", upgraded.reusableRecords[blocks[2].id]?.translatedText)
+
+        val saved = store.loadSegments(initial.jobId).associateBy { it.blockId }
+        assertEquals(SegmentStatus.PENDING, saved[blocks[0].id]?.status)
+        assertNull(saved[blocks[0].id]?.translation)
+        assertEquals(SegmentStatus.PENDING, saved[blocks[1].id]?.status)
+        assertNull(saved[blocks[1].id]?.translation)
+        assertEquals(SegmentStatus.EDITED, saved[blocks[2].id]?.status)
+        assertEquals("user-edited-Three", saved[blocks[2].id]?.translation)
+    }
+
+    @Test
     fun coordinatorHandlesPendingDoneFailedFlaggedAndEditedTransitions() = runTest {
         val store = InMemoryEpubPersistenceStore()
         val coordinator = EpubPersistenceCoordinator(store)

@@ -87,6 +87,7 @@ data class DocumentTranslationOptions(
          * Character budget (640 chars, roughly 150-200 English source tokens) for proactive
          * sentence/clause chunking of long plain-text blocks. Multi-level adaptive sub-chunking
          * splits further on [TranslationFailureKind.OUTPUT_TRUNCATED] when dense target scripts expand.
+         * Any change to chunking behavior or budget must bump [TranslationCacheKeys.CHUNKING_VERSION].
          */
         const val DEFAULT_PLAIN_BLOCK_CHAR_BUDGET: Int = 640
 

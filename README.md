@@ -1,51 +1,40 @@
 # SkimLingo
 
-SkimLingo is a lightweight, offline Android app for translating typed or pasted text with the VoxNexus MT model. Inference runs on the phone through the existing `voxnexus-mt.cpp` engine. The app does not request network or microphone access.
+SkimLingo is a lightweight, offline Android translator for text and reflowable EPUB books powered by the on-device `VoxNexus-MT-0.6B` (`voxnexus-mt.cpp`) engine. It requests no `INTERNET` or `RECORD_AUDIO` permission and never bundles model weights in the APK.
 
-This M1/M1.1 build translates text only. EPUB import, reading, translation and export are not implemented. Source-language choices come from the imported model. Target choices are restricted to Myanmar (`my`) and English (`en`), when supported by that model. A model's language list does not guarantee translation quality for every text. Each nonblank input line is translated independently. Only a line rejected as too long is split into sentences; if needed, an overlong sentence is split into smaller pieces. Splitting can reduce context between pieces.
+## Features
 
-## Requirements
+- **Offline Text Translation:** Translates typed or pasted text line by line on a single-threaded native engine dispatcher, supporting model source languages and targeting Myanmar (`my`) or English (`en`) when supported by the loaded model.
+- **Reflowable EPUB Book Translation:** Imports DRM-free reflowable `.epub` files through Android's system file picker and validates archive/XML limits cleanly (DRM and `pre-paginated` fixed-layout EPUBs are rejected).
+- **Bilingual & Translation-Only Export:** Exports `<book>_<lang>_bilingual.epub` (default) or `<book>_<lang>.epub` with heading-driven TOC/OPF metadata updates and conditional SIL OFL `Noto Sans Myanmar` font embedding when `target == "my"`.
+- **Long-Run Reliability & Versioned Resume Cache:** Persists book jobs, per-block progress, and `(sourceHash, sourceLang, targetLang)` translations in Room (with `CHUNKING_VERSION = 2` in the cache hash so chunk-budget changes retranslate old AI segments without overwriting user edits). Includes a `dataSync` Foreground Service (`Pause` / `Resume` / `Stop` notifications), thermal cooldown auto-pause, battery advisory, rolling ETA, and a `640`-character plain-block chunk budget with bounded adaptive sub-chunk recovery.
+- **Placeholder Glossary (`XNAME<N>X`):** Scans chapters for proper-noun candidates, protects glossary terms as ASCII placeholders during inference and restores target terms afterward, supports per-pair cache invalidation, and imports/exports portable JSON glossaries via SAF.
+- **Automated QA & Review UI:** Flags suspect segments across 9 deterministic checks, preserves translated and QA-flagged blocks on export (falling back to source text only for failed, empty, or missing segments), and provides edit, re-translate, keep-original, and bulk-accept actions grouped by flag reason.
 
-- An arm64 Android phone running Android 9 (API 28) or later.
-- A compatible VoxNexus MT GGUF model, obtained by the user from the [VoxNexus-MT-0.6B-GGUF model page](https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF). The repository is access-controlled; read and accept its license before downloading.
-- Storage for the model and the app's private copy.
+## Documentation
 
-## Model import and troubleshooting
+- [Beta User Guide (English)](docs/BETA_USER_GUIDE.md) -- installation, model import, EPUB workflow, glossary, and QA review (the Burmese Unicode guide `SkimLingo_Beta_User_Guide_MY.md` is attached on GitHub Releases to keep tracked docs ASCII-only).
+- [Architecture Overview](docs/architecture.md) -- module boundaries, Room schema, chunking pipeline, and CI checks.
+- [M1-M6 Scope Summary](SKIMLINGO.md) and [Changelog](CHANGELOG.md).
 
-The app does not download models. The user selects a GGUF file with Android's system file picker. The app checks its GGUF header and copies it into private, non-backed-up app storage. The original file is not modified. Import is available from the initial no-model screen and from About. To replace the imported model, choose Import model in About; this replaces the private imported copy. A valid GGUF header does not guarantee that the engine supports the model.
+## Known Limitations
 
-### Troubleshooting
+- App UI strings are currently in English (plus existing Chinese resources); Burmese UI localization (`values-my/`) is not implemented yet.
+- Translation quality reflects block/chunk-level inference from the on-device 0.6B model rather than chapter-wide semantic coherence.
 
-- **Not a GGUF model:** choose the model file itself; import checks the GGUF header.
-- **Incomplete or damaged model:** if Android reports the source size, the app checks that the copied byte count matches it. Select the file again or obtain a fresh copy.
-- **Not enough storage:** for a known-size file, import requires the model size plus a 64 MiB free-space margin.
-- **Could not read the model:** retry with a readable file selected through Android's system picker.
-- **Unsupported model or load failure:** the header check does not establish engine compatibility. Use a model supported by the VoxNexus MT engine.
+## Requirements & Model Import
 
-If a replacement fails while the file is being imported, the currently loaded model can remain active. Once loading the replacement begins, the old native model is closed to free memory; if the new model then fails to load, the app reports a model-load failure and the old model is not guaranteed to remain available.
+- **Device:** Android 9 (`API 28`) or later on `arm64-v8a`, with storage for your imported model and private app copy (`64 MiB` free-space margin).
+- **Model:** Obtain a compatible `.gguf` model from [VoxNexus-MT-0.6B-GGUF](https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF) after reading its access-controlled license.
+- **Import & Integrity:** Select the `.gguf` file via Android's file picker inside the app. SkimLingo validates the GGUF header and records/verifies a SHA-256 checksum on private storage (replacing the previous imported copy atomically).
+- **Licenses & Compliance:** Model use is governed by the [VoxNexus MT Community License 1.0](https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF/blob/main/LICENSE) and the [Gemma Terms of Use](https://gemma.ai/resources/terms/).
 
-The model is governed by the [VoxNexus MT Community License 1.0](https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF/blob/main/LICENSE) and the [Gemma Terms of Use](https://gemma.ai/resources/terms/). Commercial use and redistribution have additional terms; read the model license and NOTICE before use.
+## Builds, Signing & Verification
 
-## APK builds and validation
+- **GitHub Actions CI & Persistent Beta Signing:** Release and debug APKs are built by `.github/workflows/ci.yml` and `.github/workflows/skimlingo-m1-apk.yml` without bundled models (`-PvoxnexusMt.model=`). Beta debug APKs use a persistent debug keystore and monotonic CI `versionCode` so consecutive beta builds upgrade in place without losing Room progress or glossary data.
+- **Permissions:** Manifest omits `INTERNET` and `RECORD_AUDIO`, requesting only `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, and `POST_NOTIFICATIONS` for active book translation runs.
+- **Local Termux Checks (JDK 17):** Run `./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest --tests '*Epub*Test*' --tests '*Glossary*Test*'`. Some Robolectric screen tests require Linux x86_64 native libraries and are verified in GitHub Actions (`applicationId = "ai.skimlingo.app"`).
 
-Build APKs through GitHub Actions. Do not run APK assembly or Android SDK CMake tasks in Termux.
+## Attribution and Licenses
 
-The [`SkimLingo M1 debug APK` workflow](.github/workflows/skimlingo-m1-apk.yml) builds and uploads a no-model debug APK. The [`CI` workflow](.github/workflows/ci.yml) also builds debug and release variants and checks licenses, APK identity and permissions, bundled model files, and native library alignment. Both workflows inspect the APKs they build and upload artifacts. An artifact is build evidence, not proof of installation or translation quality.
-
-## Termux checks
-
-```sh
-./gradlew --no-daemon :app:testDebugUnitTest
-./gradlew --no-daemon :app:lintDebug
-./gradlew --no-daemon :app:releaseDependencies -PvoxnexusMt.model=
-python -m py_compile tools/release/sbom.py tools/release/make_release.py tools/cloud/run_device.py
-git diff --check
-```
-
-Some Robolectric tests may fail in Termux because of host native-library incompatibilities. Treat those failures as an environment limitation and rerun the test task in GitHub Actions, the authoritative APK-build and CI environment. After a successful Actions run, download that exact debug APK artifact, install it on an arm64 phone, import the model through the system picker, and test English to Myanmar plus a supported non-English to English pair. The application ID is `ai.skimlingo.app`.
-
-The translation engine and JNI bridge are built from the existing source tree. The app uses Android's system picker for model import; it does not request broad storage access. Input text and translation are held in app state for the active session; imported models are stored privately on the device.
-
-## Attribution and licenses
-
-The app and the `voxnexus-mt.cpp` engine are distributed under the MIT License, with third-party notices in [NOTICE](NOTICE) and the app's Open-source licenses page. The model has its own license and terms. Products using the model commercially must retain the required **Powered by VoxNexus** attribution.
+SkimLingo is forked from `VoxNexusAI/voxnexus-mt-android` and released with the `voxnexus-mt.cpp` engine under the MIT License, with third-party notices in [NOTICE](NOTICE) and **Open-source licenses** inside the app. Commercial or derivative distributions of the model must retain **Powered by VoxNexus** attribution and comply with the model license and Gemma terms.

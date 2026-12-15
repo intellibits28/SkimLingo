@@ -29,7 +29,17 @@ data class RehydratedBookState(
  */
 class EpubPersistenceCoordinator(
     private val store: EpubPersistenceStore,
+    private val chunkingVersion: Int = TranslationCacheKeys.CHUNKING_VERSION,
 ) {
+    private fun cacheSourceHashFor(
+        block: ContentBlock,
+        glossaryEntries: List<GlossaryEntry>,
+    ): String = TranslationCacheKeys.cacheSourceHash(
+        sourceText = block.sourceText,
+        expectedPlaceholders = block.expectedPlaceholders,
+        glossaryFingerprint = GlossaryProcessor.blockFingerprint(block.sourceText, glossaryEntries),
+        chunkingVersion = chunkingVersion,
+    )
     suspend fun loadGlossaryEntries(pair: LanguagePair): List<GlossaryEntry> =
         store.loadGlossaryEntries(pair.source, pair.target)
 
@@ -70,11 +80,7 @@ class EpubPersistenceCoordinator(
         for (block in book.document.blocks) {
             val chapterPath = chapterPathFor(book, block)
             val spineIndex = chapterIndexByPath[chapterPath] ?: -1
-            val cacheHash = TranslationCacheKeys.cacheSourceHash(
-                block.sourceText,
-                block.expectedPlaceholders,
-                GlossaryProcessor.blockFingerprint(block.sourceText, glossaryEntries),
-            )
+            val cacheHash = cacheSourceHashFor(block, glossaryEntries)
             val existing = existingSegmentsByBlock[block.id]
 
             if (existing != null && existing.blockSourceHash == block.sourceHash) {
@@ -283,11 +289,7 @@ class EpubPersistenceCoordinator(
         } else {
             previousAttempts
         }
-        val cacheHash = TranslationCacheKeys.cacheSourceHash(
-            block.sourceText,
-            block.expectedPlaceholders,
-            GlossaryProcessor.blockFingerprint(block.sourceText, glossaryEntries),
-        )
+        val cacheHash = cacheSourceHashFor(block, glossaryEntries)
         val segment = SegmentStateRecord(
             segmentId = TranslationCacheKeys.segmentId(jobId, block.id),
             jobId = jobId,
@@ -333,11 +335,7 @@ class EpubPersistenceCoordinator(
         val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
         val chapterPath = chapterPathFor(book, block)
         val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
-        val cacheHash = TranslationCacheKeys.cacheSourceHash(
-            block.sourceText,
-            block.expectedPlaceholders,
-            GlossaryProcessor.blockFingerprint(block.sourceText, glossaryEntries),
-        )
+        val cacheHash = cacheSourceHashFor(block, glossaryEntries)
         val segmentId = TranslationCacheKeys.segmentId(jobId, blockId)
         val existingAttempts = store.loadSegments(jobId).firstOrNull { it.blockId == blockId }?.attempts ?: 0
         val updated = SegmentStateRecord(
@@ -397,11 +395,7 @@ class EpubPersistenceCoordinator(
         val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
         val chapterPath = chapterPathFor(book, block)
         val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
-        val cacheHash = TranslationCacheKeys.cacheSourceHash(
-            block.sourceText,
-            block.expectedPlaceholders,
-            GlossaryProcessor.blockFingerprint(block.sourceText, glossaryEntries),
-        )
+        val cacheHash = cacheSourceHashFor(block, glossaryEntries)
         val segmentId = TranslationCacheKeys.segmentId(jobId, blockId)
         val existingAttempts = store.loadSegments(jobId).firstOrNull { it.blockId == blockId }?.attempts ?: 0
         val updated = SegmentStateRecord(
@@ -498,11 +492,7 @@ class EpubPersistenceCoordinator(
         val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return null
         val chapterPath = chapterPathFor(book, block)
         val spineIndex = book.reconstruction.spineChapters.firstOrNull { it.resolvedPath == chapterPath }?.index ?: -1
-        val cacheHash = TranslationCacheKeys.cacheSourceHash(
-            block.sourceText,
-            block.expectedPlaceholders,
-            GlossaryProcessor.blockFingerprint(block.sourceText, glossaryEntries),
-        )
+        val cacheHash = cacheSourceHashFor(block, glossaryEntries)
         val segmentId = TranslationCacheKeys.segmentId(jobId, blockId)
         val existingAttempts = store.loadSegments(jobId).firstOrNull { it.blockId == blockId }?.attempts ?: 0
         val updated = SegmentStateRecord(
