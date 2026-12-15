@@ -75,6 +75,7 @@ fun VoxIconButton(
     background: Color = LocalVox.current.card,
     tint: Color = LocalVox.current.ink,
     iconSize: Dp = VoxDimens.icon,
+    buttonSize: Dp = VoxDimens.touch,
     bordered: Boolean = false,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -83,7 +84,7 @@ fun VoxIconButton(
     val shape = RoundedCornerShape(VoxDimens.buttonRadius)
     Box(
         modifier
-            .size(VoxDimens.touch)
+            .size(buttonSize)
             .clip(shape)
             .background(background)
             .then(if (bordered) Modifier.border(VoxDimens.hairline, c.line, shape) else Modifier)
@@ -104,10 +105,11 @@ fun VoxIconButton(
     background: Color = LocalVox.current.card,
     tint: Color = LocalVox.current.ink,
     iconSize: Dp = VoxDimens.icon,
+    buttonSize: Dp = VoxDimens.touch,
     bordered: Boolean = false,
     enabled: Boolean = true,
     onClick: () -> Unit,
-) = VoxIconButton(rememberVectorPainter(icon), contentDescription, tag, modifier, background, tint, iconSize, bordered, enabled, onClick)
+) = VoxIconButton(rememberVectorPainter(icon), contentDescription, tag, modifier, background, tint, iconSize, buttonSize, bordered, enabled, onClick)
 
 /** Secondary action: outlined, malachite text. */
 @Composable

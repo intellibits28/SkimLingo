@@ -199,7 +199,10 @@ class HomeScreenTest {
         assertTrue("Expected text layout result for wordmark", layouts.isNotEmpty())
         val layout = layouts.first()
         assertEquals(1, layout.lineCount)
-        assertFalse("Wordmark should not overflow horizontally in portrait", layout.hasVisualOverflow)
+        assertFalse(
+            "Wordmark should not overflow horizontally in portrait (widthPx=${layout.size.width}, lineRight=${layout.getLineRight(0)})",
+            layout.hasVisualOverflow,
+        )
         compose.onNodeWithTag("vnmt.epub").assertIsDisplayed()
         compose.onNodeWithTag("vnmt.theme").assertIsDisplayed()
         compose.onNodeWithTag("vnmt.about").assertIsDisplayed()

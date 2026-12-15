@@ -112,7 +112,10 @@ fun HomeScreen(
             Modifier
                 .fillMaxSize()
                 .then(if (scrolling) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                .padding(horizontal = VoxDimens.pageHorizontal, vertical = VoxDimens.pageVertical),
+                .padding(
+                    horizontal = if (compactTopBar) 16.dp else VoxDimens.pageHorizontal,
+                    vertical = VoxDimens.pageVertical,
+                ),
         ) {
             TopBar(dark, compactTopBar, onToggleTheme, onAbout, onOpenEpub)
             if (heading) {
@@ -166,16 +169,16 @@ private fun TopBar(
             Image(
                 painterResource(R.drawable.skimlingo_icon),
                 null,
-                Modifier.size(if (compactTopBar) 28.dp else VoxDimens.mark),
+                Modifier.size(if (compactTopBar) 24.dp else VoxDimens.mark),
             )
-            Spacer(Modifier.width(if (compactTopBar) 6.dp else 8.dp))
+            Spacer(Modifier.width(if (compactTopBar) 4.dp else 8.dp))
             Text(
                 text = stringResource(R.string.wordmark),
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .testTag("vnmt.wordmark"),
                 style = if (compactTopBar) {
-                    VoxType.wordmark.copy(fontSize = 18.sp, lineHeight = 24.sp, letterSpacing = 0.25.sp)
+                    VoxType.wordmark.copy(fontSize = 17.sp, lineHeight = 22.sp, letterSpacing = 0.sp)
                 } else {
                     VoxType.wordmark
                 },
@@ -188,9 +191,9 @@ private fun TopBar(
         VoxCompactButton(
             text = stringResource(R.string.epub_nav),
             tag = "vnmt.epub",
-            horizontalPadding = if (compactTopBar) 10.dp else 18.dp,
+            horizontalPadding = if (compactTopBar) 8.dp else 18.dp,
             textStyle = if (compactTopBar) {
-                VoxType.button.copy(fontSize = 14.sp, lineHeight = 18.sp, letterSpacing = 0.5.sp)
+                VoxType.button.copy(fontSize = 13.sp, lineHeight = 16.sp, letterSpacing = 0.sp)
             } else {
                 VoxType.button
             },
@@ -200,10 +203,20 @@ private fun TopBar(
             painterResource(if (dark) R.drawable.ic_light_mode else R.drawable.ic_dark_mode),
             stringResource(if (dark) R.string.theme_light else R.string.theme_dark),
             "vnmt.theme",
+            iconSize = if (compactTopBar) 19.dp else VoxDimens.icon,
+            buttonSize = if (compactTopBar) 40.dp else VoxDimens.touch,
             bordered = true,
             onClick = onToggleTheme,
         )
-        VoxIconButton(Icons.Outlined.Info, stringResource(R.string.about), "vnmt.about", bordered = true, onClick = onAbout)
+        VoxIconButton(
+            Icons.Outlined.Info,
+            stringResource(R.string.about),
+            "vnmt.about",
+            iconSize = if (compactTopBar) 19.dp else VoxDimens.icon,
+            buttonSize = if (compactTopBar) 40.dp else VoxDimens.touch,
+            bordered = true,
+            onClick = onAbout,
+        )
     }
 }
 
