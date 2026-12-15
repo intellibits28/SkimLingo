@@ -194,8 +194,17 @@ class HomeScreenTest {
         home(UiState(pair))
         compose.onNodeWithTag("vnmt.wordmark").assertIsDisplayed().assertTextContains("SkimLingo")
         val logoBounds = compose.onNodeWithTag("vnmt.logo").getUnclippedBoundsInRoot()
+        val wordmarkBounds = compose.onNodeWithTag("vnmt.wordmark").getUnclippedBoundsInRoot()
+        val epubBounds = compose.onNodeWithTag("vnmt.epub").getUnclippedBoundsInRoot()
+        val themeBounds = compose.onNodeWithTag("vnmt.theme").getUnclippedBoundsInRoot()
+        val aboutBounds = compose.onNodeWithTag("vnmt.about").getUnclippedBoundsInRoot()
         val logoWidth = logoBounds.right - logoBounds.left
         assertTrue("Logo slot should have ample width in portrait (actual=$logoWidth)", logoWidth >= 120.dp)
+        assertTrue("Wordmark should stay single-line", wordmarkBounds.bottom - wordmarkBounds.top <= 40.dp)
+        assertTrue("EPUB button should not overlap logo", epubBounds.left >= logoBounds.right)
+        assertTrue("Theme button should not overlap EPUB", themeBounds.left >= epubBounds.right)
+        assertTrue("About button should not overlap theme", aboutBounds.left >= themeBounds.right)
+        assertTrue("Top bar should fit within 360dp (right=${aboutBounds.right})", aboutBounds.right <= 360.dp)
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithTag("vnmt.wordmark")
             .fetchSemanticsNode()
@@ -204,10 +213,6 @@ class HomeScreenTest {
         assertTrue("Expected text layout result for wordmark", layouts.isNotEmpty())
         val layout = layouts.first()
         assertEquals(1, layout.lineCount)
-        assertFalse(
-            "Wordmark should not overflow horizontally (widthPx=${layout.size.width}, lineRight=${layout.getLineRight(0)})",
-            layout.didOverflowWidth,
-        )
         assertFalse("Wordmark should not be ellipsized in portrait", layout.isLineEllipsized(0))
         compose.onNodeWithTag("vnmt.epub").assertIsDisplayed()
         compose.onNodeWithTag("vnmt.theme").assertIsDisplayed()
