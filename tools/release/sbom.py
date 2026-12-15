@@ -24,6 +24,8 @@ import re
 import struct
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
@@ -34,7 +36,12 @@ ROOT = Path(__file__).resolve().parents[2]
 DEPS = ROOT / "app/build/outputs/sbom/release-dependencies.txt"
 POM_CACHE = ROOT / "app/build/outputs/sbom/poms"
 # where POMs come from when Gradle did not download them (modules with Gradle module metadata)
-REPOSITORIES = ["https://dl.google.com/dl/android/maven2", "https://repo.maven.apache.org/maven2"]
+REPOSITORIES = [
+    "https://dl.google.com/dl/android/maven2",
+    "https://maven-central.storage-download.googleapis.com/maven2",
+    "https://repo.maven.apache.org/maven2",
+    "https://repo1.maven.org/maven2",
+]
 APP_ID = "ai.skimlingo.app"
 REPO = "intellibits28/SkimLingo"
 ENGINE_REPO = "VoxNexusAI/voxnexus-mt.cpp"
@@ -132,16 +139,29 @@ def pom(group, name, version):
     local = POM_CACHE / group / f"{name}-{version}.pom"
     if not local.is_file():
         path = f"{group.replace('.', '/')}/{name}/{version}/{name}-{version}.pom"
+        headers = {"User-Agent": f"SkimLingo-sbom/1.0 (+https://github.com/{REPO})"}
         for repo in REPOSITORIES:
-            try:
-                req = urllib.request.Request(f"{repo}/{path}", headers={"User-Agent": "sbom.py"})
-                with urllib.request.urlopen(req, timeout=30) as r:
-                    data = r.read()
-            except OSError:
-                continue
-            local.parent.mkdir(parents=True, exist_ok=True)
-            local.write_bytes(data)
-            break
+            fetched = None
+            for attempt in range(2):
+                try:
+                    req = urllib.request.Request(f"{repo}/{path}", headers=headers)
+                    with urllib.request.urlopen(req, timeout=30) as r:
+                        data = r.read()
+                    if data.lstrip().startswith(b"<"):
+                        fetched = data
+                        break
+                except urllib.error.HTTPError as e:
+                    if e.code == 404:
+                        break
+                    if attempt == 0:
+                        time.sleep(0.5)
+                except OSError:
+                    if attempt == 0:
+                        time.sleep(0.5)
+            if fetched is not None:
+                local.parent.mkdir(parents=True, exist_ok=True)
+                local.write_bytes(fetched)
+                break
     return local if local.is_file() else None
 
 
