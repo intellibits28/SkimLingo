@@ -288,7 +288,7 @@ class BookUiScreenTest {
     }
 
     @Test
-    fun markdownAndTxtShowFormatBadgeFallbackEncodingAndFormatExportLabel() {
+    fun txtShowsFormatBadgeFallbackEncodingAndFormatExportLabel() {
         val txtFallback = EpubUiState(
             phase = EpubPhase.TRANSLATED,
             displayName = "article.txt",
@@ -310,7 +310,10 @@ class BookUiScreenTest {
         compose.onNodeWithTag("vnmt.epub.encodingNote").assertTextContains("windows-1252", substring = true)
         compose.onNodeWithTag("vnmt.epub.burmeseFontNote").assertDoesNotExist()
         compose.onNodeWithTag("vnmt.epub.export").performScrollTo().assertTextContains("Export TXT")
+    }
 
+    @Test
+    fun unreadableEncodingErrorDisplaysClearMessage() {
         val mdRejected = EpubUiState(
             phase = EpubPhase.EMPTY,
             error = UiText(R.string.book_error_unreadable_encoding),
