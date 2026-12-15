@@ -70,12 +70,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Height below which the page scrolls instead of sharing the height between the cards (landscape, keyboard). */
 private val SCROLLING_BELOW = 560.dp
 
 /** Height from which the title and subtitle are shown. */
 private val HEADING_FROM = 680.dp
+
+/** Width below which the main top bar tightens spacing and typography so the full wordmark fits in portrait. */
+private val COMPACT_TOP_BAR_BELOW = 440.dp
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -103,13 +107,14 @@ fun HomeScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scrolling = maxHeight < SCROLLING_BELOW
         val heading = !imeVisible && maxHeight >= HEADING_FROM
+        val compactTopBar = maxWidth < COMPACT_TOP_BAR_BELOW
         Column(
             Modifier
                 .fillMaxSize()
                 .then(if (scrolling) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(horizontal = VoxDimens.pageHorizontal, vertical = VoxDimens.pageVertical),
         ) {
-            TopBar(dark, onToggleTheme, onAbout, onOpenEpub)
+            TopBar(dark, compactTopBar, onToggleTheme, onAbout, onOpenEpub)
             if (heading) {
                 Spacer(Modifier.height(4.dp))
                 Text(stringResource(R.string.home_title), style = VoxType.title, color = c.ink)
@@ -142,23 +147,53 @@ fun HomeScreen(
 }
 
 @Composable
-private fun TopBar(dark: Boolean, onToggleTheme: () -> Unit, onAbout: () -> Unit, onOpenEpub: () -> Unit) {
+private fun TopBar(
+    dark: Boolean,
+    compactTopBar: Boolean,
+    onToggleTheme: () -> Unit,
+    onAbout: () -> Unit,
+    onOpenEpub: () -> Unit,
+) {
     val c = LocalVox.current
     Row(
         Modifier
             .fillMaxWidth()
             .height(VoxDimens.topBar),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compactTopBar) 4.dp else 8.dp),
     ) {
         Row(Modifier.weight(1f).testTag("vnmt.logo"), verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.skimlingo_icon), null, Modifier.size(VoxDimens.mark))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.wordmark), style = VoxType.wordmark, color = c.ink, maxLines = 1)
+            Image(
+                painterResource(R.drawable.skimlingo_icon),
+                null,
+                Modifier.size(if (compactTopBar) 28.dp else VoxDimens.mark),
+            )
+            Spacer(Modifier.width(if (compactTopBar) 6.dp else 8.dp))
+            Text(
+                text = stringResource(R.string.wordmark),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .testTag("vnmt.wordmark"),
+                style = if (compactTopBar) {
+                    VoxType.wordmark.copy(fontSize = 18.sp, lineHeight = 24.sp, letterSpacing = 0.25.sp)
+                } else {
+                    VoxType.wordmark
+                },
+                color = c.ink,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         VoxCompactButton(
             text = stringResource(R.string.epub_nav),
             tag = "vnmt.epub",
+            horizontalPadding = if (compactTopBar) 10.dp else 18.dp,
+            textStyle = if (compactTopBar) {
+                VoxType.button.copy(fontSize = 14.sp, lineHeight = 18.sp, letterSpacing = 0.5.sp)
+            } else {
+                VoxType.button
+            },
             onClick = onOpenEpub,
         )
         VoxIconButton(

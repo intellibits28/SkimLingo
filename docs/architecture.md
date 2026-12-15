@@ -1,40 +1,124 @@
 # Architecture
 
 ```text
-Compose UI (ui/screens)           TranslateViewModel             EngineRepository
-Home, language picker,   <---->   input, pair, result,   ---->  ModelStore: import/find GGUF
-About, licenses                    debug test hook                   NativeBackend
-                                         |                               |
-                                         v                               v
-                                    Translator ---- TranslationBackend ---- JNI
-                                                                           |
-                                                               voxnexus-mt.cpp / ggml
+Compose UI (ui/screens)          Session & ViewModel            Domain, Pipeline & Storage
+Home, LanguagePicker,            TranslateViewModel             DocumentTranslationContract
+About, Licenses,                 EpubSessionController  ---->   SequentialDocumentTranslator
+EpubScreen, EpubReviewScreen,    EpubSessionRuntime             EpubTranslationPipeline
+EpubGlossaryScreen                                                   |
+       |                                 |                           v
+       v                                 v                    qa/ (TranslationQaEvaluator)
+BookTranslationService <---- BookTranslationBridge           glossary/ (XNAME<N>X, JSON)
+(dataSync FGS + controls)    SkimLingoDatabase (Room)        epub/ (Intake, Extract, Export)
+                                                                     |
+                                                                     v
+EngineRepository ---- ModelStore (+ ModelIntegrityVerifier)    VoxNexusTranslationProvider
+       |                                                             |
+       +-------------------- Translator (Mutex) <--------------------+
+                                   |
+                          TranslationBackend / JNI (voxnexus-mt.cpp / ggml)
 ```
 
-## Native build and JNI bridge
+## Module Boundaries
 
-`app/src/main/cpp/CMakeLists.txt` adds the `third_party/voxnexus-mt.cpp` submodule with its Android shared-library recipe. Gradle builds `voxnexus_mt_jni` and the seven arm64 CPU variants; the best available variant is loaded at runtime. Native libraries use 16 KB page alignment and are extracted so ggml can load CPU backends from the app's native library directory.
+Under `app/src/main/java/ai/voxnexus/mt/demo/`:
 
-`engine/NativeBridge.kt` is the Kotlin binding for `app/src/main/cpp/voxnexus_mt_jni.cpp`. On the first native initialization, JNI loads the ggml CPU backends from the app's `nativeLibraryDir`, then opens the model by path. `JNI_OnLoad` resolves the Java classes and methods used by native code; `app/proguard-rules.pro` keeps those JNI references from R8. Text is converted with explicit UTF-8 byte arrays so characters outside the basic multilingual plane are preserved. Native model and inference errors are mapped to `VoxNexusMtException`. The engine's stderr and ggml log messages are routed to Android logcat.
+- `document/` (`document/text/`): Pure-Kotlin frozen Stage 0 contracts (`TranslationDocument`,
+  `ContentBlock`, `TranslationOutcomeTypes`, `InlineMarkupPolicy`, `EpubArchiveSafetyLimits`,
+  `EpubOutputMode`). Zero Android, EPUB, engine, UI, or Room dependencies.
+- `translation/`: Pure-Kotlin sequential orchestration (`SequentialDocumentTranslator`,
+  `TextSegmenter`, `TranslationProvider`, `DocumentTranslationContract`). Depends only on
+  `document/` and coroutines/stdlib.
+- `epub/`: Reflowable EPUB intake (`EpubArchiveValidator`, `EpubWorkspaceImporter`, `SafeXmlParser`,
+  `EpubPathValidator`, `AndroidEpubIntake`), package/XHTML extraction (`EpubPackageParser`,
+  `EpubContentXmlParser`, `XhtmlBlockExtractor`, `EpubInputAdapter`), reconstruction & export
+  (`XhtmlChapterReconstructor`, `InlinePlaceholderRestorer`, `OpfAndTocUpdater`,
+  `EpubArchivePackager`, `SafeXmlSerializer`, `EpubOutputAdapter`, `AndroidEpubExporter`), and
+  pipeline wiring (`EpubTranslationPipeline`). Depends only on `document/`, `translation/`, `qa/`,
+  and Android SAF wrappers (`AndroidEpubIntake`, `AndroidEpubExporter`); zero imports from `engine.*`,
+  `ui.*`, `androidx.room.*`, or `androidx.work.*`.
+- `qa/`: Pure-Kotlin deterministic QA evaluator (`TranslationQaEvaluator`) with 9 typed
+  `QaFlagReason` values (`EMPTY_OR_TOO_SHORT`, `SOURCE_SCRIPT_BLEED`, `NUMBER_MISMATCH`,
+  `BURMESE_REGISTER_MIX`, `PLACEHOLDER_INTEGRITY`, `REPETITION_LOOP`, `NON_UNICODE_ZAWGYI`,
+  `INLINE_MARKUP_DROPPED`, `GLOSSARY_TOKEN_DROPPED`).
+- `glossary/`: Pure-Kotlin `GlossaryModels`, `GlossaryProcessor` (`XNAME<N>X` pre-translation
+  placeholder protection and post-translation restoration), `GlossaryTranslationProvider`,
+  `ProperNounScanner`, and `GlossaryJsonCodec` (RFC-8259 JSON, `SCHEMA_VERSION = 1`,
+  `MAX_JSON_BYTES = 1 MiB`, `MAX_ENTRIES = 2_000`, zero `org.json` or Android imports).
+- `persistence/`: Room database (`SkimLingoDatabase`, `SkimLingoDao`, `EpubPersistenceCoordinator`)
+  with tables `book_jobs`, `segment_states`, `translation_cache`, and `glossary_entries`.
+- `service/`: `BookTranslationService` (`foregroundServiceType="dataSync"`), notification channel &
+  controls (`Pause` / `Resume` / `Stop`), and bridge state synchronization.
+- `engine/` & `model/`: JNI wrapper (`NativeBridge`), single-threaded dispatcher (`Translator`),
+  `VoxNexusTranslationProvider`, repository lifecycle (`EngineRepository`), SAF GGUF storage
+  (`ModelStore`), and `ModelIntegrityVerifier`.
+- `ui/`: Compose screens (`HomeScreen`, `EpubScreen`, `EpubReviewScreen`, `EpubGlossaryScreen`,
+  `LanguagePickerScreen`, `AboutScreen`, `LicensesScreen`), `TranslateViewModel`,
+  `EpubSessionController`, `DeviceHealthMonitor` / `AndroidDeviceHealthMonitor`.
 
-## Translation
+## Native Build and JNI Bridge
 
-`engine/Translator.kt` runs engine calls on one single-thread dispatcher so calls do not overlap. It normalizes CRLF and CR line endings to LF, preserves blank lines and line breaks, and translates each nonblank line independently. It first submits the whole line. Only an `INPUT_TOO_LONG` response triggers sentence splitting; sentences over 200 characters are then split into chunks, preferring spaces. Translated pieces are joined with no separator for Chinese, Japanese, Thai, Lao, Khmer, and Myanmar, and with a space for all other target languages. Partial output is streamed while a piece is generating. If a later piece fails, completed pieces remain in the returned text; cancellation returns the text emitted so far and marks the result cancelled. `TranslationBackend` allows JVM tests to exercise this logic without loading a native model.
+`app/src/main/cpp/CMakeLists.txt` builds `third_party/voxnexus-mt.cpp` (`voxnexus_mt_jni` and
+seven `arm64-v8a` ggml CPU variants selected at runtime) with 16 KB page alignment. `NativeBridge.kt`
+converts text using explicit UTF-8 byte arrays and routes native model/inference errors to
+`VoxNexusMtException`, isolated behind `VoxNexusTranslationProvider` so `NativeResult` and
+native exceptions never leak into `translation/` or `epub/`.
 
-Cancellation sets the translator's stop flag and calls the backend's native cancel method. The streaming callback checks the stop flag and returns false to stop generation. A cancelled result carries the available partial text and its cancelled state. The UI uses the same translation action to start or stop inference.
+## Translation & Chunking Pipeline
 
-Target-language choices are the intersection of the model's languages and `my` / `en`. All model-supported languages remain available as source choices. A reverse pair is available only when the selected source can also be a permitted target.
+- **Line & Block Orchestration:** All inference calls run sequentially on `Translator.ENGINE`
+  protected by a mutex. Blank lines remain structural separators; non-blank blocks map 1:1 to
+  `ContentBlock` in canonical document/spine order.
+- **Plain-Block Budget & Adaptive Recovery:** Plain blocks without `X<TYPE><N>X` placeholders are
+  budgeted at `DEFAULT_PLAIN_BLOCK_CHAR_BUDGET = 640` characters along sentence/clause boundaries.
+  If a plain chunk returns `TranslationFailureKind.OUTPUT_TRUNCATED`, `SequentialDocumentTranslator`
+  runs bounded recursive sub-chunk recovery (`MAX_ADAPTIVE_SUBCHUNK_DEPTH = 3`, down to
+  `MIN_ADAPTIVE_SUBCHUNK_CHARS = 80`) before marking a block `FAILED`.
+- **Inline Markup Policy:** `InlineMarkupPolicy` (`XB<N>X`, `XI<N>X`, `XEM<N>X`, `XSTRONG<N>X`,
+  `XA<N>X`, `XSUP<N>X`, `XSUB<N>X`) protects inline HTML inside XHTML paragraphs. Link placeholders
+  (`XA<N>X` / `<a href>`) remain strict on mismatch (`PLACEHOLDER_MISMATCH` fails and preserves source);
+  stylistic-only blocks retry once as plain text and emit `TranslationWarning.INLINE_MARKUP_DROPPED`.
+- **Glossary Substitution:** Matching active glossary terms (longest/earliest non-overlapping)
+  are protected with `XNAME<N>X` before inference and restored with target strings afterward, avoiding
+  raw Burmese injections inside source-language prompts. Glossary version/signature changes
+  participate in cache invalidation and affected-segment rehydration.
 
-## Model import
+## Export Semantics, QA & Reader Polish
 
-`model/ModelStore.kt` checks for a debug-only pushed model first, then an imported model, then an optional model asset supplied by build configuration. Release builds do not load the pushed file. Android's system document picker supplies the import URI. Import checks the four-byte GGUF magic, copies through a temporary file into private storage, checks available space for known-size sources using a 64 MiB margin, and verifies the copied size when Android supplies a source size. This does not prove that the engine supports the model. The native engine opens the private file by path.
+- **Flagged-Included Export:** QA flags warn users in `EpubReviewScreen` rather than discarding valid
+  translations. `EpubOutputAdapter` exports translations for every translated/flagged/edited segment
+  and falls back to original source text only when a segment is failed, empty, or missing.
+- **Review Screen Actions:** Users can filter issues, edit text (`EDITED`), re-translate, keep
+  original, mark individual segments done, or bulk-accept all segments matching a selected
+  `QaFlagReason`.
+- **M4 Formatting & Burmese Font:** Export filenames follow `<base>_<targetLang>_bilingual.epub` and
+  `<base>_<targetLang>.epub`. When `targetLanguage == "my"`, the packager embeds SIL OFL
+  `NotoSansMyanmar-Regular.ttf` (`app/src/main/assets/fonts/epub/`), `@font-face`, and `.skimlingo-tr`
+  CSS rules, and updates OPF `dc:title`, `dc:language`, and `nav.xhtml` / `NCX` labels.
 
-Import writes to the same private imported-model path, replacing the earlier imported copy after a successful copy. EngineRepository serializes model loads. It exposes preparing/importing, loading, ready, no-model, and failed states. After preparing a replacement, it closes the current backend before opening the new one so both models do not need to remain loaded in memory. A failure during import preparation can leave the current ready model active; a failure after the old backend has been closed reports a failed state and does not guarantee the old model remains usable. After a successful open, the repository attempts a short warm-up translation when English and another model language are available; thrown warm-up exceptions are logged as warnings, and cancellation propagates.
+## Model Import & Integrity
 
-The M1/M1.1 GitHub Actions builds explicitly use `-PvoxnexusMt.model=`. Their APKs must not contain a `.gguf` file. Models are imported by the user through the system picker and must never be committed. Termux is not used for APK or native builds.
+`ModelStore.kt` checks for a debug-only pushed model (disabled in release builds), then an imported
+model in app-private storage, then an optional build-time asset. On SAF import, `ModelStore` checks
+free space (64 MiB margin), verifies the 4-byte GGUF magic header, computes SHA-256 via
+`ModelIntegrityVerifier`, verifies an optional expected digest (throwing `ModelException(Kind.DAMAGED)`
+on mismatch), writes atomically, and persists `"sha256"` in `imported.json`. On subsequent launches,
+`importedModel()` re-verifies SHA-256 and GGUF header (preserving compatibility with legacy
+`imported.json` entries that lack `"sha256"`). `EngineRepository` logs `sha256_prefix` in
+`VNMT_READY`.
 
-## UI and test hook
+## CI, Signing, Permissions & Testing
 
-The Compose screens are hosted by `MainActivity` and use state from `TranslateViewModel`. Test tags are exposed to UI automation as resource identifiers. Debug builds accept `am start -n ai.skimlingo.app/ai.voxnexus.mt.demo.MainActivity --es vnmt.cases <file>`; the test file must be in the app's external files directory. Each row runs through the same translation path as the Translate button.
-
-EPUB processing is not part of the current app. EPUB remains a future milestone; this architecture does not implement or imply any EPUB support.
+- **Permissions:** Manifest declares no `INTERNET` and no `RECORD_AUDIO`; M3 adds only
+  `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, and `POST_NOTIFICATIONS`. Both CI
+  workflows strictly assert `INTERNET` and `RECORD_AUDIO` remain absent.
+- **Persistent Debug Signing:** GitHub Actions injects `DEBUG_KEYSTORE_BASE64`,
+  `DEBUG_KEYSTORE_PASSWORD`, `DEBUG_KEY_ALIAS`, and `DEBUG_KEY_PASSWORD` secrets plus
+  `GITHUB_RUN_NUMBER`-derived monotonic `versionCode` so consecutive beta APKs upgrade in place.
+- **CI Hygiene Constraints:** All tracked `.kt` and `.md` files must remain strictly ASCII-only, and
+  `tools/brand/make_brand.py --res app/src/main/res --check` verifies all strings under
+  `values*/strings.xml` against `song_serif.otf` (which currently lacks Myanmar glyphs, so
+  `values-my/strings.xml` is deferred). Release APK builds generate a CycloneDX SBOM via
+  `tools/release/sbom.py`.
+- **Test Hook:** Debug builds still support
+  `am start -n ai.skimlingo.app/ai.voxnexus.mt.demo.MainActivity --es vnmt.cases <file>`.

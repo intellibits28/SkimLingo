@@ -1,10 +1,10 @@
-# SkimLingo Revised Implementation Plan (M1-M6)
+# SkimLingo Implementation Plan & Status (M1-M6)
 
-- **Document Status:** Updated for M3-M6 execution planning on top of verified M1 + M2 baseline
+- **Document Status:** All planned M1-M6 milestones and M6 audit follow-up items implemented on `main` (realigned with `19c22e9` + pending portrait UI/docs polish)
 - **Repository:** `/data/data/com.termux/files/home/play-ground/SkimLingo/SkimLingo`
-- **Branch / Verified Baseline HEAD:** `main` at `2099c46eb7fee67900ea94e436d7306c0fff71ee` (`2099c46`, synchronized with `origin/main`)
+- **Branch / Latest Pushed Commit:** `main` at `19c22e99bab978a30064435b41b5b0587ca29f58` (`19c22e9`, synchronized with `origin/main`, followed by uncommitted portrait UI and documentation updates)
 - **App Identity:** `applicationId = "ai.skimlingo.app"`, `namespace = "ai.voxnexus.mt.demo"`, `minSdk = 28`, `targetSdk = 36`, `compileSdk = 37.1`, ABI `arm64-v8a`
-- **ASCII Policy:** Strictly ASCII-only in all tracked repository code and documentation (`.github/workflows/ci.yml` check); non-ASCII script examples in this plan use `\uXXXX` escapes.
+- **ASCII Policy:** Strictly ASCII-only in all tracked repository code and documentation (`.github/workflows/ci.yml` check); non-ASCII script examples in this plan use `\uXXXX` escapes, and user-facing Burmese Unicode beta documentation is stored outside tracked CI-checked docs (`SkimLingo_Beta_User_Guide_MY.md`).
 
 ---
 
@@ -14,7 +14,7 @@
 2. **Engine Constraints (`VoxNexus-MT-0.6B Q4_0`):**
    - Effective per-call budget: ~512 input tokens / ~512 output tokens.
    - Single-threaded native inference serialized via `Translator.ENGINE` + `Mutex` (no concurrent calls to native llama.cpp / JNI handles).
-   - Burmese UTF-8 subword tokens expand heavily compared to English characters; long English paragraphs can exceed the ~512-token output ceiling unless conservatively chunked (currently `DEFAULT_PLAIN_BLOCK_CHAR_BUDGET = 240` chars for plain blocks).
+   - Burmese UTF-8 subword tokens expand heavily compared to English characters; long English paragraphs can exceed the ~512-token output ceiling unless chunked safely (`DEFAULT_PLAIN_BLOCK_CHAR_BUDGET = 640` chars with bounded multi-level adaptive sub-chunk recovery up to `MAX_ADAPTIVE_SUBCHUNK_DEPTH = 3`, down to `MIN_ADAPTIVE_SUBCHUNK_CHARS = 80`).
 3. **Practical Translation Quality Invariants (from Phase 0 validation):**
    - **Paragraph-level translation:** Never break a sentence blindly mid-clause when sentence grouping fits the budget; register and pronoun consistency degrade on isolated fragments.
    - **Inline markup survival:** `X<TYPE><N>X` uppercase tokens (`XB1X`, `XI1X`, `XA1X`, `XSUP1X`, `XSUB1X`) survive inference better than XML/HTML tags or lowercase tokens (`xb1x`).
@@ -57,17 +57,18 @@ Under `app/src/main/java/ai/voxnexus/mt/demo/`:
 - `engine/` & `model/`: Wraps `NativeBackend` behind `VoxNexusTranslationProvider` on `Translator.ENGINE` and manages SAF GGUF storage (`ModelStore`).
 - `ui/`: Jetpack Compose UI, view models, foreground controllers (`TranslateViewModel`, `EpubSessionController`), and screen state.
 
-**M3-M6 Planned Package Additions (Preserving Existing Layering):**
-- `persistence/` (or `data/`): Room entities, DAOs, database migration, and translation segment/cache repository (M3). Depends on `document/` IDs/hashes only; never imported by `document/` or pure-JVM domain logic inside `translation/`.
-- `service/`: Foreground Service + notification progress & thermal/battery guard coordinator (M3). Calls into `translation/` and `persistence/`, never leaks Android `Service` types into `document/` or `translation/`.
-- `qa/`: Pure-Kotlin automated QA rules engine + diagnostic types (M5), tested on pure JVM without Android dependencies.
-- `glossary/`: Pure-Kotlin glossary model, `XNAME1X` placeholder pre/post processor, proper-noun scanner, and JSON serializer (M6), tested on pure JVM.
+- **Module Additions Implemented Across M3-M6:**
+  - `persistence/` (`SkimLingoDatabase`, `SkimLingoDao`, `RoomEntities`, `RoomEpubPersistenceStore`, `EpubPersistenceCoordinator`): Room entities (`book_jobs`, `segment_states`, `translation_cache`, `glossary_entries`), schema migrations, and cache/resume orchestration.
+  - `service/` (`BookTranslationService`, `BookTranslationNotificationModels`, `AndroidBookTranslationServiceHost`): Foreground service (`dataSync`) with live notification controls (`Pause` / `Resume` / `Stop`).
+  - `qa/` (`TranslationQaEvaluator`): Pure-Kotlin automated QA evaluator with 9 typed `QaFlagReason` checks.
+  - `glossary/` (`GlossaryModels`, `GlossaryProcessor`, `GlossaryTranslationProvider`, `ProperNounScanner`, `GlossaryJsonCodec`): Pure-Kotlin `XNAME<N>X` placeholder pre/post processor, proper-noun scanner, and RFC-8259 JSON export/import codec.
+  - `model/` (`ModelIntegrityVerifier`, `ModelStore`): GGUF header + SHA-256 verification and atomic import storage.
 
 ---
 
-## 4. Phased Roadmap: M3 -- M6
+## 4. Phased Implementation Status: M3 -- M6
 
-### M3 -- Long-Run Reliability, Resume, & Thermal/Battery Guard
+### M3 -- Long-Run Reliability, Resume, & Thermal/Battery Guard (`a85b3d2` .. `bedca52`, Implemented)
 
 **Goal:** Make multi-chapter and full-book translations resilient to screen-off, app switches, thermal throttling, battery drain, and process death without re-translating already-completed blocks.
 
@@ -91,7 +92,7 @@ Under `app/src/main/java/ai/voxnexus/mt/demo/`:
 
 ---
 
-### M4 -- Export Polish & Burmese Reader Support
+### M4 -- Export Polish & Burmese Reader Support (`acfb582`, Implemented)
 
 **Goal:** Ensure exported EPUBs identify themselves clearly in file managers and e-readers, display Burmese typography cleanly on Android readers lacking bundled Myanmar fonts, and expose translated navigation/metadata.
 
@@ -115,7 +116,7 @@ Under `app/src/main/java/ai/voxnexus/mt/demo/`:
 
 ---
 
-### M5 -- Inline Fallback & Automated QA + Review
+### M5 -- Inline Fallback & Automated QA + Review (`a143e6c` & `f1986cc`, Implemented)
 
 **Goal:** Recover gracefully from LLM inline-placeholder drops on stylistic tags, catch common MT failures before EPUB export, and give users a fast review queue to fix or accept flagged segments.
 
@@ -136,30 +137,27 @@ Under `app/src/main/java/ai/voxnexus/mt/demo/`:
 3. **Pre-Export QA Summary & Segment Review UI (M5.3):**
    - On completion (or before export), display QA summary counts (`passed`, `flagged`, `failed`, `edited`) and a filterable Review screen listing flagged/failed segments side-by-side (`sourceText` vs `translatedText` + QA badges).
    - User actions per item: Edit translation text (transitions status to `edited`), Re-translate block, Mark Accepted (`done`), or Keep Original.
-   - Exporting `BILINGUAL` or `TRANSLATION_ONLY` uses the latest Room `edited` / `done` text.
-4. **M5 Acceptance Gate:**
-   - Pure-JVM tests covering all 7 QA rules (true positives and false-positive guards such as normalized Myanmar/ASCII numerals), stylistic `RETRY_PLAIN_TEXT_ONCE_WITH_WARNING` vs `<a>` strict failure, and Review state updates (`flagged` -> `edited` -> exported XHTML).
+   - Export must include translations for all translated, edited, and QA-flagged segments, falling back to original source text only for failed, empty, or missing translations (`f1986cc`), with Review screen bulk-accept grouped by `QaFlagReason`.
 
 ---
 
-### M6 -- Glossary & UX Polish
+### M6 -- Glossary, Chunking/Integrity Follow-up & UX Polish (`79e860b`, `db58fa6`, `19c22e9` + pending UI/docs polish)
 
-**Goal:** Eliminate inconsistent proper-noun/character translations across long books via safe placeholder glossaries, polish bilingual Burmese + English UX, and refine launcher visuals.
+**Implemented (`79e860b`, `db58fa6`, `19c22e9`):**
 
-1. **Per-Book Glossary with `XNAME<N>X` Placeholders (M6.1):**
-   - Store per-book glossary entries (`sourceTerm`, `targetTerm`, optional `variants: List<String>`, `caseSensitive`) scoped to `BookJobEntity`.
-   - Pre-translation substitution replaces matched source terms with `XNAME1X`, `XNAME2X`, ... before sending text to `TranslationProvider`; post-translation restores exact `targetTerm` and logs a `GLOSSARY_TOKEN_DROPPED` QA flag if the model drops `XNAME<N>X`.
-   - Never inject pre-translated Burmese target terms directly into English source prompts (Phase 0 Method A failure guard).
-   - Provide proper-noun candidate scanner (counting capitalized multi-occurrence Latin tokens across selected chapters) + JSON import/export via SAF.
-2. **Burmese + English UI Localization & Font-Safe Strings (M6.2):**
-   - Audit English and Burmese (`values-my/strings.xml`) UI copy for consistent user guidance across `HomeScreen`, `EpubScreen`, Review screen, Glossary dialog, and Thermal/Battery notices.
-   - Verify CI font check (`tools/brand/make_brand.py --res app/src/main/res --check`) stays green whenever adding/updating `values*/strings.xml` (either keep UI strings ASCII/existing subset or explicitly manage `translatable="false"` / `song_serif.otf` policy as approved by Project Owner -- never silently break `make_brand.py --check`).
-3. **Adaptive Icon Foreground/Background Refinement (M6.3):**
-   - Update Android adaptive icon layers (`mipmap-anydpi-v26/ic_launcher.xml`, `ic_launcher_round.xml`, foreground/background drawables/PNGs) derived cleanly from `skimlingo-icon/icon-1024.png` / `icon-512.png` with safe inset padding so launcher shapes (circle, squircle, rounded square) never clip the SkimLingo emblem.
-   - Verify legacy fallback icons and `:app:assembleRelease` APK packaging.
-4. **M6 Acceptance Gate:**
-   - Pure-JVM tests for glossary `XNAME<N>X` round-trip replacement, variant matching, missing-token QA detection, proper-noun frequency extractor, and JSON serialization round-trip.
-   - Full CI check pass (`ASCII-only`, `flake8`, `make_brand.py --check`, `:app:lintDebug`, `:app:testDebugUnitTest`, `:app:assembleDebug`, `:app:assembleRelease`).
+1. **Per-Book Glossary with `XNAME<N>X` Placeholders (`M6.1`):**
+   - Stored `glossary_entries` in Room (`SkimLingoDatabase` migration) keyed cleanly per language pair, integrated into `translation_cache` version/signature invalidation and flagged-segment rehydration.
+   - Added `GlossaryProcessor` (`XNAME1X` substitution + post-replacement without leaking raw Burmese into source prompts), `ProperNounScanner`, `GlossaryJsonCodec` (RFC-8259 JSON export/import via SAF `OpenDocument` / `CreateDocument`), and `EpubGlossaryScreen`.
+2. **Long Plain-Block Chunking & GGUF Integrity Follow-up (`19c22e9`):**
+   - Raised `DEFAULT_PLAIN_BLOCK_CHAR_BUDGET` to `640` chars with bounded multi-level adaptive sub-chunk recovery (`MAX_ADAPTIVE_SUBCHUNK_DEPTH = 3`, floor `MIN_ADAPTIVE_SUBCHUNK_CHARS = 80`) in `SequentialDocumentTranslator`.
+   - Added `ModelIntegrityVerifier` (`ModelStore.import` computes/persists `"sha256"` in `imported.json`, verifies optional expected digest and reload integrity with `ModelException(Kind.DAMAGED)`, while preserving legacy `imported.json` compatibility).
+3. **Portrait & Release Signing Polish (`de900a9` + pending UI/docs):**
+   - Configured persistent CI debug keystore injection and monotonic `GITHUB_RUN_NUMBER` `versionCode` in `.github/workflows/ci.yml`, `.github/workflows/skimlingo-m1-apk.yml`, and `app/build.gradle.kts` (`de900a9`).
+   - Added responsive portrait `TopBar` sizing (`HomeScreen.kt`), single-line `VoxCompactButton` ellipsis guard, `FlowRow` button wrapping for `Open another EPUB` / `Close book` (`EpubScreen.kt`), and realigned docs (`SKIMLINGO.md`, `docs/architecture.md`, `docs/BETA_USER_GUIDE.md`).
+
+**Deferred / Post-Beta Items (Tracked Explicit Scope):**
+- `app/src/main/res/values-my/strings.xml`: Intentionally deferred because `tools/brand/make_brand.py --res app/src/main/res --check` verifies every `values*/strings.xml` character against `app/src/main/res/font/song_serif.otf` (which currently lacks Myanmar glyphs).
+- Adaptive icon refinement (`M6.3`) and release keystore provisioning (`VNMT_KEYSTORE_*`) if publishing a non-debug signed release APK alongside `skimlingo-m1-debug-apk`.
 
 ---
 
@@ -172,23 +170,15 @@ Under `app/src/main/java/ai/voxnexus/mt/demo/`:
 
 ---
 
-## 6. Agy & Codex Execution Agreement (Step-by-Step Briefs)
+## 6. Commit History & Beta Release Readiness
 
-Each stage must be implemented, pure-JVM verified, linted, and committed cleanly in its own scoped commit after Project Owner / Project Orchestrator sign-off:
-
-1. **Next Stage Brief -- M3 (Reliability, Room Resume, FGS, Thermal/Battery):**
-   - Sub-step M3.1: Room schema (`BookJobEntity`, `SegmentStateEntity`, `TranslationCacheEntity`), DAOs, and `existingRecords` checkpoint bridge.
-   - Sub-step M3.2: Foreground Service (`BookTranslationService`), notification controls, and `EpubSessionController` live progress binding.
-   - Sub-step M3.3: `PowerManager` thermal pause/cooldown + battery/charger advisory + rolling ETA.
-2. **Following Stage Brief -- M4 (Export Polish & Burmese Reader Support):**
-   - Sub-step M4.1: Deterministic output filenames (`_my_bilingual.epub`, `_my.epub`, etc.).
-   - Sub-step M4.2: Conditional SIL OFL Myanmar font asset + `@font-face` / `.skimlingo-tr` CSS injection when `target == "my"`.
-   - Sub-step M4.3: Automatic heading-to-TOC mapping + OPF `dc:title` suffix & `dc:language`.
-3. **Following Stage Brief -- M5 (Inline Fallback, Automated QA & Review UI):**
-   - Sub-step M5.1: Single stylistic plain-text retry in `SequentialDocumentTranslator` + `INLINE_MARKUP_DROPPED` flagging (strict `<a>` failure preserved).
-   - Sub-step M5.2: Pure-JVM `qa/` engine (7 checks) wired into post-translation pipeline.
-   - Sub-step M5.3: Review queue screen (`flagged`/`failed` inspect, edit -> `edited`, accept -> `done`) feeding M4 export.
-4. **Final Stage Brief -- M6 (Glossary & UX Polish):**
-   - Sub-step M6.1: Pure-JVM `glossary/` (`XNAME<N>X` pre/post + variants + proper-noun scanner + SAF JSON import/export).
-   - Sub-step M6.2: Burmese + English UX copy polish aligned with `make_brand.py --check`.
-   - Sub-step M6.3: Adaptive icon foreground/background polish and full M1-M6 release verification.
+1. **Recent Synchronized Commits on `main`:**
+   - `bedca52`: M3 Room DB persistence, FGS (`BookTranslationService`), thermal/battery guard, ETA, and FGS permission CI update.
+   - `acfb582`: M4 deterministic filenames, conditional SIL OFL `Noto Sans Myanmar` embedding, and OPF/TOC updates.
+   - `a143e6c`: M5 automated QA (`TranslationQaEvaluator`), stylistic fallback retry, and Review UI.
+   - `de900a9`: Persistent CI debug keystore signing and monotonic `GITHUB_RUN_NUMBER` `versionCode`.
+   - `f1986cc`: Flagged-included EPUB export semantics and Review bulk accept by flag reason.
+   - `79e860b` & `db58fa6`: M6 `XNAME<N>X` placeholder glossary, proper-noun scanner, EPUB reader/UI polish, and UI test split.
+   - `19c22e9`: `640`-char plain-block budget + bounded multi-level adaptive sub-chunk recovery, glossary JSON export/import, and GGUF SHA-256 integrity verification.
+2. **Next Release Preparation:**
+   - Commit the verified portrait UI fixes (`VoxCompactButton.kt`, `HomeScreen.kt`, `EpubScreen.kt`, `BookUiScreenTest.kt`, `ScreensTest.kt`) and realigned documentation (`SKIMLINGO.md`, `SkimLingo-revised-implementation-plan.md`, `docs/architecture.md`, `docs/BETA_USER_GUIDE.md`), push `main`, verify green GitHub Actions CI + `skimlingo-m1-debug-apk`, and attach `SkimLingo_Beta_User_Guide_MY.md` to the GitHub beta release if desired.

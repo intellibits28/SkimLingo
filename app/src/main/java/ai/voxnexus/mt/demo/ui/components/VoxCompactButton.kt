@@ -20,6 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** A compact action button for the input card. */
@@ -29,6 +32,8 @@ fun VoxCompactButton(
     tag: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    horizontalPadding: Dp = 18.dp,
+    textStyle: TextStyle = VoxType.button,
     onClick: () -> Unit,
 ) {
     val c = LocalVox.current
@@ -51,10 +56,17 @@ fun VoxCompactButton(
                 .heightIn(min = 36.dp)
                 .clip(RoundedCornerShape(VoxDimens.buttonRadius))
                 .background(fill)
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = horizontalPadding),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text, style = VoxType.button, color = if (enabled) c.primaryText else c.muted)
+            Text(
+                text = text,
+                style = textStyle,
+                color = if (enabled) c.primaryText else c.muted,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

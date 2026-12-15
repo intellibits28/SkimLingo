@@ -24,6 +24,7 @@ import ai.voxnexus.mt.demo.ui.theme.VoxTheme
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -31,7 +32,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -125,7 +128,9 @@ class BookUiScreenTest {
         )
         render(loaded)
         compose.onNodeWithTag("vnmt.epub.bookTitle").assertTextContains("Sample EPUB")
-        compose.onNodeWithTag("vnmt.epub.mode.translationOnly").performClick()
+        val clearBounds = compose.onNodeWithTag("vnmt.epub.clear").getUnclippedBoundsInRoot()
+        assertTrue("Close book button should stay single-line", clearBounds.bottom - clearBounds.top <= 64.dp)
+        compose.onNodeWithTag("vnmt.epub.mode.translationOnly").performScrollTo().performClick()
         compose.onNodeWithTag("vnmt.epub.chapter.1").performScrollTo().performClick()
         compose.onNodeWithTag("vnmt.epub.translate").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithTag("vnmt.epub.export").performScrollTo().assertIsNotEnabled()

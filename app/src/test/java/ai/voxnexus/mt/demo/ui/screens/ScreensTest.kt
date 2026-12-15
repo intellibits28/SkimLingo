@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -181,6 +183,19 @@ class HomeScreenTest {
         // the language card shows endonyms; the card labels name the language in the UI language
         compose.onNodeWithTag("vnmt.to").assertTextContains("\u7b80\u4f53\u4e2d\u6587")
         compose.onNodeWithText("\u8b6f\u6587 \u00b7 \u7c21\u9ad4\u4e2d\u6587").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun compactPortraitTopBarDisplaysWordmarkWithoutClipping() {
+        home(UiState(pair))
+        compose.onNodeWithTag("vnmt.wordmark").assertIsDisplayed().assertTextContains("SkimLingo")
+        val bounds = compose.onNodeWithTag("vnmt.wordmark").getUnclippedBoundsInRoot()
+        assertTrue("Wordmark should fit cleanly in portrait", bounds.right - bounds.left >= 80.dp)
+        assertTrue("Wordmark should remain single-line", bounds.bottom - bounds.top <= 40.dp)
+        compose.onNodeWithTag("vnmt.epub").assertIsDisplayed()
+        compose.onNodeWithTag("vnmt.theme").assertIsDisplayed()
+        compose.onNodeWithTag("vnmt.about").assertIsDisplayed()
     }
 }
 
