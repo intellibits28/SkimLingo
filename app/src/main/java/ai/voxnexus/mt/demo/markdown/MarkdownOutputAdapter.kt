@@ -91,6 +91,7 @@ class MarkdownOutputAdapter {
         for (element in model.elements) {
             val rendered = when (element) {
                 is MarkdownElement.BlankLines -> "\n".repeat((element.count - 1).coerceAtLeast(0))
+                is MarkdownElement.FrontMatter -> element.rawLines.joinToString("\n")
                 is MarkdownElement.FencedCodeBlock -> element.rawLines.joinToString("\n")
                 is MarkdownElement.IndentedCodeBlock -> element.rawLines.joinToString("\n")
                 is MarkdownElement.DisplayMathBlock -> element.rawLines.joinToString("\n")

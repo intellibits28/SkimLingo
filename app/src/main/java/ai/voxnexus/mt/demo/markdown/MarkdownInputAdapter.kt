@@ -104,6 +104,11 @@ class MarkdownInputAdapter {
         }
 
         var i = 0
+        val frontMatterEnd = parseLeadingYamlFrontMatter(lines)
+        if (frontMatterEnd != null) {
+            elements += MarkdownElement.FrontMatter(lines.subList(0, frontMatterEnd + 1).toList())
+            i = frontMatterEnd + 1
+        }
         while (i < lines.size) {
             if (isCancelled()) {
                 return BookExtractionResult.Failure(
@@ -551,6 +556,30 @@ class MarkdownInputAdapter {
         return line.substring(0, i) to line.substring(i)
     }
 
+    private fun parseLeadingYamlFrontMatter(lines: List<String>): Int? {
+        if (lines.size < 2 || lines[0].trimEnd() != "---") return null
+        for (j in 1 until lines.size) {
+            val closing = lines[j].trimEnd()
+            if (closing != "---" && closing != "...") continue
+            if (j == 1) return 1
+            var hasKeyValue = false
+            for (idx in 1 until j) {
+                val raw = lines[idx]
+                if (raw.isBlank()) continue
+                if (raw[0] == ' ' || raw[0] == '\t') continue
+                if (raw.startsWith("#")) continue
+                if (YAML_KEY_LINE_REGEX.matches(raw)) {
+                    hasKeyValue = true
+                    continue
+                }
+                if (raw.startsWith("- ") || raw == "-") continue
+                return null
+            }
+            return if (hasKeyValue) j else null
+        }
+        return null
+    }
+
     private fun isClosingFence(line: String, fenceChar: Char, minLength: Int): Boolean {
         val trimmed = line.trim()
         if (trimmed.length < minLength) return false
@@ -606,6 +635,7 @@ class MarkdownInputAdapter {
         private val LIST_ITEM_REGEX = Regex("^([ \\t]*)([-*+]|\\d+[.)])([ \\t]+)((?:\\[[ xX]\\][ \\t]+)?)(.*)$")
         private val STANDALONE_IMAGE_REGEX = Regex("^ {0,3}(?:!\\[[^\\]]*\\]\\([^)]+\\)|\\[!\\[[^\\]]*\\]\\([^)]+\\)\\]\\([^)]+\\))\\s*$")
         private val HTML_BLOCK_TAG_REGEX = Regex("^</?([A-Za-z][A-Za-z0-9-]*)(?:\\s|>|/>)")
+        private val YAML_KEY_LINE_REGEX = Regex("^[\"']?[A-Za-z0-9_.-]+[\"']?\\s*:(?:\\s.*)?$")
         private val HTML_BLOCK_TAGS = setOf(
             "address", "article", "aside", "blockquote", "details", "dialog", "div", "dl",
             "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4",

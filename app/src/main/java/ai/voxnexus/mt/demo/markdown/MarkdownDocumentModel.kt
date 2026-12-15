@@ -19,6 +19,8 @@ data class MarkdownTableRow(
 sealed interface MarkdownElement {
     data class BlankLines(val count: Int) : MarkdownElement
 
+    data class FrontMatter(val rawLines: List<String>) : MarkdownElement
+
     data class FencedCodeBlock(val rawLines: List<String>) : MarkdownElement
 
     data class IndentedCodeBlock(val rawLines: List<String>) : MarkdownElement

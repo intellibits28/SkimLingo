@@ -15,12 +15,21 @@ data class MarkdownPairedLinkPlaceholder(
     val suffix: String,
 )
 
+data class MarkdownPairedEmphasisPlaceholder(
+    val openToken: String,
+    val closeToken: String,
+    val delimiter: String,
+    val insertedSpaceBefore: Boolean = false,
+    val insertedSpaceAfter: Boolean = false,
+)
+
 data class MarkdownProtectedText(
     val protectedText: String,
     val expectedPlaceholders: List<String>,
     val atomicPlaceholders: List<MarkdownAtomicPlaceholder>,
     val pairedLinks: List<MarkdownPairedLinkPlaceholder>,
     val hasTranslatableText: Boolean,
+    val pairedEmphasis: List<MarkdownPairedEmphasisPlaceholder> = emptyList(),
 )
 
 sealed interface MarkdownRestoreOutcome {
@@ -40,8 +49,8 @@ sealed interface MarkdownRestoreOutcome {
 object MarkdownPlaceholderProtector {
     private val ANY_TOKEN_REGEX = Regex("X[A-Z]+[1-9][0-9]*X")
     private val URL_PREFIX_REGEX = Regex("^(?:https?://|mailto:)", RegexOption.IGNORE_CASE)
-    private val EMAIL_AUTOLINK_REGEX = Regex("^<[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}>$")
-    private val URL_AUTOLINK_REGEX = Regex("^<(?:https?://|mailto:)[^\\s>]+>$", RegexOption.IGNORE_CASE)
+    private val EMAIL_AUTOLINK_REGEX = Regex("^<[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}>")
+    private val URL_AUTOLINK_REGEX = Regex("^<(?:https?://|mailto:)[^\\s<>]+>", RegexOption.IGNORE_CASE)
     private val HTML_TAG_REGEX = Regex("^</?[A-Za-z][A-Za-z0-9-]*(?:\\s+[^<>]*?)?/?>")
     private val BARE_URL_REGEX = Regex("^https?://[^\\s<>\\]\\)]+(?:\\([^\\s<>\\)]*\\)[^\\s<>\\)\\]]*)*")
 
@@ -53,6 +62,7 @@ object MarkdownPlaceholderProtector {
             out = out,
             state = state,
             allowLinks = true,
+            activeEmphasis = emptySet(),
         )
         val protectedText = out.toString().trim()
         val hasTranslatable = hasTranslatableProse(protectedText)
@@ -62,6 +72,7 @@ object MarkdownPlaceholderProtector {
             atomicPlaceholders = state.atomicPlaceholders.toList(),
             pairedLinks = state.pairedLinks.toList(),
             hasTranslatableText = hasTranslatable,
+            pairedEmphasis = state.pairedEmphasis.toList(),
         )
     }
 
@@ -81,24 +92,64 @@ object MarkdownPlaceholderProtector {
             return MarkdownRestoreOutcome.Failed("Unexpected placeholder tokens emitted: ${stray.joinToString()}")
         }
 
-        // Validate paired link ordering before mutating
-        val linkRanges = mutableListOf<IntRange>()
-        for (link in meta.pairedLinks) {
-            val openIdx = translatedText.indexOf(link.openToken)
-            val closeIdx = translatedText.indexOf(link.closeToken)
+        val pairedSpecs = buildList {
+            for (link in meta.pairedLinks) {
+                add(
+                    PairedSpec(
+                        openToken = link.openToken,
+                        closeToken = link.closeToken,
+                        openMd = "[",
+                        closeMd = "]${link.suffix}",
+                        insertedSpaceBefore = false,
+                        insertedSpaceAfter = false,
+                    ),
+                )
+            }
+            for (emp in meta.pairedEmphasis) {
+                add(
+                    PairedSpec(
+                        openToken = emp.openToken,
+                        closeToken = emp.closeToken,
+                        openMd = emp.delimiter,
+                        closeMd = emp.delimiter,
+                        insertedSpaceBefore = emp.insertedSpaceBefore,
+                        insertedSpaceAfter = emp.insertedSpaceAfter,
+                    ),
+                )
+            }
+        }
+
+        // Validate balanced nesting and non-crossing order across all paired placeholders before mutating.
+        val tokenEvents = ArrayList<PairedEvent>(pairedSpecs.size * 2)
+        for (spec in pairedSpecs) {
+            val openIdx = translatedText.indexOf(spec.openToken)
+            val closeIdx = translatedText.indexOf(spec.closeToken)
             if (openIdx < 0 || closeIdx < 0 || closeIdx <= openIdx) {
-                return MarkdownRestoreOutcome.Failed("Paired link placeholder order invalid for ${link.openToken}")
+                return MarkdownRestoreOutcome.Failed("Paired placeholder order invalid for ${spec.openToken}")
             }
-            val span = openIdx..(closeIdx + link.closeToken.length)
-            if (linkRanges.any { existing -> !(span.last <= existing.first || existing.last <= span.first) }) {
-                return MarkdownRestoreOutcome.Failed("Overlapping paired link placeholders")
+            tokenEvents += PairedEvent(openIdx, spec, isOpen = true)
+            tokenEvents += PairedEvent(closeIdx, spec, isOpen = false)
+        }
+        tokenEvents.sortBy { it.index }
+        val stack = ArrayDeque<PairedSpec>(pairedSpecs.size)
+        for (event in tokenEvents) {
+            if (event.isOpen) {
+                stack.addLast(event.spec)
+            } else {
+                if (stack.isEmpty() || stack.removeLast() !== event.spec) {
+                    return MarkdownRestoreOutcome.Failed(
+                        "Crossed or unbalanced paired placeholder near ${event.spec.closeToken}",
+                    )
+                }
             }
-            linkRanges += span
+        }
+        if (stack.isNotEmpty()) {
+            return MarkdownRestoreOutcome.Failed("Unclosed paired placeholder ${stack.last().openToken}")
         }
 
         var result = translatedText
 
-        // 1. Restore atomic tokens first (supports atomic code/math inside link labels too).
+        // 1. Restore atomic tokens first (supports atomic code/math inside links and emphasis too).
         for (atomic in meta.atomicPlaceholders) {
             val idx = result.indexOf(atomic.token)
             if (idx < 0) {
@@ -119,19 +170,46 @@ object MarkdownPlaceholderProtector {
             }
         }
 
-        // 2. Restore paired link tokens.
-        for (link in meta.pairedLinks) {
-            val openIdx = result.indexOf(link.openToken)
-            val closeIdx = result.indexOf(link.closeToken)
-            if (openIdx < 0 || closeIdx < 0 || closeIdx < openIdx + link.openToken.length) {
-                return MarkdownRestoreOutcome.Failed("Paired link placeholder corrupted for ${link.openToken}")
+        // 2. Restore paired tokens (links and emphasis) innermost-first.
+        val remainingPaired = pairedSpecs.toMutableList()
+        while (remainingPaired.isNotEmpty()) {
+            var bestIdx = -1
+            var bestOpen = -1
+            var bestClose = -1
+            var bestLen = Int.MAX_VALUE
+            for (idx in remainingPaired.indices) {
+                val spec = remainingPaired[idx]
+                val openIdx = result.indexOf(spec.openToken)
+                val closeIdx = result.indexOf(spec.closeToken)
+                if (openIdx < 0 || closeIdx < 0 || closeIdx < openIdx + spec.openToken.length) {
+                    return MarkdownRestoreOutcome.Failed("Paired placeholder corrupted for ${spec.openToken}")
+                }
+                val spanLen = closeIdx - openIdx
+                if (spanLen < bestLen) {
+                    bestLen = spanLen
+                    bestIdx = idx
+                    bestOpen = openIdx
+                    bestClose = closeIdx
+                }
             }
-            val inner = result.substring(openIdx + link.openToken.length, closeIdx).trim()
-            val reconstructed = "[$inner]${link.suffix}"
+            val spec = remainingPaired.removeAt(bestIdx)
+            val inner = result.substring(bestOpen + spec.openToken.length, bestClose).trim()
+            if (inner.isEmpty()) {
+                return MarkdownRestoreOutcome.Failed("Empty content inside ${spec.openToken}")
+            }
+            var start = bestOpen
+            var end = bestClose + spec.closeToken.length
+            if (spec.insertedSpaceBefore && start > 0 && result[start - 1] == ' ') {
+                start--
+            }
+            if (spec.insertedSpaceAfter && end < result.length && result[end] == ' ') {
+                end++
+            }
+            val reconstructed = "${spec.openMd}$inner${spec.closeMd}"
             result = buildString(result.length + reconstructed.length) {
-                append(result, 0, openIdx)
+                append(result, 0, start)
                 append(reconstructed)
-                append(result, closeIdx + link.closeToken.length, result.length)
+                append(result, end, result.length)
             }
         }
 
@@ -149,6 +227,7 @@ object MarkdownPlaceholderProtector {
         out: StringBuilder,
         state: ProtectorState,
         allowLinks: Boolean,
+        activeEmphasis: Set<String> = emptySet(),
     ) {
         var i = 0
         while (i < input.length) {
@@ -206,6 +285,7 @@ object MarkdownPlaceholderProtector {
                         out = labelOut,
                         state = labelProbeState,
                         allowLinks = false,
+                        activeEmphasis = activeEmphasis,
                     )
                     val protectedLabel = labelOut.toString().trim()
                     val labelIsBareUrl = URL_PREFIX_REGEX.containsMatchIn(parsed.label.trim())
@@ -220,6 +300,7 @@ object MarkdownPlaceholderProtector {
                             out = realLabelOut,
                             state = state,
                             allowLinks = false,
+                            activeEmphasis = activeEmphasis,
                         )
                         state.expectedTokens += closeToken
                         state.pairedLinks += MarkdownPairedLinkPlaceholder(
@@ -295,6 +376,87 @@ object MarkdownPlaceholderProtector {
                         }
                     }
                 }
+            }
+
+            // Inline emphasis: **...**, __...__, *...*, _..._, ==...==, ~~...~~
+            if (ch == '*' || ch == '_' || ch == '=' || ch == '~') {
+                val runLen = countDelimiterRun(input, i, ch)
+                if (runLen >= 3) {
+                    // Conservatively leave triple/long delimiter runs unprotected rather than splitting them.
+                    out.append(input, i, i + runLen)
+                    i += runLen
+                    continue
+                }
+                val spec = emphasisSpecFor(ch, runLen)
+                if (spec != null &&
+                    spec.type !in activeEmphasis &&
+                    isLeftFlankingOpener(input, i, spec.delimiter)
+                ) {
+                    val contentStart = i + spec.delimiter.length
+                    val closePos = findEmphasisClose(input, contentStart, spec.delimiter)
+                    if (closePos > contentStart) {
+                        val innerRaw = input.substring(contentStart, closePos)
+                        val endExclusive = closePos + spec.delimiter.length
+                        val nextActive = activeEmphasis + spec.type
+                        val probeState = ProtectorState(state.collisionSource, state.countersCopy())
+                        val probeOut = StringBuilder(innerRaw.length)
+                        scanAndProtect(
+                            input = innerRaw,
+                            out = probeOut,
+                            state = probeState,
+                            allowLinks = allowLinks,
+                            activeEmphasis = nextActive,
+                        )
+                        val probeProtected = probeOut.toString().trim()
+                        if (probeProtected.isNotEmpty() && hasTranslatableProse(probeProtected)) {
+                            val openToken = state.allocateToken(spec.type)
+                            val closeToken = pairedCloseToken(openToken)
+                            state.expectedTokens += openToken
+                            val realInnerOut = StringBuilder(innerRaw.length)
+                            scanAndProtect(
+                                input = innerRaw,
+                                out = realInnerOut,
+                                state = state,
+                                allowLinks = allowLinks,
+                                activeEmphasis = nextActive,
+                            )
+                            state.expectedTokens += closeToken
+                            val prevChar = out.lastOrNull()
+                            val insertedBefore =
+                                prevChar != null && !prevChar.isWhitespace() && prevChar.isLetterOrDigit()
+                            val nextChar = input.getOrNull(endExclusive)
+                            val insertedAfter =
+                                nextChar != null && !nextChar.isWhitespace() && nextChar.isLetterOrDigit()
+                            state.pairedEmphasis += MarkdownPairedEmphasisPlaceholder(
+                                openToken = openToken,
+                                closeToken = closeToken,
+                                delimiter = spec.delimiter,
+                                insertedSpaceBefore = insertedBefore,
+                                insertedSpaceAfter = insertedAfter,
+                            )
+                            if (insertedBefore) out.append(' ')
+                            out.append(openToken).append(' ')
+                                .append(realInnerOut.toString().trim())
+                                .append(' ').append(closeToken)
+                            if (insertedAfter) out.append(' ')
+                        } else {
+                            appendAtomic(
+                                input = input,
+                                start = i,
+                                endExclusive = endExclusive,
+                                rawText = input.substring(i, endExclusive),
+                                typeUpper = spec.type,
+                                out = out,
+                                state = state,
+                            )
+                        }
+                        i = endExclusive
+                        continue
+                    }
+                }
+                out.append(input, i, i + runLen)
+                i += runLen
+                continue
             }
 
             out.append(ch)
@@ -498,6 +660,180 @@ object MarkdownPlaceholderProtector {
         return "${prefix}END$suffix"
     }
 
+    private data class EmphasisSpec(
+        val delimiter: String,
+        val type: String,
+    )
+
+    private data class PairedSpec(
+        val openToken: String,
+        val closeToken: String,
+        val openMd: String,
+        val closeMd: String,
+        val insertedSpaceBefore: Boolean,
+        val insertedSpaceAfter: Boolean,
+    )
+
+    private data class PairedEvent(
+        val index: Int,
+        val spec: PairedSpec,
+        val isOpen: Boolean,
+    )
+
+    private fun countDelimiterRun(input: String, start: Int, delimiterChar: Char): Int {
+        var count = 0
+        while (start + count < input.length && input[start + count] == delimiterChar) {
+            count++
+        }
+        return count
+    }
+
+    private fun emphasisSpecFor(ch: Char, runLen: Int): EmphasisSpec? = when {
+        ch == '*' && runLen == 2 -> EmphasisSpec("**", "BOLD")
+        ch == '_' && runLen == 2 -> EmphasisSpec("__", "BOLD")
+        ch == '*' && runLen == 1 -> EmphasisSpec("*", "ITALIC")
+        ch == '_' && runLen == 1 -> EmphasisSpec("_", "ITALIC")
+        ch == '=' && runLen == 2 -> EmphasisSpec("==", "MARK")
+        ch == '~' && runLen == 2 -> EmphasisSpec("~~", "STRIKE")
+        else -> null
+    }
+
+    private fun isLeftFlankingOpener(input: String, start: Int, delimiter: String): Boolean {
+        val after = input.getOrNull(start + delimiter.length) ?: return false
+        if (after.isWhitespace()) return false
+        val before = input.getOrNull(start - 1)
+        val markerChar = delimiter[0]
+        if (markerChar == '=' || markerChar == '~') {
+            return after != markerChar
+        }
+        if (markerChar == '_') {
+            if (isWordChar(before)) return false
+        }
+        if (delimiter == "*" && before != null && before.isDigit() && after.isDigit()) {
+            return false
+        }
+        return !isFlankingPunctuation(after) || before == null || before.isWhitespace() || isFlankingPunctuation(before)
+    }
+
+    private fun isRightFlankingCloser(input: String, start: Int, delimiter: String): Boolean {
+        val before = input.getOrNull(start - 1) ?: return false
+        if (before.isWhitespace()) return false
+        val after = input.getOrNull(start + delimiter.length)
+        val markerChar = delimiter[0]
+        if (markerChar == '=' || markerChar == '~') {
+            return before != markerChar
+        }
+        if (markerChar == '_') {
+            if (isWordChar(after)) return false
+        }
+        if (delimiter == "*" && before.isDigit() && after != null && after.isDigit()) {
+            return false
+        }
+        return !isFlankingPunctuation(before) || after == null || after.isWhitespace() || isFlankingPunctuation(after)
+    }
+
+    private fun findEmphasisClose(input: String, contentStart: Int, delimiter: String): Int {
+        val markerChar = delimiter[0]
+        var p = contentStart
+        while (p < input.length) {
+            val ch = input[p]
+            if (ch == '\n') return -1
+            if (ch == '\\' && p + 1 < input.length && isAsciiPunctuation(input[p + 1])) {
+                p += 2
+                continue
+            }
+            if (ch == '`') {
+                val codeEnd = findInlineCodeEnd(input, p)
+                if (codeEnd > p) {
+                    p = codeEnd
+                    continue
+                }
+            }
+            if (ch == '$') {
+                val mathEnd = findMathEnd(input, p)
+                if (mathEnd > p) {
+                    p = mathEnd
+                    continue
+                }
+            }
+            if (ch == '!' && p + 1 < input.length && input[p + 1] == '[') {
+                val img = parseBracketConstruct(input, p + 1)
+                if (img != null) {
+                    p = img.endExclusive
+                    continue
+                }
+            }
+            if (ch == '[') {
+                val link = parseBracketConstruct(input, p)
+                if (link != null) {
+                    p = link.endExclusive
+                    continue
+                }
+            }
+            if (ch == '<') {
+                if (input.startsWith("<!--", p)) {
+                    val commentClose = input.indexOf("-->", p + 4)
+                    if (commentClose >= 0) {
+                        p = commentClose + 3
+                        continue
+                    }
+                }
+                val slice = input.substring(p)
+                val autolinkMatch = URL_AUTOLINK_REGEX.find(slice) ?: EMAIL_AUTOLINK_REGEX.find(slice)
+                if (autolinkMatch != null) {
+                    p += autolinkMatch.value.length
+                    continue
+                }
+                val tagMatch = HTML_TAG_REGEX.find(slice)
+                if (tagMatch != null) {
+                    p += tagMatch.value.length
+                    continue
+                }
+            }
+            if ((ch == 'h' || ch == 'H') &&
+                (input.startsWith("https://", p, ignoreCase = true) ||
+                    input.startsWith("http://", p, ignoreCase = true))
+            ) {
+                val prev = if (p > 0) input[p - 1] else ' '
+                if (!prev.isLetterOrDigit()) {
+                    val urlMatch = BARE_URL_REGEX.find(input.substring(p))
+                    if (urlMatch != null) {
+                        var url = urlMatch.value
+                        while (url.isNotEmpty() && url.last() in charArrayOf('.', ',', ';', ':', '!', '?')) {
+                            url = url.dropLast(1)
+                        }
+                        if (url.length > "https://".length) {
+                            p += url.length
+                            continue
+                        }
+                    }
+                }
+            }
+            if (ch == markerChar) {
+                val closeRun = countDelimiterRun(input, p, markerChar)
+                if (closeRun == delimiter.length) {
+                    val canClose = p > contentStart && isRightFlankingCloser(input, p, delimiter)
+                    val canOpen = isLeftFlankingOpener(input, p, delimiter)
+                    if (canOpen && !canClose) {
+                        return -1
+                    }
+                    if (canClose) {
+                        return p
+                    }
+                }
+                p += closeRun
+                continue
+            }
+            p++
+        }
+        return -1
+    }
+
+    private fun isWordChar(ch: Char?): Boolean = ch != null && (ch.isLetterOrDigit() || ch == '_')
+
+    private fun isFlankingPunctuation(ch: Char): Boolean =
+        isAsciiPunctuation(ch) || Character.getType(ch) in PUNCTUATION_CHAR_TYPES
+
     private fun isAsciiPunctuation(ch: Char): Boolean =
         ch in '!'..'/' || ch in ':'..'@' || ch in '['..'`' || ch in '{'..'~'
 
@@ -508,6 +844,7 @@ object MarkdownPlaceholderProtector {
         val expectedTokens = mutableListOf<String>()
         val atomicPlaceholders = mutableListOf<MarkdownAtomicPlaceholder>()
         val pairedLinks = mutableListOf<MarkdownPairedLinkPlaceholder>()
+        val pairedEmphasis = mutableListOf<MarkdownPairedEmphasisPlaceholder>()
 
         fun countersCopy(): MutableMap<String, Int> = HashMap(counters)
 
@@ -524,4 +861,14 @@ object MarkdownPlaceholderProtector {
             }
         }
     }
+
+    private val PUNCTUATION_CHAR_TYPES = setOf(
+        Character.CONNECTOR_PUNCTUATION.toInt(),
+        Character.DASH_PUNCTUATION.toInt(),
+        Character.START_PUNCTUATION.toInt(),
+        Character.END_PUNCTUATION.toInt(),
+        Character.INITIAL_QUOTE_PUNCTUATION.toInt(),
+        Character.FINAL_QUOTE_PUNCTUATION.toInt(),
+        Character.OTHER_PUNCTUATION.toInt(),
+    )
 }
