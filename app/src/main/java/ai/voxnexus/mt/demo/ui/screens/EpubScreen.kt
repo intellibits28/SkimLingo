@@ -991,7 +991,7 @@ private fun PreExportSummaryDialog(
                             .testTag("vnmt.epub.preExportAffectedList"),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        for (chapter in summary.affectedChapters) {
+                        summary.affectedChapters.forEachIndexed { chapterIndex, chapter ->
                             Text(
                                 text = stringResource(
                                     R.string.epub_pre_export_chapter_row,
@@ -1001,6 +1001,7 @@ private fun PreExportSummaryDialog(
                                     chapter.failedCount,
                                     chapter.untrackedCount,
                                 ),
+                                modifier = Modifier.testTag("vnmt.epub.preExportAffectedChapter.$chapterIndex"),
                                 style = VoxType.caption,
                                 color = c.ink,
                             )
