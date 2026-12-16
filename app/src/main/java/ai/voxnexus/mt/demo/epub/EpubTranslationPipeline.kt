@@ -40,7 +40,7 @@ class EpubTranslationPipeline(
         pair: LanguagePair,
         selectedChapterPaths: Set<String>? = null,
         existingRecords: Map<BlockId, TranslationRecord> = emptyMap(),
-        plainBlockCharBudget: Int = DEFAULT_PLAIN_BLOCK_CHAR_BUDGET,
+        chunkTokenBudget: Int = DEFAULT_CHUNK_TOKEN_BUDGET,
         onProgress: (BlockProgress) -> Unit = {},
         onPartialText: (BlockId, String) -> Unit = { _, _ -> },
         onRecord: BlockRecordSink = BlockRecordSink {},
@@ -60,7 +60,7 @@ class EpubTranslationPipeline(
                 existingRecords = existingRecords,
                 errorPolicy = BlockErrorPolicy.CONTINUE_NEXT_BLOCK,
                 executionMode = ExecutionMode.USER_VISIBLE_FOREGROUND,
-                maxPlainBlockChunkChars = plainBlockCharBudget,
+                maxChunkTokens = chunkTokenBudget,
             ),
             onProgress = onProgress,
             onPartialText = onPartialText,
@@ -73,7 +73,7 @@ class EpubTranslationPipeline(
         blockId: BlockId,
         translator: DocumentTranslator,
         pair: LanguagePair,
-        plainBlockCharBudget: Int = DEFAULT_PLAIN_BLOCK_CHAR_BUDGET,
+        chunkTokenBudget: Int = DEFAULT_CHUNK_TOKEN_BUDGET,
         onPartialText: (BlockId, String) -> Unit = { _, _ -> },
     ): DocumentTranslationResult = translator.translate(
         document = book.document,
@@ -83,7 +83,7 @@ class EpubTranslationPipeline(
             existingRecords = emptyMap(),
             errorPolicy = BlockErrorPolicy.CONTINUE_NEXT_BLOCK,
             executionMode = ExecutionMode.USER_VISIBLE_FOREGROUND,
-            maxPlainBlockChunkChars = plainBlockCharBudget,
+            maxChunkTokens = chunkTokenBudget,
         ),
         onPartialText = onPartialText,
     )
@@ -137,9 +137,13 @@ class EpubTranslationPipeline(
         private const val DEFAULT_FILE_STEM = "book"
 
         /**
-         * Plain-block character budget (~150-200 English source tokens at 640 chars) paired with
-         * bounded multi-level adaptive sub-chunk recovery on output token truncation.
+         * Script-aware estimated source-token budget (180 tokens) paired with bounded multi-level
+         * halving retry on input overflow or output truncation.
          */
+        const val DEFAULT_CHUNK_TOKEN_BUDGET: Int =
+            DocumentTranslationOptions.DEFAULT_CHUNK_TOKEN_BUDGET
+
+        /** Legacy char budget constant retained for reference compatibility. */
         const val DEFAULT_PLAIN_BLOCK_CHAR_BUDGET: Int =
             DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET
     }

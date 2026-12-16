@@ -135,36 +135,36 @@ class EpubPersistenceAndCacheTest {
 
     @Test
     fun chunkingVersionBumpMissesStaleCacheAndPreservesEditedSegments() = runTest {
-        assertEquals(2, TranslationCacheKeys.CHUNKING_VERSION)
+        assertEquals(3, TranslationCacheKeys.CHUNKING_VERSION)
         val hashV1 = TranslationCacheKeys.cacheSourceHash("Hello world", chunkingVersion = 1)
         val hashV2 = TranslationCacheKeys.cacheSourceHash("Hello world", chunkingVersion = 2)
         val hashV3 = TranslationCacheKeys.cacheSourceHash("Hello world", chunkingVersion = 3)
-        assertEquals(TranslationCacheKeys.cacheSourceHash("Hello world"), hashV2)
+        assertEquals(TranslationCacheKeys.cacheSourceHash("Hello world"), hashV3)
         assertNotEquals(hashV1, hashV2)
         assertNotEquals(hashV2, hashV3)
 
         val store = InMemoryEpubPersistenceStore()
         store.putCachedTranslation(
             TranslationCacheEntry(
-                sourceHash = hashV1,
+                sourceHash = hashV2,
                 sourceLang = "en",
                 targetLang = "my",
-                translation = "v1-cached",
+                translation = "v2-cached",
                 updatedAtMs = 50L,
             ),
         )
-        assertNotNull(store.getCachedTranslation(hashV1, "en", "my"))
-        assertNull(store.getCachedTranslation(hashV2, "en", "my"))
+        assertNotNull(store.getCachedTranslation(hashV2, "en", "my"))
+        assertNull(store.getCachedTranslation(hashV3, "en", "my"))
 
         val book = loadBook(buildEpub(listOf("One", "Two", "Three")), "chunk_bump.epub")
         val pair = DocumentLanguagePair("en", "my")
         val blocks = book.document.blocks
         assertEquals(3, blocks.size)
 
-        // Simulate a book persisted under legacy chunkingVersion = 1 (180-char budget)
-        val coordinatorV1 = EpubPersistenceCoordinator(store, chunkingVersion = 1)
-        val initial = coordinatorV1.rehydrateBook(book, pair, EpubOutputMode.BILINGUAL, null, nowMs = 100L)
-        coordinatorV1.persistBlockOutcome(
+        // Simulate a book persisted under legacy chunkingVersion = 2 (640-char budget)
+        val coordinatorV2 = EpubPersistenceCoordinator(store, chunkingVersion = 2)
+        val initial = coordinatorV2.rehydrateBook(book, pair, EpubOutputMode.BILINGUAL, null, nowMs = 100L)
+        coordinatorV2.persistBlockOutcome(
             jobId = initial.jobId,
             book = book,
             record = TranslationRecord(
@@ -174,12 +174,12 @@ class EpubPersistenceAndCacheTest {
                 sourceHash = blocks[0].sourceHash,
                 pair = pair,
                 status = BlockStatus.COMPLETED,
-                translatedText = "v1-done-One",
+                translatedText = "v2-done-One",
             ),
             previousAttempts = 0,
             nowMs = 110L,
         )
-        coordinatorV1.persistBlockOutcome(
+        coordinatorV2.persistBlockOutcome(
             jobId = initial.jobId,
             book = book,
             record = TranslationRecord(
@@ -189,17 +189,17 @@ class EpubPersistenceAndCacheTest {
                 sourceHash = blocks[1].sourceHash,
                 pair = pair,
                 status = BlockStatus.COMPLETED,
-                translatedText = "v1-flagged-Two",
+                translatedText = "v2-flagged-Two",
             ),
             previousAttempts = 0,
             qaFlags = "REPETITION_LOOP",
             nowMs = 120L,
         )
-        coordinatorV1.markSegmentEdited(initial.jobId, book, blocks[2].id, pair, "user-edited-Three", nowMs = 130L)
+        coordinatorV2.markSegmentEdited(initial.jobId, book, blocks[2].id, pair, "user-edited-Three", nowMs = 130L)
 
-        // Rehydrate under current chunkingVersion = 2 (640-char budget)
-        val coordinatorV2 = EpubPersistenceCoordinator(store)
-        val upgraded = coordinatorV2.rehydrateBook(book, pair, EpubOutputMode.BILINGUAL, null, nowMs = 200L)
+        // Rehydrate under current chunkingVersion = 3 (script-aware 180-token budget)
+        val coordinatorV3 = EpubPersistenceCoordinator(store)
+        val upgraded = coordinatorV3.rehydrateBook(book, pair, EpubOutputMode.BILINGUAL, null, nowMs = 200L)
 
         assertEquals(0, upgraded.cacheHitCount)
         assertEquals(1, upgraded.reusableRecords.size)

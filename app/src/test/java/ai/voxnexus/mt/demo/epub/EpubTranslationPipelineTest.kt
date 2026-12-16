@@ -8,6 +8,7 @@ import ai.voxnexus.mt.demo.engine.PartialListener
 import ai.voxnexus.mt.demo.engine.TranslationBackend
 import ai.voxnexus.mt.demo.engine.Translator
 import ai.voxnexus.mt.demo.translation.SequentialDocumentTranslator
+import ai.voxnexus.mt.demo.translation.TokenBudgetEstimator
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -225,16 +226,16 @@ class EpubTranslationPipelineTest {
             book = book,
             translator = docTranslator,
             pair = LanguagePair("en", "my"),
-            plainBlockCharBudget = 120,
+            chunkTokenBudget = 30,
         )
 
         // Short heading kept single call
         assertTrue("Letter 1" in calls)
-        // Long plain paragraph split into <= 120-char chunks (no single whole call)
+        // Long plain paragraph split into <= 30-token chunks (no single whole call)
         assertTrue(longPlainP1 !in calls)
         val plainChunks = calls.filter { it in longPlainP1 && it != "Letter 1" }
         assertTrue(plainChunks.size >= 2)
-        assertTrue(plainChunks.all { it.length <= 120 })
+        assertTrue(plainChunks.all { TokenBudgetEstimator.estimateTokens(it) <= 30 })
         // Long inline markup paragraph stayed single whole call with placeholders intact
         assertTrue(longInlineP2 in calls)
 

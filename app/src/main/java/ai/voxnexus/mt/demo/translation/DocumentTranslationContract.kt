@@ -51,11 +51,15 @@ data class DocumentTranslationOptions(
     val executionMode: ExecutionMode = ExecutionMode.USER_VISIBLE_FOREGROUND,
     val maxFallbackChars: Int = DEFAULT_MAX_FALLBACK_CHARS,
     val maxPlainBlockChunkChars: Int? = null,
+    val maxChunkTokens: Int? = null,
 ) {
     init {
         require(maxFallbackChars > 0) { "maxFallbackChars must be positive" }
         require(maxPlainBlockChunkChars == null || maxPlainBlockChunkChars > 0) {
             "maxPlainBlockChunkChars must be positive"
+        }
+        require(maxChunkTokens == null || maxChunkTokens > 0) {
+            "maxChunkTokens must be positive"
         }
     }
 
@@ -84,20 +88,30 @@ data class DocumentTranslationOptions(
         const val DEFAULT_MAX_FALLBACK_CHARS: Int = 200
 
         /**
-         * Character budget (640 chars, roughly 150-200 English source tokens) for proactive
-         * sentence/clause chunking of long plain-text blocks. Multi-level adaptive sub-chunking
-         * splits further on [TranslationFailureKind.OUTPUT_TRUNCATED] when dense target scripts expand.
+         * Script-aware estimated source-token budget (180 tokens) for proactive paragraph-first
+         * chunking in the book pipeline. Multi-level halving retry splits further on
+         * [TranslationFailureKind.INPUT_TOO_LONG] or [TranslationFailureKind.OUTPUT_TRUNCATED].
          * Any change to chunking behavior or budget must bump [TranslationCacheKeys.CHUNKING_VERSION].
+         */
+        const val DEFAULT_CHUNK_TOKEN_BUDGET: Int = TokenBudgetEstimator.DEFAULT_CHUNK_TOKEN_BUDGET
+
+        /**
+         * Minimum estimated source token count eligible for recursive halving retry.
+         */
+        const val MIN_ADAPTIVE_SUBCHUNK_TOKENS: Int = TokenBudgetEstimator.MIN_ADAPTIVE_SUBCHUNK_TOKENS
+
+        /**
+         * Legacy character budget kept for backward-compatible callers/tests; the book pipeline
+         * now uses [DEFAULT_CHUNK_TOKEN_BUDGET].
          */
         const val DEFAULT_PLAIN_BLOCK_CHAR_BUDGET: Int = 640
 
         /**
-         * Minimum plain segment length eligible for adaptive half-budget sub-chunk recovery if a
-         * chunk still hits [TranslationFailureKind.OUTPUT_TRUNCATED].
+         * Minimum segment length eligible for legacy char-budget sub-chunk recovery.
          */
         const val MIN_ADAPTIVE_SUBCHUNK_CHARS: Int = 80
 
-        /** Maximum recursive half-budget split depth (`640 -> ~320 -> ~160 -> ~80`). */
+        /** Maximum recursive halving retry depth (`180 -> ~90 -> ~45 -> ~22` estimated tokens). */
         const val MAX_ADAPTIVE_SUBCHUNK_DEPTH: Int = 3
     }
 }

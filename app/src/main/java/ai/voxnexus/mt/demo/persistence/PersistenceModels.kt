@@ -44,12 +44,14 @@ object TranslationCacheKeys {
      *
      * - v1: legacy 180-char plain-block chunk budget (pre-versioned hashes without a chunk suffix).
      * - v2: 640-char plain-block chunk budget with bounded multi-level adaptive sub-chunk recovery.
+     * - v3: script-aware 180-token budget, placeholder-safe depth-0 sentence splitting, and unified
+     *       halving retry on both `INPUT_TOO_LONG` and `OUTPUT_TRUNCATED`.
      *
      * Any future change to chunking behavior, sentence/clause splitting rules, adaptive sub-chunk
-     * depth/floor, or plain-block character budget MUST bump this constant so stale translations
+     * depth/floor, or token/character budget MUST bump this constant so stale translations
      * produced under previous chunking are not silently reused from cache.
      */
-    const val CHUNKING_VERSION: Int = 2
+    const val CHUNKING_VERSION: Int = 3
 
     fun jobId(
         bookSha256: String,

@@ -445,15 +445,16 @@ class SequentialDocumentTranslatorTest {
     }
 
     @Test
-    fun longBlockWithInlinePlaceholdersBypassesProactiveChunking() = runTest {
-        val longInline =
-            "First sentence stays intact. " +
-                "Here is XEM1X an emphasized link XEMEND1X followed by XA1X reference text XAEND1X that spans well past the plain budget."
+    fun longBlockWithInlinePlaceholdersSplitsOnlyAtDepthZeroSentenceBoundaries() = runTest {
+        // Two depth-0 sentences with a paired span completely inside sentence 2 -> safe split!
+        val s1 = "First sentence stays intact as its own coherent opening thought for readers."
+        val s2 = "Here is XEM1X an emphasized phrase XEMEND1X followed by XA1X reference text XAEND1X closing here."
+        val twoSentenceInline = "$s1 $s2"
         val block = ContentBlock(
             id = BlockId("b-inline"),
             order = 0,
             kind = ContentKind.PARAGRAPH,
-            sourceText = longInline,
+            sourceText = twoSentenceInline,
             sourceLocation = SourceLocation("ch1.xhtml#p[0]"),
             structure = BlockStructure(Separation.PARAGRAPH, parentKey = "ch1", ordinalWithinParent = 0),
             expectedPlaceholders = listOf("XEM1X", "XEMEND1X", "XA1X", "XAEND1X"),
@@ -469,11 +470,39 @@ class SequentialDocumentTranslatorTest {
         val result = SequentialDocumentTranslator(provider, clock = { 0L }).translate(
             document = doc,
             pair = LanguagePair("en", "my"),
-            options = DocumentTranslationOptions(maxPlainBlockChunkChars = 50),
+            options = DocumentTranslationOptions(maxChunkTokens = 28),
         )
 
-        assertEquals(listOf(longInline), provider.calls)
+        assertEquals(listOf(s1, s2), provider.calls)
         assertEquals(BlockStatus.COMPLETED, result.records.single().status)
+
+        // Single sentence / paired span spanning across multiple sentences -> depth > 0 -> stays whole!
+        val spanningS1 = "XBOLD1X First sentence starts bold."
+        val spanningS2 = "Second sentence closes it XBOLDEND1X."
+        val spanning = "$spanningS1 $spanningS2"
+        val spanningBlock = ContentBlock(
+            id = BlockId("b-span"),
+            order = 0,
+            kind = ContentKind.PARAGRAPH,
+            sourceText = spanning,
+            sourceLocation = SourceLocation("ch1.xhtml#p[1]"),
+            structure = BlockStructure(Separation.PARAGRAPH, parentKey = "ch1", ordinalWithinParent = 1),
+            expectedPlaceholders = listOf("XBOLD1X", "XBOLDEND1X"),
+        )
+        val spanningDoc = TranslationDocument(
+            DocumentId("epub:span"),
+            SourceRevision("epub-v1:1:span"),
+            "epub",
+            listOf(spanningBlock),
+        )
+        val spanProvider = FakeOrchestratorProvider()
+        val spanResult = SequentialDocumentTranslator(spanProvider, clock = { 0L }).translate(
+            document = spanningDoc,
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(maxChunkTokens = 12),
+        )
+        assertEquals(listOf(spanning), spanProvider.calls)
+        assertEquals(BlockStatus.COMPLETED, spanResult.records.single().status)
     }
 
     @Test
@@ -579,7 +608,7 @@ class SequentialDocumentTranslatorTest {
     }
 
     @Test
-    fun longDenseNarrativeParagraphUses640BudgetAndMultiLevelAdaptiveSubChunkRecovery() = runTest {
+    fun longDenseNarrativeParagraphUsesTokenBudgetAndUnifiedHalvingRecovery() = runTest {
         val mediumParagraph =
             "When I recovered I found myself surrounded by the people of the inn; their countenances expressed a breathless terror, " +
                 "and everyone looked toward the door with trembling anxiety. " +
@@ -587,11 +616,12 @@ class SequentialDocumentTranslatorTest {
         val longDenseParagraph = mediumParagraph + " " +
             "A heavy silence fell across the room whenever the wind rattled the shutters and echoed down the narrow street. " +
             "Slowly I rose from the bed, gathered my scattered strength, and asked what new misfortune awaited me before morning. " +
-            "Nobody answered my question at first, yet every eye turned once more toward the dark staircase leading down to the courtyard."
-        assertTrue(mediumParagraph.length in 250..640)
-        assertTrue(longDenseParagraph.length > 640)
+            "Nobody answered my question at first, yet every eye turned once more toward the dark staircase leading down to the courtyard. " +
+            "Outside the lantern light flickered across wet cobblestones while watchmen called the hour through gathering mist."
+        assertTrue(TokenBudgetEstimator.estimateTokens(mediumParagraph) <= DocumentTranslationOptions.DEFAULT_CHUNK_TOKEN_BUDGET)
+        assertTrue(TokenBudgetEstimator.estimateTokens(longDenseParagraph) > DocumentTranslationOptions.DEFAULT_CHUNK_TOKEN_BUDGET)
 
-        // Simulate ~512-token overflow above 125 chars so 640-char chunks recover through recursive half splitting.
+        // Simulate decoder truncation above 35 estimated tokens so 180-token chunks recover through recursive halving.
         val provider = object : TranslationProvider {
             override val providerId: String = "fake-adaptive"
             override val supportedLanguages: List<String> = listOf("en", "my")
@@ -602,7 +632,7 @@ class SequentialDocumentTranslatorTest {
                 onPartial: (PartialTranslation) -> Unit,
             ): ProviderResult {
                 calls += request.text
-                val truncated = request.text.length > 125
+                val truncated = TokenBudgetEstimator.estimateTokens(request.text) > 35
                 return ProviderResult.Completed(
                     text = if (truncated) "[PART]" else "[${request.text}]",
                     truncated = truncated,
@@ -617,30 +647,30 @@ class SequentialDocumentTranslatorTest {
             document = docOf(longDenseParagraph),
             pair = LanguagePair("en", "my"),
             options = DocumentTranslationOptions(
-                maxPlainBlockChunkChars = DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET,
+                maxChunkTokens = DocumentTranslationOptions.DEFAULT_CHUNK_TOKEN_BUDGET,
             ),
         )
 
-        assertEquals(640, DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET)
+        assertEquals(180, DocumentTranslationOptions.DEFAULT_CHUNK_TOKEN_BUDGET)
         assertEquals(3, DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH)
-        assertFalse("Long paragraph > 640 must split before calling provider", longDenseParagraph in provider.calls)
+        assertFalse("Long paragraph > 180 tokens must split before calling provider", longDenseParagraph in provider.calls)
         assertEquals(BlockStatus.COMPLETED, result.records.single().status)
         assertFalse(result.truncated)
-        assertTrue(provider.calls.any { it.length <= 125 })
+        assertTrue(provider.calls.any { TokenBudgetEstimator.estimateTokens(it) <= 35 })
 
-        // Medium paragraph <= 640 stays 1 single coherent call when no truncation occurs.
+        // Medium paragraph <= 180 tokens stays 1 single coherent call when no truncation occurs.
         val singleCallProvider = FakeOrchestratorProvider(transform = { "OK:$it" })
         val mediumResult = SequentialDocumentTranslator(singleCallProvider, clock = { 0L }).translate(
             document = docOf(mediumParagraph),
             pair = LanguagePair("en", "my"),
             options = DocumentTranslationOptions(
-                maxPlainBlockChunkChars = DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET,
+                maxChunkTokens = DocumentTranslationOptions.DEFAULT_CHUNK_TOKEN_BUDGET,
             ),
         )
         assertEquals(listOf(mediumParagraph), singleCallProvider.calls)
         assertEquals(BlockStatus.COMPLETED, mediumResult.records.single().status)
 
-        // Irreducible short chunk (< MIN_ADAPTIVE_SUBCHUNK_CHARS) still fails cleanly with OUTPUT_TRUNCATED.
+        // Irreducible short chunk (< MIN_ADAPTIVE_SUBCHUNK_TOKENS) still fails cleanly with OUTPUT_TRUNCATED.
         val alwaysTruncatedProvider = object : TranslationProvider {
             override val providerId: String = "always-trunc"
             override val supportedLanguages: List<String> = listOf("en", "my")
@@ -654,7 +684,7 @@ class SequentialDocumentTranslatorTest {
             document = docOf("Brief line."),
             pair = LanguagePair("en", "my"),
             options = DocumentTranslationOptions(
-                maxPlainBlockChunkChars = DocumentTranslationOptions.DEFAULT_PLAIN_BLOCK_CHAR_BUDGET,
+                maxChunkTokens = DocumentTranslationOptions.DEFAULT_CHUNK_TOKEN_BUDGET,
             ),
         )
         assertTrue(shortTruncated.truncated)
@@ -663,10 +693,253 @@ class SequentialDocumentTranslatorTest {
     }
 
     @Test
+    fun cjkThaiAndMyanmarLongParagraphsChunkUnderTokenBudgetEvenUnder640Chars() = runTest {
+        // Each script sample is < 300 chars (would never split under flat 640 chars) but > 180 tokens!
+        val zhUnit = "\u8fd9\u662f\u4e00\u4e2a\u957f\u5ea6\u8d85\u8fc7\u9884\u7b97\u7684\u4e2d\u6587\u53e5\u5b50\u793a\u4f8b\uff0c\u7528\u4e8e\u9a8c\u8bc1\u5206\u5757\u529f\u80fd\u3002"
+        val zhParagraph = zhUnit.repeat(8) // 240 chars (~288 tokens)
+        assertTrue(zhParagraph.length < 640)
+        assertTrue(TokenBudgetEstimator.estimateTokens(zhParagraph) > 180)
+
+        val zhProvider = FakeOrchestratorProvider()
+        val zhResult = SequentialDocumentTranslator(zhProvider, clock = { 0L }).translate(
+            document = docOf(zhParagraph),
+            pair = LanguagePair("zh", "my"),
+            options = DocumentTranslationOptions(maxChunkTokens = DocumentTranslationOptions.DEFAULT_CHUNK_TOKEN_BUDGET),
+        )
+        assertTrue("CJK < 640 chars must split under 180-token budget", zhProvider.calls.size >= 2)
+        assertTrue(zhProvider.calls.all { TokenBudgetEstimator.estimateTokens(it) <= 180 })
+        assertEquals(BlockStatus.COMPLETED, zhResult.records.single().status)
+
+        // CJK overlong single sentence splits at CJK clause punctuation (\uFF0C, \uFF1B, \uFF1A, \u3001)
+        val zhOverlongClause = ("\u7b2c\u4e00\u5206\u53e5\u5185\u5bb9\u8f83\u957f\u9700\u8981\u6309\u6807\u70b9\u5207\u5206\uff0c" +
+            "\u7b2c\u4e8c\u5206\u53e5\u4fdd\u6301\u8bed\u4e49\u5b8c\u6574\uff1b" +
+            "\u7b2c\u4e09\u5206\u53e5\u5305\u542b\u5217\u4e3e\u9879\u76ee\u4e00\u3001\u9879\u76ee\u4e8c\uff1a" +
+            "\u7b2c\u56db\u5206\u53e5\u7ee7\u7eed\u5ef6\u4f38\u8bf4\u660e\u5404\u9879\u7ec6\u8282\uff0c").repeat(3) + "\u7ed3\u5c3e\u3002"
+        val zhClauseChunks = TextSegmenter.chunkByTokenBudget(zhOverlongClause, "zh", maxTokens = 80)
+        assertTrue(zhClauseChunks.size >= 3)
+        assertTrue(zhClauseChunks.all { TokenBudgetEstimator.estimateTokens(it) <= 80 })
+        assertTrue(zhClauseChunks.dropLast(1).any {
+            it.endsWith("\uff0c") || it.endsWith("\uff1b") || it.endsWith("\uff1a") || it.endsWith("\u3001")
+        })
+
+        // Thai paragraph < 640 chars splits under 180 tokens and joins cleanly without inserting spaces
+        val thParagraph = "\u0e19\u0e35\u0e48\u0e04\u0e37\u0e2d\u0e1b\u0e23\u0e30\u0e42\u0e22\u0e04\u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22\u0e17\u0e35\u0e48\u0e22\u0e32\u0e27\u0e40\u0e01\u0e34\u0e19\u0e07\u0e1a\u0e1b\u0e23\u0e30\u0e21\u0e32\u0e13 ".repeat(8).trim()
+        assertTrue(thParagraph.length < 640)
+        val thChunks = TextSegmenter.chunkByTokenBudget(thParagraph, "th", maxTokens = 180)
+        assertTrue(thChunks.size >= 2)
+        assertTrue(thChunks.all { TokenBudgetEstimator.estimateTokens(it) <= 180 })
+
+        // Myanmar paragraph < 640 chars splits under 180 tokens
+        val mySentence = "\u1024\u1005\u102c\u1015\u102d\u102f\u1012\u103a\u101e\u100a\u103a \u1005\u1000\u102c\u1038\u101c\u102f\u1036\u1038\u1021\u101b\u1031\u1021\u1010\u103d\u1000\u103a\u1000\u102d\u102f \u1005\u1019\u103a\u1038\u101e\u1015\u103a\u101e\u100a\u103a\u104b "
+        val myParagraph = mySentence.repeat(6).trim()
+        assertTrue(myParagraph.length < 640)
+        val myChunks = TextSegmenter.chunkByTokenBudget(myParagraph, "my", maxTokens = 180)
+        assertTrue(myChunks.size >= 2)
+        assertTrue(myChunks.all { TokenBudgetEstimator.estimateTokens(it) <= 180 })
+        assertEquals("", TextSegmenter.joiner("my"))
+        assertEquals("", TextSegmenter.joiner("th"))
+        assertEquals("", TextSegmenter.joiner("zh"))
+
+        // Hard-cut never splits inside a placeholder token (X<TYPE><N>X)
+        val hardCutSource = "A".repeat(17) + "XURL999X" + "B".repeat(20)
+        val hardChunks = TextSegmenter.chunks(hardCutSource, maxChars = 20)
+        assertTrue(hardChunks.size >= 2)
+        assertTrue(hardChunks.any { "XURL999X" in it })
+        assertFalse(hardChunks.any { it.endsWith("XURL") || it.startsWith("999X") })
+    }
+
+    @Test
+    fun inputTooLongHalvingRetriesWholeAndProactiveChunksAndHandlesPlaceholdersSafely() = runTest {
+        // 1. Whole-block + proactive chunk hitting INPUT_TOO_LONG recovers via recursive halving (up to depth 3)
+        val pSentences = (1..8).joinToString(" ") { idx ->
+            "Sentence number $idx carries enough words to exercise multi-level halving cleanly."
+        }
+        val provider = object : TranslationProvider {
+            override val providerId: String = "too-long-sim"
+            override val supportedLanguages: List<String> = listOf("en", "my")
+            val calls = mutableListOf<String>()
+
+            override suspend fun translate(
+                request: TranslationRequest,
+                onPartial: (PartialTranslation) -> Unit,
+            ): ProviderResult {
+                calls += request.text
+                if (TokenBudgetEstimator.estimateTokens(request.text) > 25) {
+                    return ProviderResult.Failed(
+                        TranslationFailure(
+                            kind = TranslationFailureKind.INPUT_TOO_LONG,
+                            retryable = true,
+                            detail = "the text exceeds limit",
+                            providerCode = "INPUT_TOO_LONG",
+                        ),
+                    )
+                }
+                return ProviderResult.Completed(
+                    text = "[${request.text}]",
+                    truncated = false,
+                    metrics = ProviderMetrics(wallMs = 3.0),
+                )
+            }
+
+            override fun cancel() {}
+        }
+
+        val recovered = SequentialDocumentTranslator(provider, clock = { 0L }).translate(
+            document = docOf(pSentences),
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(maxChunkTokens = 180),
+        )
+        assertEquals(BlockStatus.COMPLETED, recovered.records.single().status)
+        assertTrue("Expected halving calls below 25 tokens", provider.calls.any { TokenBudgetEstimator.estimateTokens(it) <= 25 })
+
+        // 2. Placeholder-bearing block hitting INPUT_TOO_LONG splits ONLY at depth-0 sentence boundaries
+        val phS1 = "Opening sentence introduces XBOLD1X key concept XBOLDEND1X clearly with plenty of framing context for encoders."
+        val phS2 = "Second sentence closes the explanation with XURL1X and concise final remarks for the reader."
+        val phBlock = ContentBlock(
+            id = BlockId("b-ph-long"),
+            order = 0,
+            kind = ContentKind.PARAGRAPH,
+            sourceText = "$phS1 $phS2",
+            sourceLocation = SourceLocation("doc.md#p[0]"),
+            structure = BlockStructure(Separation.PARAGRAPH, parentKey = "ch0", ordinalWithinParent = 0),
+            expectedPlaceholders = listOf("XBOLD1X", "XBOLDEND1X", "XURL1X"),
+        )
+        val phDoc = TranslationDocument(
+            DocumentId("md:ph"),
+            SourceRevision("md-v1:1:ph"),
+            "markdown",
+            listOf(phBlock),
+        )
+        val phProvider = object : TranslationProvider {
+            override val providerId: String = "ph-too-long"
+            override val supportedLanguages: List<String> = listOf("en", "my")
+            val calls = mutableListOf<String>()
+
+            override suspend fun translate(
+                request: TranslationRequest,
+                onPartial: (PartialTranslation) -> Unit,
+            ): ProviderResult {
+                calls += request.text
+                if (request.text == "$phS1 $phS2") {
+                    return ProviderResult.Failed(
+                        TranslationFailure(
+                            kind = TranslationFailureKind.INPUT_TOO_LONG,
+                            retryable = true,
+                            detail = "input too long",
+                        ),
+                    )
+                }
+                return ProviderResult.Completed(
+                    text = "TR:${request.text}",
+                    truncated = false,
+                    metrics = ProviderMetrics(wallMs = 2.0),
+                )
+            }
+
+            override fun cancel() {}
+        }
+        val phRes = SequentialDocumentTranslator(phProvider, clock = { 0L }).translate(
+            document = phDoc,
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(maxChunkTokens = 180),
+        )
+        assertEquals(listOf("$phS1 $phS2", phS1, phS2), phProvider.calls)
+        assertEquals(BlockStatus.COMPLETED, phRes.records.single().status)
+
+        // 3. Unsplittable placeholder block (paired span across sentences) hitting INPUT_TOO_LONG never reaches unsafe 200-char split!
+        val unsafeSpan = "XBOLD1X ${"Word ".repeat(45)}first part. ${"Word ".repeat(45)}second part XBOLDEND1X."
+        val unsafeBlock = ContentBlock(
+            id = BlockId("b-unsafe"),
+            order = 0,
+            kind = ContentKind.PARAGRAPH,
+            sourceText = unsafeSpan,
+            sourceLocation = SourceLocation("doc.md#p[1]"),
+            structure = BlockStructure(Separation.PARAGRAPH, parentKey = "ch0", ordinalWithinParent = 1),
+            expectedPlaceholders = listOf("XBOLD1X", "XBOLDEND1X"),
+        )
+        val unsafeDoc = TranslationDocument(DocumentId("md:unsafe"), SourceRevision("md-v1:2:u"), "markdown", listOf(unsafeBlock))
+        val unsafeProvider = FakeOrchestratorProvider(failOn = unsafeSpan) // simulates non-split or check call count on INPUT_TOO_LONG
+        val tooLongSingleProvider = object : TranslationProvider {
+            override val providerId: String = "too-long-unsafe"
+            override val supportedLanguages: List<String> = listOf("en", "my")
+            val calls = mutableListOf<String>()
+            override suspend fun translate(request: TranslationRequest, onPartial: (PartialTranslation) -> Unit): ProviderResult {
+                calls += request.text
+                return ProviderResult.Failed(TranslationFailure(TranslationFailureKind.INPUT_TOO_LONG, true, "too long"))
+            }
+            override fun cancel() {}
+        }
+        val unsafeRes = SequentialDocumentTranslator(tooLongSingleProvider, clock = { 0L }).translate(
+            document = unsafeDoc,
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(maxChunkTokens = 180),
+        )
+        assertEquals(listOf(unsafeSpan), tooLongSingleProvider.calls)
+        assertEquals(BlockStatus.FAILED, unsafeRes.records.single().status)
+        assertEquals(TranslationFailureKind.INPUT_TOO_LONG, unsafeRes.records.single().failure?.kind)
+        unsafeProvider.calls
+    }
+
+    @Test
+    fun stylisticPlainTextRetryHalvesOnTruncationAndEmptyOutputStaysCompletedNoRetry() = runTest {
+        // Stylistic retry that truncates whole should halve and complete with INLINE_MARKUP_DROPPED
+        val longStyled = "This XEM1X first long styled sentence has enough words to fill more than thirty tokens easily XEMEND1X. " +
+            "This second plain sentence also adds more than twenty tokens so halving produces two chunks cleanly."
+        val styledBlock = ContentBlock(
+            id = BlockId("b-style-trunc"),
+            order = 0,
+            kind = ContentKind.PARAGRAPH,
+            sourceText = longStyled,
+            sourceLocation = SourceLocation("ch1.xhtml#p[0]"),
+            structure = BlockStructure(Separation.PARAGRAPH, parentKey = "ch1", ordinalWithinParent = 0),
+            expectedPlaceholders = listOf("XEM1X", "XEMEND1X"),
+        )
+        val styledDoc = TranslationDocument(DocumentId("epub:st"), SourceRevision("epub-v1:1:st"), "epub", listOf(styledBlock))
+        val styleProvider = object : TranslationProvider {
+            override val providerId: String = "style-trunc"
+            override val supportedLanguages: List<String> = listOf("en", "my")
+            val calls = mutableListOf<String>()
+            override suspend fun translate(request: TranslationRequest, onPartial: (PartialTranslation) -> Unit): ProviderResult {
+                calls += request.text
+                if ("XEM1X" in request.text) {
+                    return ProviderResult.Completed("DROPPED EM MARKERS", truncated = false, metrics = ProviderMetrics(wallMs = 1.0))
+                }
+                val trunc = TokenBudgetEstimator.estimateTokens(request.text) > 35
+                return ProviderResult.Completed(
+                    text = if (trunc) "[PART]" else "TR:${request.text}",
+                    truncated = trunc,
+                    metrics = ProviderMetrics(wallMs = 2.0),
+                )
+            }
+            override fun cancel() {}
+        }
+        val styleRes = SequentialDocumentTranslator(styleProvider, clock = { 0L }).translate(
+            document = styledDoc,
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(maxChunkTokens = 180),
+        )
+        assertEquals(BlockStatus.COMPLETED, styleRes.records.single().status)
+        assertEquals(listOf(TranslationWarning.INLINE_MARKUP_DROPPED), styleRes.records.single().warnings)
+        assertTrue(styleProvider.calls.any { "XEM1X" !in it && TokenBudgetEstimator.estimateTokens(it) <= 35 })
+
+        // Empty non-truncated output stays COMPLETED with no retry (left to QA EMPTY_OR_TOO_SHORT)
+        val emptyProvider = FakeOrchestratorProvider(transform = { "" })
+        val emptyRes = SequentialDocumentTranslator(emptyProvider, clock = { 0L }).translate(
+            document = docOf("One short sentence that yields empty model output cleanly."),
+            pair = LanguagePair("en", "my"),
+            options = DocumentTranslationOptions(maxChunkTokens = 180),
+        )
+        assertEquals(1, emptyProvider.calls.size)
+        assertEquals(BlockStatus.COMPLETED, emptyRes.records.single().status)
+        assertEquals("", emptyRes.records.single().translatedText)
+    }
+
+    @Test
     fun stage3TranslationClassesHaveZeroForbiddenDependencies() {
         val classes = listOf(
             SequentialDocumentTranslator::class.java,
             TextSegmenter::class.java,
+            TokenBudgetEstimator::class.java,
         )
         val forbiddenPrefixes = listOf(
             "android.",
