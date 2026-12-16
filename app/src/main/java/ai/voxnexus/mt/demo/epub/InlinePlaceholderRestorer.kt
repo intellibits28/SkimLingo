@@ -16,9 +16,16 @@ import org.w3c.dom.Node
  */
 internal object InlinePlaceholderRestorer {
     private val COLLAPSE_SPACES = Regex(" {2,}")
+    private val ANY_PLACEHOLDER_TOKEN = Regex("X[A-Z]+[1-9][0-9]*X")
 
     sealed interface PlaceholderRestoreOutcome {
         data class Restored(val nodes: List<Node>) : PlaceholderRestoreOutcome
+        data class Repaired(
+            val nodes: List<Node>,
+            val repairedTokens: List<String>,
+            val droppedEmphasis: Boolean,
+            val reason: String,
+        ) : PlaceholderRestoreOutcome
         data class PlainTextFallback(val nodes: List<Node>, val reason: String) : PlaceholderRestoreOutcome
         data class PreserveOriginal(val reason: String) : PlaceholderRestoreOutcome
     }
@@ -43,9 +50,14 @@ internal object InlinePlaceholderRestorer {
         placeholders: List<InlinePlaceholderMeta>,
         inlineTagsUsed: Set<String>,
         stripIds: Boolean,
+        allowDroppedEmphasis: Boolean = false,
     ): PlaceholderRestoreOutcome {
         if (expectedPlaceholders.isEmpty() && placeholders.isEmpty()) {
-            return PlaceholderRestoreOutcome.Restored(listOf(doc.createTextNode(translatedText)))
+            return if (ANY_PLACEHOLDER_TOKEN.containsMatchIn(translatedText)) {
+                PlaceholderRestoreOutcome.PreserveOriginal("Unexpected placeholder token in plain block")
+            } else {
+                PlaceholderRestoreOutcome.Restored(listOf(doc.createTextNode(translatedText)))
+            }
         }
 
         val effectiveExpected = if (expectedPlaceholders.isNotEmpty()) {
@@ -69,24 +81,208 @@ internal object InlinePlaceholderRestorer {
             }
         }
 
+        return repairOrFallback(
+            doc = doc,
+            translatedText = translatedText,
+            effectiveExpected = effectiveExpected,
+            placeholders = placeholders,
+            inlineTagsUsed = inlineTagsUsed,
+            stripIds = stripIds,
+            allowDroppedEmphasis = allowDroppedEmphasis,
+            mismatchReason = mismatchReason,
+        )
+    }
+
+    private fun repairOrFallback(
+        doc: Document,
+        translatedText: String,
+        effectiveExpected: List<String>,
+        placeholders: List<InlinePlaceholderMeta>,
+        inlineTagsUsed: Set<String>,
+        stripIds: Boolean,
+        allowDroppedEmphasis: Boolean,
+        mismatchReason: String,
+    ): PlaceholderRestoreOutcome {
+        val metaByToken = LinkedHashMap<String, InlinePlaceholderMeta>(placeholders.size * 2)
+        for (meta in placeholders) {
+            metaByToken[meta.openToken] = meta
+            meta.closeToken?.let { metaByToken[it] = meta }
+        }
+
+        val droppedRepairable = mutableListOf<InlinePlaceholderMeta>()
+        val survivingMetas = mutableListOf<InlinePlaceholderMeta>()
+        var droppedEmphasis = false
+
+        for (meta in placeholders) {
+            val isRepairable = meta.tagName == "img" ||
+                meta.isNoteReference ||
+                InlineMarkupPolicy.isRepairableAtomPlaceholder(meta.openToken)
+            val isEmphasisOrStylistic = InlineMarkupPolicy.isEmphasisPlaceholder(meta.openToken) ||
+                meta.tagName.lowercase() in InlineMarkupPolicy.STYLISTIC_RETRY_TAGS
+            val openPresentExactOnce = countOccurrences(translatedText, meta.openToken) == 1
+            val closePresentExactOnce = meta.closeToken == null || countOccurrences(translatedText, meta.closeToken) == 1
+            val metaPresent = openPresentExactOnce && closePresentExactOnce
+
+            when {
+                isRepairable -> {
+                    if (metaPresent) {
+                        survivingMetas += meta
+                    } else if (meta.openToken !in translatedText && meta.closeToken == null) {
+                        droppedRepairable += meta
+                    } else {
+                        return PlaceholderRestoreOutcome.PreserveOriginal(mismatchReason)
+                    }
+                }
+                isEmphasisOrStylistic -> {
+                    if (metaPresent && !allowDroppedEmphasis) {
+                        survivingMetas += meta
+                    } else if (allowDroppedEmphasis ||
+                        InlineMarkupPolicy.mismatchActionFor(inlineTagsUsed.ifEmpty { placeholders.map { it.tagName }.toSet() }) ==
+                        InlineMarkupPolicy.MismatchAction.RETRY_PLAIN_TEXT_ONCE_WITH_WARNING
+                    ) {
+                        if (metaPresent && !allowDroppedEmphasis) {
+                            survivingMetas += meta
+                        } else {
+                            droppedEmphasis = true
+                        }
+                    } else {
+                        return PlaceholderRestoreOutcome.PreserveOriginal(mismatchReason)
+                    }
+                }
+                else -> {
+                    // Structural link or unknown tag must remain exact-once intact
+                    if (!metaPresent) {
+                        return PlaceholderRestoreOutcome.PreserveOriginal(mismatchReason)
+                    }
+                    survivingMetas += meta
+                }
+            }
+        }
+
         val tagsForPolicy = inlineTagsUsed.ifEmpty {
             placeholders.map { it.tagName }.toSet()
         }
-        return when (InlineMarkupPolicy.mismatchActionFor(tagsForPolicy)) {
-            InlineMarkupPolicy.MismatchAction.FAIL_PRESERVE_ORIGINAL -> {
-                PlaceholderRestoreOutcome.PreserveOriginal(mismatchReason)
-            }
-            InlineMarkupPolicy.MismatchAction.RETRY_PLAIN_TEXT_ONCE_WITH_WARNING -> {
+        if (droppedRepairable.isEmpty() && !allowDroppedEmphasis) {
+            return if (InlineMarkupPolicy.mismatchActionFor(tagsForPolicy) ==
+                InlineMarkupPolicy.MismatchAction.RETRY_PLAIN_TEXT_ONCE_WITH_WARNING
+            ) {
                 val cleaned = stripPlaceholderTokens(translatedText, effectiveExpected, placeholders)
-                if (cleaned.isBlank()) {
-                    PlaceholderRestoreOutcome.PreserveOriginal("$mismatchReason; plain fallback became empty")
+                if (cleaned.isBlank() || ANY_PLACEHOLDER_TOKEN.containsMatchIn(cleaned)) {
+                    PlaceholderRestoreOutcome.PreserveOriginal("$mismatchReason; plain fallback invalid")
                 } else {
                     PlaceholderRestoreOutcome.PlainTextFallback(
                         nodes = listOf(doc.createTextNode(cleaned)),
                         reason = mismatchReason,
                     )
                 }
+            } else {
+                PlaceholderRestoreOutcome.PreserveOriginal(mismatchReason)
             }
+        }
+
+        if (droppedRepairable.isEmpty() && !droppedEmphasis) {
+            return if (InlineMarkupPolicy.mismatchActionFor(tagsForPolicy) ==
+                InlineMarkupPolicy.MismatchAction.RETRY_PLAIN_TEXT_ONCE_WITH_WARNING
+            ) {
+                val cleaned = stripPlaceholderTokens(translatedText, effectiveExpected, placeholders)
+                if (cleaned.isBlank() || ANY_PLACEHOLDER_TOKEN.containsMatchIn(cleaned)) {
+                    PlaceholderRestoreOutcome.PreserveOriginal("$mismatchReason; plain fallback invalid")
+                } else {
+                    PlaceholderRestoreOutcome.PlainTextFallback(
+                        nodes = listOf(doc.createTextNode(cleaned)),
+                        reason = mismatchReason,
+                    )
+                }
+            } else {
+                PlaceholderRestoreOutcome.PreserveOriginal(mismatchReason)
+            }
+        }
+
+        val survivingTokens = survivingMetas.flatMap { listOfNotNull(it.openToken, it.closeToken) }
+        val survivingTokenSet = survivingTokens.toSet()
+        val survivingExpected = effectiveExpected.filter { it in survivingTokenSet }
+        val cleanedText = InlineMarkupPolicy.cleanPlaceholderDebris(translatedText, keepTokens = survivingTokenSet)
+        if (cleanedText.isBlank()) {
+            return PlaceholderRestoreOutcome.PreserveOriginal("$mismatchReason; cleaned output empty")
+        }
+
+        val baseNodes: MutableList<Node> = if (survivingMetas.isEmpty()) {
+            if (ANY_PLACEHOLDER_TOKEN.containsMatchIn(cleanedText)) {
+                return PlaceholderRestoreOutcome.PreserveOriginal("$mismatchReason; placeholder debris remained")
+            }
+            mutableListOf(doc.createTextNode(cleanedText))
+        } else {
+            when (
+                val survivingOutcome = attemptRestore(
+                    doc = doc,
+                    translatedText = cleanedText,
+                    expectedPlaceholders = survivingExpected,
+                    placeholders = survivingMetas,
+                    stripIds = stripIds,
+                )
+            ) {
+                is AttemptResult.Success -> survivingOutcome.nodes.toMutableList()
+                is AttemptResult.Failure -> {
+                    // If dropped emphasis failed due to surviving emphasis tokens interacting, try stripping all emphasis
+                    val nonEmphasisSurviving = survivingMetas.filterNot {
+                        InlineMarkupPolicy.isEmphasisPlaceholder(it.openToken) ||
+                            it.tagName.lowercase() in InlineMarkupPolicy.STYLISTIC_RETRY_TAGS
+                    }
+                    if (nonEmphasisSurviving.size == survivingMetas.size) {
+                        return PlaceholderRestoreOutcome.PreserveOriginal(survivingOutcome.reason)
+                    }
+                    val strictSet = nonEmphasisSurviving.flatMap { listOfNotNull(it.openToken, it.closeToken) }.toSet()
+                    val strictExpected = effectiveExpected.filter { it in strictSet }
+                    val strictCleaned = InlineMarkupPolicy.cleanPlaceholderDebris(translatedText, keepTokens = strictSet)
+                    if (strictCleaned.isBlank()) {
+                        return PlaceholderRestoreOutcome.PreserveOriginal("$mismatchReason; cleaned output empty")
+                    }
+                    droppedEmphasis = true
+                    if (nonEmphasisSurviving.isEmpty()) {
+                        if (ANY_PLACEHOLDER_TOKEN.containsMatchIn(strictCleaned)) {
+                            return PlaceholderRestoreOutcome.PreserveOriginal("$mismatchReason; placeholder debris remained")
+                        }
+                        mutableListOf(doc.createTextNode(strictCleaned))
+                    } else {
+                        when (
+                            val retrySurviving = attemptRestore(
+                                doc = doc,
+                                translatedText = strictCleaned,
+                                expectedPlaceholders = strictExpected,
+                                placeholders = nonEmphasisSurviving,
+                                stripIds = stripIds,
+                            )
+                        ) {
+                            is AttemptResult.Success -> retrySurviving.nodes.toMutableList()
+                            is AttemptResult.Failure -> return PlaceholderRestoreOutcome.PreserveOriginal(retrySurviving.reason)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (containsPlaceholderTokenInNodes(baseNodes)) {
+            return PlaceholderRestoreOutcome.PreserveOriginal("Placeholder debris remained in restored nodes")
+        }
+
+        val xhtmlNs = doc.documentElement?.namespaceURI
+        for (dropped in droppedRepairable) {
+            baseNodes += doc.createTextNode(" ")
+            baseNodes += createInlineElement(doc, xhtmlNs, dropped, stripIds)
+        }
+
+        return if (droppedRepairable.isNotEmpty()) {
+            PlaceholderRestoreOutcome.Repaired(
+                nodes = baseNodes,
+                repairedTokens = droppedRepairable.map { it.openToken },
+                droppedEmphasis = droppedEmphasis,
+                reason = mismatchReason,
+            )
+        } else {
+            PlaceholderRestoreOutcome.PlainTextFallback(
+                nodes = baseNodes,
+                reason = mismatchReason,
+            )
         }
     }
 
@@ -171,21 +367,6 @@ internal object InlinePlaceholderRestorer {
             }
         }
 
-        fun createInlineElement(meta: InlinePlaceholderMeta): Element {
-            val el = if (!xhtmlNs.isNullOrBlank()) {
-                doc.createElementNS(xhtmlNs, meta.tagName)
-            } else {
-                doc.createElement(meta.tagName)
-            }
-            for ((attrName, attrValue) in meta.attributes) {
-                if (stripIds && (attrName.equals("id", ignoreCase = true) || attrName.equals("xml:id", ignoreCase = true))) {
-                    continue
-                }
-                el.setAttribute(attrName, attrValue)
-            }
-            return el
-        }
-
         for (match in matches) {
             if (match.start > cursor) {
                 val segment = translatedText.substring(cursor, match.start)
@@ -194,7 +375,7 @@ internal object InlinePlaceholderRestorer {
                 }
             }
             if (match.isOpen) {
-                val element = createInlineElement(match.meta)
+                val element = createInlineElement(doc, xhtmlNs, match.meta, stripIds)
                 if (match.meta.closeToken == null) {
                     appendToCurrentParent(element)
                 } else {
@@ -222,6 +403,54 @@ internal object InlinePlaceholderRestorer {
         }
 
         return AttemptResult.Success(rootNodes)
+    }
+
+    private fun createInlineElement(
+        doc: Document,
+        xhtmlNs: String?,
+        meta: InlinePlaceholderMeta,
+        stripIds: Boolean,
+    ): Element {
+        val el = if (!xhtmlNs.isNullOrBlank()) {
+            doc.createElementNS(xhtmlNs, meta.tagName)
+        } else {
+            doc.createElement(meta.tagName)
+        }
+        for ((attrName, attrValue) in meta.attributes) {
+            if (stripIds && (attrName.equals("id", ignoreCase = true) || attrName.equals("xml:id", ignoreCase = true))) {
+                continue
+            }
+            el.setAttribute(attrName, attrValue)
+        }
+        if (meta.closeToken == null && meta.rawInnerText.isNotEmpty()) {
+            el.appendChild(doc.createTextNode(meta.rawInnerText))
+        }
+        return el
+    }
+
+    private fun containsPlaceholderTokenInNodes(nodes: List<Node>): Boolean {
+        fun hasToken(node: Node): Boolean {
+            if (node.nodeType == Node.TEXT_NODE || node.nodeType == Node.CDATA_SECTION_NODE) {
+                if (ANY_PLACEHOLDER_TOKEN.containsMatchIn(node.nodeValue.orEmpty())) return true
+            }
+            var child = node.firstChild
+            while (child != null) {
+                if (hasToken(child)) return true
+                child = child.nextSibling
+            }
+            return false
+        }
+        return nodes.any(::hasToken)
+    }
+
+    private fun countOccurrences(haystack: String, needle: String): Int {
+        var count = 0
+        var index = haystack.indexOf(needle)
+        while (index >= 0) {
+            count++
+            index = haystack.indexOf(needle, index + needle.length)
+        }
+        return count
     }
 
     private fun stripPlaceholderTokens(

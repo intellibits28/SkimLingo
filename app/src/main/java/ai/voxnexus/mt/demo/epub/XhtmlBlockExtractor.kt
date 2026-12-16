@@ -15,6 +15,8 @@ data class InlinePlaceholderMeta(
     val closeToken: String?,
     val tagName: String,
     val attributes: Map<String, String>,
+    val rawInnerText: String = "",
+    val isNoteReference: Boolean = false,
 )
 
 internal data class ExtractedXhtmlBlock(
@@ -48,6 +50,7 @@ internal object XhtmlBlockExtractor {
     )
 
     private val WHITESPACE_RUN = Regex("\\s+")
+    private val NOTE_REF_INNER_REGEX = Regex("^(?:\\[?\\d{1,4}\\]?|[*\u2020\u2021\u00A7]+)$")
 
     fun extractChapter(xhtmlBytes: ByteArray, chapterPath: String): List<ExtractedXhtmlBlock> {
         val doc = EpubContentXmlParser.parse(xhtmlBytes, chapterPath)
@@ -160,6 +163,11 @@ internal object XhtmlBlockExtractor {
 
         val normalized = rawOutput.toString().replace(WHITESPACE_RUN, " ").trim()
         if (normalized.isEmpty()) return null
+        if (tagsUsed == setOf("img") &&
+            InlineMarkupPolicy.stripPlaceholderTokens(normalized, expectedTokens).isEmpty()
+        ) {
+            return null
+        }
 
         val (kind, separation) = classifyBlock(blockTag)
         return ExtractedXhtmlBlock(
@@ -196,13 +204,36 @@ internal object XhtmlBlockExtractor {
                     return
                 }
                 if (tag in InlineMarkupPolicy.ALLOWED_INLINE_TAGS) {
+                    val childNodes = childNodesOf(el)
+                    val attrs = extractAttributes(el)
+                    val noteLabel = buildRawTextSnapshot(childNodes).replace(WHITESPACE_RUN, " ").trim()
+                    if (tag == "a" && isNoteReferenceAnchor(noteLabel, attrs)) {
+                        val (openToken, _) = nextCollisionFreeTokens(
+                            tag = "note",
+                            hasInnerText = false,
+                            rawPlainText = rawPlainText,
+                            counters = counters,
+                        )
+                        tagsUsed += tag
+                        placeholders += InlinePlaceholderMeta(
+                            openToken = openToken,
+                            closeToken = null,
+                            tagName = tag,
+                            attributes = attrs,
+                            rawInnerText = noteLabel,
+                            isNoteReference = true,
+                        )
+                        expectedTokens += openToken
+                        appendSpacedToken(out, openToken)
+                        return
+                    }
+
                     val innerTextBuilder = StringBuilder()
                     val nestedPlaceholders = mutableListOf<InlinePlaceholderMeta>()
                     val nestedTokens = mutableListOf<String>()
                     val nestedTags = LinkedHashSet<String>()
 
-                    var child = el.firstChild
-                    while (child != null) {
+                    for (child in childNodes) {
                         appendInlineNode(
                             node = child,
                             out = innerTextBuilder,
@@ -212,11 +243,9 @@ internal object XhtmlBlockExtractor {
                             expectedTokens = nestedTokens,
                             tagsUsed = nestedTags,
                         )
-                        child = child.nextSibling
                     }
 
                     val innerNormalized = innerTextBuilder.toString().replace(WHITESPACE_RUN, " ").trim()
-                    val attrs = extractAttributes(el)
                     val (openToken, closeToken) = nextCollisionFreeTokens(
                         tag = tag,
                         hasInnerText = innerNormalized.isNotEmpty(),
@@ -313,6 +342,39 @@ internal object XhtmlBlockExtractor {
             map[attr.nodeName] = attr.nodeValue.orEmpty()
         }
         return map
+    }
+
+    private fun childNodesOf(el: Element): List<Node> {
+        val children = mutableListOf<Node>()
+        var child = el.firstChild
+        while (child != null) {
+            children += child
+            child = child.nextSibling
+        }
+        return children
+    }
+
+    private fun isNoteReferenceAnchor(
+        innerLabel: String,
+        attrs: Map<String, String>,
+    ): Boolean {
+        val epubType = attrs.entries.firstOrNull { (k, _) ->
+            k.equals("epub:type", ignoreCase = true) || k.equals("type", ignoreCase = true)
+        }?.value.orEmpty().lowercase(Locale.ROOT)
+        val role = attrs.entries.firstOrNull { (k, _) ->
+            k.equals("role", ignoreCase = true)
+        }?.value.orEmpty().lowercase(Locale.ROOT)
+        if ("noteref" in epubType || "doc-noteref" in role) {
+            return true
+        }
+        if (!NOTE_REF_INNER_REGEX.matches(innerLabel)) return false
+        val href = attrs.entries.firstOrNull { (k, _) ->
+            k.equals("href", ignoreCase = true)
+        }?.value.orEmpty().lowercase(Locale.ROOT)
+        val cssClass = attrs.entries.firstOrNull { (k, _) ->
+            k.equals("class", ignoreCase = true)
+        }?.value.orEmpty().lowercase(Locale.ROOT)
+        return "#" in href || "note" in href || "fn" in href || "note" in cssClass || "foot" in cssClass
     }
 
     private fun containsNestedEligibleBlock(element: Element): Boolean {

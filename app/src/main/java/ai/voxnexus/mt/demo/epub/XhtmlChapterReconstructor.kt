@@ -123,6 +123,8 @@ internal object XhtmlChapterReconstructor {
                 continue
             }
 
+            val allowDroppedEmphasis = ai.voxnexus.mt.demo.document.TranslationWarning.INLINE_MARKUP_DROPPED in record.warnings ||
+                block.id in options.flaggedBlockIds
             val restoredNodes = when (
                 val outcome = InlinePlaceholderRestorer.restore(
                     doc = dom,
@@ -131,9 +133,20 @@ internal object XhtmlChapterReconstructor {
                     placeholders = meta.placeholders,
                     inlineTagsUsed = meta.inlineTagsUsed,
                     stripIds = options.mode == EpubOutputMode.BILINGUAL,
+                    allowDroppedEmphasis = allowDroppedEmphasis,
                 )
             ) {
                 is InlinePlaceholderRestorer.PlaceholderRestoreOutcome.Restored -> outcome.nodes
+                is InlinePlaceholderRestorer.PlaceholderRestoreOutcome.Repaired -> {
+                    if (outcome.droppedEmphasis) plainFallback++
+                    warnings += EpubExportWarning(
+                        code = EpubExportWarningCode.INLINE_MARKUP_DROPPED_PLAIN_FALLBACK,
+                        message = "Repaired dropped marker(s) ${outcome.repairedTokens.joinToString()} (${outcome.reason})",
+                        chapterPath = chapterPath,
+                        blockId = block.id,
+                    )
+                    outcome.nodes
+                }
                 is InlinePlaceholderRestorer.PlaceholderRestoreOutcome.PlainTextFallback -> {
                     plainFallback++
                     warnings += EpubExportWarning(

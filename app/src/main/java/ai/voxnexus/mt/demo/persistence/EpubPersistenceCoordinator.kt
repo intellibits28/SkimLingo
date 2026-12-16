@@ -8,9 +8,13 @@ import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.document.InlineMarkupPolicy
 import ai.voxnexus.mt.demo.document.LanguagePair
 import ai.voxnexus.mt.demo.document.TranslationRecord
+import ai.voxnexus.mt.demo.document.TranslationWarning
 import ai.voxnexus.mt.demo.epub.LoadedEpubBook
 import ai.voxnexus.mt.demo.glossary.GlossaryEntry
 import ai.voxnexus.mt.demo.glossary.GlossaryProcessor
+import ai.voxnexus.mt.demo.qa.QaFlagReason
+import ai.voxnexus.mt.demo.qa.QaFlagsCodec
+import ai.voxnexus.mt.demo.translation.CopyThroughDetector
 
 data class RehydratedBookState(
     val jobId: String,
@@ -31,7 +35,13 @@ data class RehydratedBookState(
 class EpubPersistenceCoordinator(
     private val store: EpubPersistenceStore,
     private val chunkingVersion: Int = TranslationCacheKeys.CHUNKING_VERSION,
+    private val processingVersion: Int = TranslationCacheKeys.PROCESSING_VERSION,
 ) {
+    fun expectedCacheSourceHash(
+        block: ContentBlock,
+        glossaryEntries: List<GlossaryEntry> = emptyList(),
+    ): String = cacheSourceHashFor(block, glossaryEntries)
+
     private fun cacheSourceHashFor(
         block: ContentBlock,
         glossaryEntries: List<GlossaryEntry>,
@@ -40,6 +50,7 @@ class EpubPersistenceCoordinator(
         expectedPlaceholders = block.expectedPlaceholders,
         glossaryFingerprint = GlossaryProcessor.blockFingerprint(block.sourceText, glossaryEntries),
         chunkingVersion = chunkingVersion,
+        processingVersion = processingVersion,
     )
     suspend fun loadGlossaryEntries(pair: LanguagePair): List<GlossaryEntry> =
         store.loadGlossaryEntries(pair.source, pair.target)
@@ -102,7 +113,13 @@ class EpubPersistenceCoordinator(
 
             if (existing != null && existing.blockSourceHash == block.sourceHash) {
                 val tr = existing.translation
-                if (existing.status != SegmentStatus.EDITED && existing.sourceHash != cacheHash) {
+                val staleCopyThrough = existing.status != SegmentStatus.EDITED &&
+                    tr != null &&
+                    block.expectedPlaceholders.any(InlineMarkupPolicy::isEmphasisPlaceholder) &&
+                    CopyThroughDetector.isCopyThrough(block.sourceText, tr, block.expectedPlaceholders, pair)
+                if (existing.status != SegmentStatus.EDITED &&
+                    (existing.sourceHash != cacheHash || staleCopyThrough)
+                ) {
                     val invalidated = existing.copy(
                         sourceHash = cacheHash,
                         translation = null,
@@ -133,6 +150,7 @@ class EpubPersistenceCoordinator(
                             pair = pair,
                             status = BlockStatus.COMPLETED,
                             translatedText = tr,
+                            warnings = warningsFromQaFlags(existing.qaFlags),
                         )
                     } else {
                         when (existing.status) {
@@ -157,6 +175,7 @@ class EpubPersistenceCoordinator(
                                         pair = pair,
                                         status = BlockStatus.COMPLETED,
                                         translatedText = tr,
+                                        warnings = warningsFromQaFlags(existing.qaFlags),
                                     )
                                 }
                             }
@@ -196,6 +215,11 @@ class EpubPersistenceCoordinator(
             for ((block, segment) in cacheLookupBlocks) {
                 val entry = cachedByHash[segment.sourceHash] ?: continue
                 if (!isPlaceholderValid(block, entry.translation)) continue
+                if (block.expectedPlaceholders.any(InlineMarkupPolicy::isEmphasisPlaceholder) &&
+                    CopyThroughDetector.isCopyThrough(block.sourceText, entry.translation, block.expectedPlaceholders, pair)
+                ) {
+                    continue
+                }
 
                 reusableRecords[block.id] = TranslationRecord(
                     documentId = book.document.id,
@@ -659,6 +683,19 @@ class EpubPersistenceCoordinator(
         store.upsertJob(record)
     }
 
+    private fun warningsFromQaFlags(qaFlags: String?): List<TranslationWarning> {
+        val reasons = QaFlagsCodec.decode(qaFlags)
+        if (reasons.isEmpty()) return emptyList()
+        val out = mutableListOf<TranslationWarning>()
+        if (QaFlagReason.INLINE_MARKUP_DROPPED in reasons) {
+            out += TranslationWarning.INLINE_MARKUP_DROPPED
+        }
+        if (QaFlagReason.MARKER_REPAIRED in reasons) {
+            out += TranslationWarning.MARKER_REPAIRED
+        }
+        return out
+    }
+
     private fun isPlaceholderValid(
         block: ContentBlock,
         translation: String,
@@ -668,7 +705,19 @@ class EpubPersistenceCoordinator(
         if (InlineMarkupPolicy.verifyExactOncePlaceholders(translation, block.expectedPlaceholders)) {
             return true
         }
+        if (InlineMarkupPolicy.findDroppedRepairableAtoms(translation, block.expectedPlaceholders) != null) {
+            return true
+        }
         if (!allowStylisticPlainFallback) return false
+        val (emphasisTokens, nonEmphasisTokens) =
+            InlineMarkupPolicy.partitionEmphasisPlaceholders(block.expectedPlaceholders)
+        if (emphasisTokens.isNotEmpty()) {
+            if (InlineMarkupPolicy.verifyExactOncePlaceholders(translation, nonEmphasisTokens) ||
+                InlineMarkupPolicy.findDroppedRepairableAtoms(translation, nonEmphasisTokens) != null
+            ) {
+                return true
+            }
+        }
         val tags = InlineMarkupPolicy.tagsFromPlaceholders(block.expectedPlaceholders)
         return InlineMarkupPolicy.mismatchActionFor(tags) ==
             InlineMarkupPolicy.MismatchAction.RETRY_PLAIN_TEXT_ONCE_WITH_WARNING

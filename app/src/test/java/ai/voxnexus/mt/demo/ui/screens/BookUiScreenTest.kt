@@ -12,6 +12,11 @@ import ai.voxnexus.mt.demo.epub.EpubExportStats
 import ai.voxnexus.mt.demo.glossary.GlossaryCandidate
 import ai.voxnexus.mt.demo.glossary.GlossaryEntry
 import ai.voxnexus.mt.demo.model.PreparedModel
+import ai.voxnexus.mt.demo.qa.AffectedChapterSummary
+import ai.voxnexus.mt.demo.qa.FormattingStatus
+import ai.voxnexus.mt.demo.qa.PreExportSummary
+import ai.voxnexus.mt.demo.qa.ProtectedMarkerKind
+import ai.voxnexus.mt.demo.qa.SegmentFormattingReport
 import ai.voxnexus.mt.demo.ui.BatteryAdvisoryKind
 import ai.voxnexus.mt.demo.ui.EpubBatteryAdvisory
 import ai.voxnexus.mt.demo.ui.EpubChapterUiItem
@@ -321,5 +326,87 @@ class BookUiScreenTest {
         render(mdRejected)
         compose.onNodeWithTag("vnmt.epub.error").performScrollTo()
             .assertTextContains("text encoding", substring = true)
+    }
+
+    @Test
+    fun exportShowsPreExportSummaryDialogWithFormattingLossAndAllowsExport() {
+        val summary = PreExportSummary(
+            totalSegments = 4,
+            translatedCount = 3,
+            passedCount = 2,
+            editedCount = 0,
+            flaggedCount = 1,
+            failedCount = 1,
+            keptOriginalCount = 1,
+            totalSections = 2,
+            formattingLostSectionsCount = 1,
+            formattingLostSegmentsCount = 1,
+            repairedSegmentsCount = 1,
+            untrackedSegmentsCount = 0,
+            untrackedSectionsCount = 0,
+            isDraft = true,
+            affectedChapters = listOf(
+                AffectedChapterSummary(
+                    chapterPath = "ch1",
+                    chapterTitle = "Action Plan",
+                    lostCount = 1,
+                    repairedCount = 1,
+                    failedCount = 0,
+                    affectedSegments = listOf(
+                        SegmentFormattingReport(
+                            blockId = ai.voxnexus.mt.demo.document.BlockId("b0"),
+                            chapterPath = "ch1",
+                            chapterTitle = "Action Plan",
+                            blockOrder = 0,
+                            sourcePreview = "Task 1.1: Update State Machine",
+                            presentMarkers = setOf(ProtectedMarkerKind.EMPHASIS),
+                            repairedMarkers = emptySet(),
+                            lostMarkers = setOf(ProtectedMarkerKind.EMPHASIS),
+                            status = FormattingStatus.LOST,
+                        ),
+                    ),
+                ),
+            ),
+            segmentReports = emptyList(),
+        )
+        val readyToExport = EpubUiState(
+            phase = EpubPhase.TRANSLATED,
+            displayName = "plan.md",
+            bookFormat = BookFormat.MARKDOWN,
+            bookTitle = "plan",
+            chapters = listOf(
+                EpubChapterUiItem("ch1", 0, "Action Plan", blockCount = 2, completedBlocks = 2, selected = true),
+                EpubChapterUiItem("ch2", 1, "Next Phase", blockCount = 2, completedBlocks = 1, selected = true),
+            ),
+            totalBlocks = 4,
+            completedBlocks = 3,
+            selectedTotalBlocks = 4,
+            flaggedBlocks = 1,
+            failedBlocks = 1,
+            preExportSummary = summary,
+            reviewItems = listOf(
+                ai.voxnexus.mt.demo.ui.EpubReviewItem(
+                    blockId = ai.voxnexus.mt.demo.document.BlockId("b0"),
+                    chapterPath = "ch1",
+                    chapterTitle = "Action Plan",
+                    blockOrder = 0,
+                    sourceText = "Task 1.1: Update State Machine",
+                    translatedText = "tr",
+                    status = ai.voxnexus.mt.demo.persistence.SegmentStatus.FLAGGED,
+                ),
+            ),
+        )
+        render(readyToExport)
+        compose.onNodeWithTag("vnmt.epub.export").performScrollTo().performClick()
+        assertTrue("export must wait for pre-export acknowledgement", "export" !in calls)
+        compose.onNodeWithTag("vnmt.epub.preExportDialog").assertExists()
+        compose.onNodeWithTag("vnmt.epub.preExportFormattingLoss")
+            .assertTextContains("Formatting was lost in 1 of 2 sections")
+        compose.onNodeWithTag("vnmt.epub.preExportCounts")
+            .assertTextContains("Translated: 3 | Flagged: 1 | Failed: 1 | Kept original: 1")
+        compose.onNodeWithTag("vnmt.epub.preExportAffectedList")
+            .assertTextContains("Action Plan", substring = true)
+        compose.onNodeWithTag("vnmt.epub.preExportConfirm").performClick()
+        assertEquals(listOf("export"), calls)
     }
 }

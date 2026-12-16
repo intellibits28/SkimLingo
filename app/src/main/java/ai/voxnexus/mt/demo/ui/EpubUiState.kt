@@ -7,6 +7,7 @@ import ai.voxnexus.mt.demo.epub.EpubExportStats
 import ai.voxnexus.mt.demo.glossary.GlossaryCandidate
 import ai.voxnexus.mt.demo.glossary.GlossaryEntry
 import ai.voxnexus.mt.demo.persistence.SegmentStatus
+import ai.voxnexus.mt.demo.qa.PreExportSummary
 import ai.voxnexus.mt.demo.qa.QaFlagReason
 
 enum class EpubPhase {
@@ -91,6 +92,7 @@ data class EpubUiState(
     val glossaryCandidates: List<GlossaryCandidate> = emptyList(),
     val glossaryStatus: UiText? = null,
     val suggestedExportFileName: String? = null,
+    val preExportSummary: PreExportSummary? = null,
     val retryingBlockId: BlockId? = null,
     val error: UiText? = null,
 ) {

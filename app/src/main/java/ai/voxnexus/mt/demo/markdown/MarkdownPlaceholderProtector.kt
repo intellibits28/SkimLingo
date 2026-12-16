@@ -34,6 +34,11 @@ data class MarkdownProtectedText(
 
 sealed interface MarkdownRestoreOutcome {
     data class Restored(val text: String) : MarkdownRestoreOutcome
+    data class Repaired(
+        val text: String,
+        val repairedTokens: List<String>,
+        val droppedEmphasis: Boolean,
+    ) : MarkdownRestoreOutcome
     data class Failed(val reason: String) : MarkdownRestoreOutcome
 }
 
@@ -53,6 +58,7 @@ object MarkdownPlaceholderProtector {
     private val URL_AUTOLINK_REGEX = Regex("^<(?:https?://|mailto:)[^\\s<>]+>", RegexOption.IGNORE_CASE)
     private val HTML_TAG_REGEX = Regex("^</?[A-Za-z][A-Za-z0-9-]*(?:\\s+[^<>]*?)?/?>")
     private val BARE_URL_REGEX = Regex("^https?://[^\\s<>\\]\\)]+(?:\\([^\\s<>\\)]*\\)[^\\s<>\\)\\]]*)*")
+    private val FOOTNOTE_REF_REGEX = Regex("^\\[\\^[A-Za-z0-9_.-]+\\]")
 
     fun protect(rawText: String, collisionSource: String = rawText): MarkdownProtectedText {
         val state = ProtectorState(collisionSource)
@@ -76,47 +82,81 @@ object MarkdownPlaceholderProtector {
         )
     }
 
-    fun restore(translatedText: String, meta: MarkdownProtectedText): MarkdownRestoreOutcome {
+    fun restore(
+        translatedText: String,
+        meta: MarkdownProtectedText,
+        allowDroppedEmphasis: Boolean = false,
+    ): MarkdownRestoreOutcome {
         if (meta.expectedPlaceholders.isEmpty()) {
+            if (ANY_TOKEN_REGEX.containsMatchIn(translatedText)) {
+                return MarkdownRestoreOutcome.Failed("Unexpected placeholder token in plain Markdown block")
+            }
             return MarkdownRestoreOutcome.Restored(translatedText)
         }
-        if (!InlineMarkupPolicy.verifyExactOncePlaceholders(translatedText, meta.expectedPlaceholders)) {
+        val exactOutcome = attemptExactRestore(
+            translatedText = translatedText,
+            expectedPlaceholders = meta.expectedPlaceholders,
+            atomics = meta.atomicPlaceholders,
+            pairedSpecs = buildPairedSpecs(meta.pairedLinks, meta.pairedEmphasis),
+        )
+        if (exactOutcome is MarkdownRestoreOutcome.Restored) {
+            return exactOutcome
+        }
+        val failureReason = (exactOutcome as MarkdownRestoreOutcome.Failed).reason
+        return attemptRepairRestore(
+            translatedText = translatedText,
+            meta = meta,
+            allowDroppedEmphasis = allowDroppedEmphasis,
+            originalReason = failureReason,
+        )
+    }
+
+    private fun buildPairedSpecs(
+        pairedLinks: List<MarkdownPairedLinkPlaceholder>,
+        pairedEmphasis: List<MarkdownPairedEmphasisPlaceholder>,
+    ): List<PairedSpec> = buildList {
+        for (link in pairedLinks) {
+            add(
+                PairedSpec(
+                    openToken = link.openToken,
+                    closeToken = link.closeToken,
+                    openMd = "[",
+                    closeMd = "]${link.suffix}",
+                    insertedSpaceBefore = false,
+                    insertedSpaceAfter = false,
+                ),
+            )
+        }
+        for (emp in pairedEmphasis) {
+            add(
+                PairedSpec(
+                    openToken = emp.openToken,
+                    closeToken = emp.closeToken,
+                    openMd = emp.delimiter,
+                    closeMd = emp.delimiter,
+                    insertedSpaceBefore = emp.insertedSpaceBefore,
+                    insertedSpaceAfter = emp.insertedSpaceAfter,
+                ),
+            )
+        }
+    }
+
+    private fun attemptExactRestore(
+        translatedText: String,
+        expectedPlaceholders: List<String>,
+        atomics: List<MarkdownAtomicPlaceholder>,
+        pairedSpecs: List<PairedSpec>,
+    ): MarkdownRestoreOutcome {
+        if (!InlineMarkupPolicy.verifyExactOncePlaceholders(translatedText, expectedPlaceholders)) {
             return MarkdownRestoreOutcome.Failed("Expected placeholders were not preserved exact-once")
         }
-        val expectedSet = meta.expectedPlaceholders.toSet()
+        val expectedSet = expectedPlaceholders.toSet()
         val stray = ANY_TOKEN_REGEX.findAll(translatedText)
             .map { it.value }
             .filter { it !in expectedSet }
             .toList()
         if (stray.isNotEmpty()) {
             return MarkdownRestoreOutcome.Failed("Unexpected placeholder tokens emitted: ${stray.joinToString()}")
-        }
-
-        val pairedSpecs = buildList {
-            for (link in meta.pairedLinks) {
-                add(
-                    PairedSpec(
-                        openToken = link.openToken,
-                        closeToken = link.closeToken,
-                        openMd = "[",
-                        closeMd = "]${link.suffix}",
-                        insertedSpaceBefore = false,
-                        insertedSpaceAfter = false,
-                    ),
-                )
-            }
-            for (emp in meta.pairedEmphasis) {
-                add(
-                    PairedSpec(
-                        openToken = emp.openToken,
-                        closeToken = emp.closeToken,
-                        openMd = emp.delimiter,
-                        closeMd = emp.delimiter,
-                        insertedSpaceBefore = emp.insertedSpaceBefore,
-                        insertedSpaceAfter = emp.insertedSpaceAfter,
-                    ),
-                )
-            }
         }
 
         // Validate balanced nesting and non-crossing order across all paired placeholders before mutating.
@@ -150,7 +190,7 @@ object MarkdownPlaceholderProtector {
         var result = translatedText
 
         // 1. Restore atomic tokens first (supports atomic code/math inside links and emphasis too).
-        for (atomic in meta.atomicPlaceholders) {
+        for (atomic in atomics) {
             val idx = result.indexOf(atomic.token)
             if (idx < 0) {
                 return MarkdownRestoreOutcome.Failed("Missing atomic placeholder ${atomic.token}")
@@ -214,12 +254,124 @@ object MarkdownPlaceholderProtector {
         }
 
         // 3. Final leak check: none of the expected tokens may remain.
-        for (token in meta.expectedPlaceholders) {
+        for (token in expectedPlaceholders) {
             if (token in result) {
                 return MarkdownRestoreOutcome.Failed("Placeholder token leaked after restoration: $token")
             }
         }
         return MarkdownRestoreOutcome.Restored(result)
+    }
+
+    private fun attemptRepairRestore(
+        translatedText: String,
+        meta: MarkdownProtectedText,
+        allowDroppedEmphasis: Boolean,
+        originalReason: String,
+    ): MarkdownRestoreOutcome {
+        val droppedRepairable = mutableListOf<MarkdownAtomicPlaceholder>()
+        val survivingAtomics = mutableListOf<MarkdownAtomicPlaceholder>()
+        for (atomic in meta.atomicPlaceholders) {
+            val count = countOccurrences(translatedText, atomic.token)
+            if (InlineMarkupPolicy.isRepairableAtomPlaceholder(atomic.token)) {
+                when (count) {
+                    1 -> survivingAtomics += atomic
+                    0 -> droppedRepairable += atomic
+                    else -> return MarkdownRestoreOutcome.Failed(originalReason)
+                }
+            } else {
+                if (count != 1) {
+                    return MarkdownRestoreOutcome.Failed(originalReason)
+                }
+                survivingAtomics += atomic
+            }
+        }
+
+        for (link in meta.pairedLinks) {
+            if (countOccurrences(translatedText, link.openToken) != 1 ||
+                countOccurrences(translatedText, link.closeToken) != 1
+            ) {
+                return MarkdownRestoreOutcome.Failed(originalReason)
+            }
+        }
+
+        val survivingEmphasis = if (allowDroppedEmphasis) {
+            emptyList()
+        } else {
+            for (emp in meta.pairedEmphasis) {
+                if (countOccurrences(translatedText, emp.openToken) != 1 ||
+                    countOccurrences(translatedText, emp.closeToken) != 1
+                ) {
+                    return MarkdownRestoreOutcome.Failed(originalReason)
+                }
+            }
+            meta.pairedEmphasis
+        }
+
+        if (droppedRepairable.isEmpty() && !allowDroppedEmphasis) {
+            return MarkdownRestoreOutcome.Failed(originalReason)
+        }
+
+        val survivingTokenSet = buildSet {
+            for (a in survivingAtomics) add(a.token)
+            for (l in meta.pairedLinks) {
+                add(l.openToken)
+                add(l.closeToken)
+            }
+            for (e in survivingEmphasis) {
+                add(e.openToken)
+                add(e.closeToken)
+            }
+        }
+        val droppedEmphasis = allowDroppedEmphasis && meta.pairedEmphasis.isNotEmpty()
+        if (droppedRepairable.isEmpty() && !droppedEmphasis) {
+            return MarkdownRestoreOutcome.Failed(originalReason)
+        }
+
+        val cleaned = InlineMarkupPolicy.cleanPlaceholderDebris(translatedText, keepTokens = survivingTokenSet)
+        if (cleaned.isBlank()) {
+            return MarkdownRestoreOutcome.Failed("$originalReason; cleaned output empty")
+        }
+
+        val survivingExpected = meta.expectedPlaceholders.filter { it in survivingTokenSet }
+        val baseOutcome = attemptExactRestore(
+            translatedText = cleaned,
+            expectedPlaceholders = survivingExpected,
+            atomics = survivingAtomics,
+            pairedSpecs = buildPairedSpecs(meta.pairedLinks, survivingEmphasis),
+        )
+        val restoredBase = when (baseOutcome) {
+            is MarkdownRestoreOutcome.Restored -> baseOutcome.text
+            is MarkdownRestoreOutcome.Failed -> return MarkdownRestoreOutcome.Failed(baseOutcome.reason)
+            is MarkdownRestoreOutcome.Repaired -> baseOutcome.text
+        }
+        if (ANY_TOKEN_REGEX.containsMatchIn(restoredBase) || restoredBase.isBlank()) {
+            return MarkdownRestoreOutcome.Failed("Placeholder token leaked after repair")
+        }
+
+        val withAppended = if (droppedRepairable.isEmpty()) {
+            restoredBase
+        } else {
+            val suffix = droppedRepairable.joinToString(" ") { it.rawText }
+            "$restoredBase $suffix"
+        }
+        if (ANY_TOKEN_REGEX.containsMatchIn(withAppended)) {
+            return MarkdownRestoreOutcome.Failed("Placeholder token leaked in repaired suffix")
+        }
+        return MarkdownRestoreOutcome.Repaired(
+            text = withAppended,
+            repairedTokens = droppedRepairable.map { it.token },
+            droppedEmphasis = droppedEmphasis,
+        )
+    }
+
+    private fun countOccurrences(haystack: String, needle: String): Int {
+        var count = 0
+        var index = haystack.indexOf(needle)
+        while (index >= 0) {
+            count++
+            index = haystack.indexOf(needle, index + needle.length)
+        }
+        return count
     }
 
     private fun scanAndProtect(
@@ -270,6 +422,19 @@ object MarkdownPlaceholderProtector {
                     appendAtomic(input, i, parsed.endExclusive, raw, "IMG", out, state)
                     i = parsed.endExclusive
                     continue
+                }
+            }
+
+            // Footnote reference: [^id] (but not [^id]: definition at line start)
+            if (ch == '[' && input.startsWith("[^", i)) {
+                val noteMatch = FOOTNOTE_REF_REGEX.find(input.substring(i))
+                if (noteMatch != null) {
+                    val end = i + noteMatch.value.length
+                    if (end >= input.length || input[end] != ':') {
+                        appendAtomic(input, i, end, noteMatch.value, "NOTE", out, state)
+                        i = end
+                        continue
+                    }
                 }
             }
 
@@ -761,6 +926,16 @@ object MarkdownPlaceholderProtector {
                 if (img != null) {
                     p = img.endExclusive
                     continue
+                }
+            }
+            if (ch == '[' && input.startsWith("[^", p)) {
+                val noteMatch = FOOTNOTE_REF_REGEX.find(input.substring(p))
+                if (noteMatch != null) {
+                    val end = p + noteMatch.value.length
+                    if (end >= input.length || input[end] != ':') {
+                        p = end
+                        continue
+                    }
                 }
             }
             if (ch == '[') {

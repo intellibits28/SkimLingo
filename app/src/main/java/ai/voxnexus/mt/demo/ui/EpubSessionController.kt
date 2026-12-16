@@ -34,6 +34,7 @@ import ai.voxnexus.mt.demo.persistence.NoOpEpubPersistenceStore
 import ai.voxnexus.mt.demo.persistence.RehydratedBookState
 import ai.voxnexus.mt.demo.persistence.SegmentStateRecord
 import ai.voxnexus.mt.demo.persistence.SegmentStatus
+import ai.voxnexus.mt.demo.qa.FormattingTracker
 import ai.voxnexus.mt.demo.qa.QaFlagReason
 import ai.voxnexus.mt.demo.qa.QaFlagsCodec
 import ai.voxnexus.mt.demo.qa.TranslationQaEvaluator
@@ -1786,8 +1787,14 @@ class EpubSessionController(
         val reviewItems = mutableListOf<EpubReviewItem>()
 
         val blocksById = book.document.blocks.associateBy { it.id }
+        val segmentStatesSnapshot: Map<BlockId, SegmentStateRecord>
+        val recordsSnapshot: Map<BlockId, TranslationRecord>
+        val glossarySnapshot: List<GlossaryEntry>
 
         synchronized(recordsLock) {
+            segmentStatesSnapshot = LinkedHashMap(segmentStates)
+            recordsSnapshot = LinkedHashMap(records)
+            glossarySnapshot = activeGlossary.toList()
             for (record in records.values) {
                 if (record.status != BlockStatus.COMPLETED || record.translatedText.isNullOrBlank()) continue
                 val block = blocksById[record.blockId] ?: continue
@@ -1872,6 +1879,19 @@ class EpubSessionController(
             ch.copy(completedBlocks = completedByChapter[ch.path] ?: 0)
         }
         val selectedTotal = updatedChapters.filter { it.selected && it.blockCount > 0 }.sumOf { it.blockCount }
+        val expectedTrackedHashes = HashMap<BlockId, String>(book.document.blocks.size)
+        for (block in book.document.blocks) {
+            expectedTrackedHashes[block.id] = persistence.expectedCacheSourceHash(block, glossarySnapshot)
+        }
+        val preExportSummary = FormattingTracker.summarize(
+            blocks = book.document.blocks,
+            chapterKeyForBlock = { block -> book.chapterPathFor(block) },
+            chapterTitlesByKey = chapterTitleByPath,
+            totalSections = base.chapters.size.coerceAtLeast(book.chapters.size),
+            segmentStates = segmentStatesSnapshot,
+            records = recordsSnapshot,
+            expectedTrackedSourceHashes = expectedTrackedHashes,
+        )
         val updatedWithBook = base.copy(
             chapters = updatedChapters,
             completedBlocks = totalCompletedSelected,
@@ -1882,6 +1902,7 @@ class EpubSessionController(
             failedBlocks = failedCount,
             flaggedCountsByReason = orderedFlagCounts,
             reviewItems = reviewItems,
+            preExportSummary = preExportSummary,
         )
         return applyDeviceAndEta(
             updatedWithBook.copy(suggestedExportFileName = computeSuggestedExportFileName(updatedWithBook)),

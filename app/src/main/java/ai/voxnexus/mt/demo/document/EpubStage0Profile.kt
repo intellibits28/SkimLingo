@@ -6,24 +6,39 @@ package ai.voxnexus.mt.demo.document
  */
 object InlineMarkupPolicy {
     /** Supported inline XHTML elements eligible for adapter-owned placeholder preservation. */
-    val ALLOWED_INLINE_TAGS: Set<String> = setOf("em", "strong", "i", "b", "a", "sup", "sub")
+    val ALLOWED_INLINE_TAGS: Set<String> = setOf("em", "strong", "i", "b", "a", "sup", "sub", "mark", "img")
 
     /**
      * Inline tags whose placeholder mismatch MUST preserve the original block and fail with
      * [TranslationFailureKind.PLACEHOLDER_MISMATCH] (never silently dropped).
      */
-    val NON_DROPPABLE_TAGS: Set<String> = setOf("a")
+    val NON_DROPPABLE_TAGS: Set<String> = setOf("a", "img")
 
     /**
      * Stylistic-only inline tags that may allow at most [MAX_STYLISTIC_PLAIN_TEXT_RETRIES]
      * plain-text retry with [TranslationWarning.INLINE_MARKUP_DROPPED] when no non-droppable tag is present.
      */
-    val STYLISTIC_RETRY_TAGS: Set<String> = setOf("em", "strong", "i", "b", "sup", "sub")
+    val STYLISTIC_RETRY_TAGS: Set<String> = setOf("em", "strong", "i", "b", "sup", "sub", "mark")
+
+    /**
+     * Emphasis and highlight placeholder tag names eligible for emphasis-stripped fallback retry
+     * (across both EPUB XHTML and Markdown) while keeping code, links, math, images, and notes intact.
+     */
+    val EMPHASIS_FALLBACK_TAGS: Set<String> = setOf(
+        "em", "strong", "i", "b", "mark", "bold", "italic", "strike",
+    )
+
+    /**
+     * Atomic reference/media markers that are repaired by re-appending at block end when dropped
+     * rather than failing the block or losing the asset reference.
+     */
+    val REPAIRABLE_ATOM_TAGS: Set<String> = setOf("img", "note")
 
     const val MAX_STYLISTIC_PLAIN_TEXT_RETRIES: Int = 1
 
     /** ASCII placeholder token shape (`X<TYPE><N>X`, e.g. `XEM1X`, `XA1X`, `XSTRONG2X`). */
     val PLACEHOLDER_TOKEN_PATTERN: Regex = Regex("^X[A-Z]+[1-9][0-9]*X$")
+    private val ANY_PLACEHOLDER_REGEX: Regex = Regex("X[A-Z]+[1-9][0-9]*X")
     private val PLACEHOLDER_TAG_EXTRACT: Regex = Regex("^X([A-Z]+?)(?:END)?[1-9][0-9]*X$")
     private val WHITESPACE_RUN: Regex = Regex("\\s+")
 
@@ -56,16 +71,90 @@ object InlineMarkupPolicy {
         }
     }
 
+    fun tagOfPlaceholder(token: String): String? {
+        val match = PLACEHOLDER_TAG_EXTRACT.matchEntire(token.trim()) ?: return null
+        return match.groupValues[1].lowercase().takeIf { it.isNotEmpty() }
+    }
+
+    fun isEmphasisPlaceholder(token: String): Boolean =
+        tagOfPlaceholder(token) in EMPHASIS_FALLBACK_TAGS
+
+    fun isRepairableAtomPlaceholder(token: String): Boolean =
+        tagOfPlaceholder(token) in REPAIRABLE_ATOM_TAGS
+
+    fun partitionEmphasisPlaceholders(expectedPlaceholders: List<String>): Pair<List<String>, List<String>> {
+        val emphasis = ArrayList<String>(expectedPlaceholders.size)
+        val nonEmphasis = ArrayList<String>(expectedPlaceholders.size)
+        for (token in expectedPlaceholders) {
+            if (isEmphasisPlaceholder(token)) {
+                emphasis += token
+            } else {
+                nonEmphasis += token
+            }
+        }
+        return emphasis to nonEmphasis
+    }
+
+    fun stripEmphasisPlaceholders(
+        text: String,
+        expectedPlaceholders: List<String>,
+    ): Pair<String, List<String>> {
+        val (emphasisTokens, remainingTokens) = partitionEmphasisPlaceholders(expectedPlaceholders)
+        val stripped = stripPlaceholderTokens(text, emphasisTokens)
+        return stripped to remainingTokens
+    }
+
+    /**
+     * Checks whether [translatedText] preserves all non-repairable [expectedPlaceholders] exact-once
+     * and contains no unexpected or duplicated placeholders, returning the list of dropped
+     * repairable atom tokens (`XIMG<N>X` / `XNOTE<N>X`), or `null` if non-repairable integrity failed.
+     */
+    fun findDroppedRepairableAtoms(
+        translatedText: String,
+        expectedPlaceholders: List<String>,
+    ): List<String>? {
+        if (expectedPlaceholders.isEmpty()) {
+            return if (ANY_PLACEHOLDER_REGEX.containsMatchIn(translatedText)) null else emptyList()
+        }
+        if (expectedPlaceholders.distinct().size != expectedPlaceholders.size) return null
+        val expectedSet = expectedPlaceholders.toSet()
+        for (match in ANY_PLACEHOLDER_REGEX.findAll(translatedText)) {
+            if (match.value !in expectedSet) return null
+        }
+        val dropped = mutableListOf<String>()
+        for (token in expectedPlaceholders) {
+            if (!PLACEHOLDER_TOKEN_PATTERN.matches(token)) return null
+            val count = countOccurrences(translatedText, token)
+            if (isRepairableAtomPlaceholder(token)) {
+                if (count > 1) return null
+                if (count == 0) dropped += token
+            } else {
+                if (count != 1) return null
+            }
+        }
+        return dropped
+    }
+
+    /** Removes placeholder tokens not in [keepTokens] and collapses extra spaces cleanly. */
+    fun cleanPlaceholderDebris(
+        text: String,
+        keepTokens: Set<String> = emptySet(),
+    ): String {
+        var cleaned = text
+        for (match in ANY_PLACEHOLDER_REGEX.findAll(text).map { it.value }.distinct().sortedByDescending { it.length }) {
+            if (match !in keepTokens) {
+                cleaned = cleaned.replace(match, " ")
+            }
+        }
+        return cleaned.replace(WHITESPACE_RUN, " ").trim()
+    }
+
     /** Derives lowercased HTML/XHTML tag names from [placeholders] (`XEM1X` -> `"em"`, `XAEND2X` -> `"a"`). */
     fun tagsFromPlaceholders(placeholders: Collection<String>): Set<String> {
         if (placeholders.isEmpty()) return emptySet()
         val tags = LinkedHashSet<String>()
         for (token in placeholders) {
-            val match = PLACEHOLDER_TAG_EXTRACT.matchEntire(token.trim()) ?: continue
-            val rawTag = match.groupValues[1].lowercase()
-            if (rawTag.isNotEmpty()) {
-                tags += rawTag
-            }
+            tagOfPlaceholder(token)?.let { tags += it }
         }
         return tags
     }

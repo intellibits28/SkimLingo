@@ -35,6 +35,8 @@ enum class TranslationWarning {
     TRUNCATED_FALLBACK,
     /** Stylistic-only inline tags dropped after plain-text retry (never used for `<a href>` links). */
     INLINE_MARKUP_DROPPED,
+    /** Dropped image or note reference was re-appended at block end during export/repair. */
+    MARKER_REPAIRED,
     SUSPICIOUSLY_SHORT,
 }
 

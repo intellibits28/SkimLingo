@@ -131,7 +131,7 @@ class Stage0DocumentContractsTest {
     @Test
     fun inlineMarkupPolicyEnforcesAllowlistHybridFallbackAndExactOnceVerification() {
         assertEquals(
-            setOf("em", "strong", "i", "b", "a", "sup", "sub"),
+            setOf("em", "strong", "i", "b", "a", "sup", "sub", "mark", "img"),
             InlineMarkupPolicy.ALLOWED_INLINE_TAGS,
         )
         assertEquals(1, InlineMarkupPolicy.MAX_STYLISTIC_PLAIN_TEXT_RETRIES)

@@ -245,15 +245,14 @@ class SequentialDocumentTranslator(
                         )
                     }
                 }
-                if (!wholeResult.truncated &&
-                    block.expectedPlaceholders.isNotEmpty() &&
-                    !InlineMarkupPolicy.verifyExactOncePlaceholders(wholeResult.text, block.expectedPlaceholders)
-                ) {
-                    val tagsInBlock = InlineMarkupPolicy.tagsFromPlaceholders(block.expectedPlaceholders)
-                    if (InlineMarkupPolicy.mismatchActionFor(tagsInBlock) ==
-                        InlineMarkupPolicy.MismatchAction.RETRY_PLAIN_TEXT_ONCE_WITH_WARNING &&
-                        !stop.get()
-                    ) {
+                if (!wholeResult.truncated && !stop.get()) {
+                    val retryTrigger = shouldRetryWithEmphasisStripped(
+                        block = block,
+                        wholeText = wholeText,
+                        outputText = wholeResult.text,
+                        pair = pair,
+                    )
+                    if (retryTrigger != null) {
                         return retryStylisticAsPlainText(
                             document = document,
                             block = block,
@@ -261,6 +260,7 @@ class SequentialDocumentTranslator(
                             originalOutput = wholeResult.text,
                             pair = pair,
                             options = options,
+                            trigger = retryTrigger,
                             stop = stop,
                             blockMetrics = blockMetrics,
                             runMetrics = runMetrics,
@@ -441,6 +441,45 @@ class SequentialDocumentTranslator(
         )
     }
 
+    private enum class RetryTrigger {
+        PLACEHOLDER_MISMATCH,
+        COPY_THROUGH,
+    }
+
+    private fun shouldRetryWithEmphasisStripped(
+        block: ContentBlock,
+        wholeText: String,
+        outputText: String,
+        pair: LanguagePair,
+    ): RetryTrigger? {
+        if (block.expectedPlaceholders.isEmpty()) return null
+        val (emphasisTokens, _) = InlineMarkupPolicy.partitionEmphasisPlaceholders(block.expectedPlaceholders)
+        val exactOk = InlineMarkupPolicy.verifyExactOncePlaceholders(outputText, block.expectedPlaceholders)
+        if (!exactOk) {
+            // If only repairable image/note atoms were dropped, repair directly unless output is also copy-through.
+            val repairableOnly = InlineMarkupPolicy.findDroppedRepairableAtoms(
+                translatedText = outputText,
+                expectedPlaceholders = block.expectedPlaceholders,
+            ) != null
+            if (!repairableOnly) {
+                val tagsInBlock = InlineMarkupPolicy.tagsFromPlaceholders(block.expectedPlaceholders)
+                if (emphasisTokens.isNotEmpty() ||
+                    InlineMarkupPolicy.mismatchActionFor(tagsInBlock) ==
+                    InlineMarkupPolicy.MismatchAction.RETRY_PLAIN_TEXT_ONCE_WITH_WARNING
+                ) {
+                    return RetryTrigger.PLACEHOLDER_MISMATCH
+                }
+                return null
+            }
+        }
+        if (emphasisTokens.isNotEmpty() &&
+            CopyThroughDetector.isCopyThrough(wholeText, outputText, block.expectedPlaceholders, pair)
+        ) {
+            return RetryTrigger.COPY_THROUGH
+        }
+        return null
+    }
+
     private suspend fun retryStylisticAsPlainText(
         document: TranslationDocument,
         block: ContentBlock,
@@ -448,13 +487,23 @@ class SequentialDocumentTranslator(
         originalOutput: String,
         pair: LanguagePair,
         options: DocumentTranslationOptions,
+        trigger: RetryTrigger,
         stop: AtomicBoolean,
         blockMetrics: MetricsAccumulator,
         runMetrics: MetricsAccumulator,
         onPartialText: (BlockId, String) -> Unit,
     ): BlockOutcome {
-        val plainRetryText = InlineMarkupPolicy.stripPlaceholderTokens(wholeText, block.expectedPlaceholders)
-        if (plainRetryText.isEmpty()) {
+        val (emphasisTokens, nonEmphasisTokens) =
+            InlineMarkupPolicy.partitionEmphasisPlaceholders(block.expectedPlaceholders)
+        val hasSelectiveEmphasis = emphasisTokens.isNotEmpty()
+        val (retryText, requiredRemainingTokens) = if (hasSelectiveEmphasis) {
+            InlineMarkupPolicy.stripEmphasisPlaceholders(wholeText, block.expectedPlaceholders)
+        } else {
+            InlineMarkupPolicy.stripPlaceholderTokens(wholeText, block.expectedPlaceholders) to emptyList()
+        }
+        val verifyRemaining = requiredRemainingTokens.isNotEmpty()
+
+        if (retryText.isEmpty()) {
             return buildCompletedOrRejectedBlock(
                 document = document,
                 block = block,
@@ -469,60 +518,80 @@ class SequentialDocumentTranslator(
         val plainCharBudget = options.maxPlainBlockChunkChars
         val useTokenMode = tokenBudget != null
         if (tokenBudget != null &&
-            TokenBudgetEstimator.estimateTokens(plainRetryText) > tokenBudget &&
-            TextSegmenter.isTokenChunkableText(plainRetryText)
+            TokenBudgetEstimator.estimateTokens(retryText) > tokenBudget &&
+            TextSegmenter.isTokenChunkableText(retryText)
         ) {
-            val chunks = TextSegmenter.chunkByTokenBudget(plainRetryText, pair.source, tokenBudget, emptyList())
+            val chunks = TextSegmenter.chunkByTokenBudget(retryText, pair.source, tokenBudget, requiredRemainingTokens)
             if (chunks.size > 1) {
-                return translateSegmentsSequentially(
+                return finalizeStylisticRetryOutcome(
                     document = document,
                     block = block,
-                    segments = chunks,
+                    retryText = retryText,
+                    originalOutput = originalOutput,
                     pair = pair,
-                    stop = stop,
+                    trigger = trigger,
+                    requiredRemainingTokens = requiredRemainingTokens,
                     blockMetrics = blockMetrics,
-                    runMetrics = runMetrics,
-                    stopEarlyOnTruncated = true,
-                    adaptiveDepth = DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH,
-                    useTokenMode = true,
-                    expectedPlaceholders = emptyList(),
-                    skipPlaceholderVerification = true,
-                    warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
-                    allowStylisticRetry = false,
-                    options = options,
-                    onPartialText = onPartialText,
+                    outcome = translateSegmentsSequentially(
+                        document = document,
+                        block = block,
+                        segments = chunks,
+                        pair = pair,
+                        stop = stop,
+                        blockMetrics = blockMetrics,
+                        runMetrics = runMetrics,
+                        stopEarlyOnTruncated = true,
+                        adaptiveDepth = DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH,
+                        useTokenMode = true,
+                        expectedPlaceholders = requiredRemainingTokens,
+                        skipPlaceholderVerification = !verifyRemaining,
+                        warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
+                        allowStylisticRetry = false,
+                        options = options,
+                        onPartialText = onPartialText,
+                    ),
                 )
             }
         } else if (tokenBudget == null &&
             plainCharBudget != null &&
-            plainRetryText.length > plainCharBudget &&
-            TextSegmenter.isPlainChunkableText(plainRetryText, emptyList())
+            retryText.length > plainCharBudget &&
+            TextSegmenter.isPlainChunkableText(retryText, requiredRemainingTokens)
         ) {
-            val chunks = TextSegmenter.plainBlockChunks(plainRetryText, pair.source, plainCharBudget)
+            val chunks = TextSegmenter.plainBlockChunks(retryText, pair.source, plainCharBudget)
             if (chunks.size > 1) {
-                return translateSegmentsSequentially(
+                return finalizeStylisticRetryOutcome(
                     document = document,
                     block = block,
-                    segments = chunks,
+                    retryText = retryText,
+                    originalOutput = originalOutput,
                     pair = pair,
-                    stop = stop,
+                    trigger = trigger,
+                    requiredRemainingTokens = requiredRemainingTokens,
                     blockMetrics = blockMetrics,
-                    runMetrics = runMetrics,
-                    stopEarlyOnTruncated = true,
-                    adaptiveDepth = DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH,
-                    useTokenMode = false,
-                    expectedPlaceholders = emptyList(),
-                    skipPlaceholderVerification = true,
-                    warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
-                    allowStylisticRetry = false,
-                    options = options,
-                    onPartialText = onPartialText,
+                    outcome = translateSegmentsSequentially(
+                        document = document,
+                        block = block,
+                        segments = chunks,
+                        pair = pair,
+                        stop = stop,
+                        blockMetrics = blockMetrics,
+                        runMetrics = runMetrics,
+                        stopEarlyOnTruncated = true,
+                        adaptiveDepth = DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH,
+                        useTokenMode = false,
+                        expectedPlaceholders = requiredRemainingTokens,
+                        skipPlaceholderVerification = !verifyRemaining,
+                        warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
+                        allowStylisticRetry = false,
+                        options = options,
+                        onPartialText = onPartialText,
+                    ),
                 )
             }
         }
 
         val retryStart = clock()
-        val retryResult = provider.translate(TranslationRequest(plainRetryText, pair)) { partial ->
+        val retryResult = provider.translate(TranslationRequest(retryText, pair)) { partial ->
             onPartialText(block.id, partial.text)
         }
         return when (retryResult) {
@@ -534,29 +603,39 @@ class SequentialDocumentTranslator(
                     !stop.get()
                 ) {
                     val subChunks = halveSegment(
-                        segmentText = plainRetryText,
+                        segmentText = retryText,
                         sourceLanguage = pair.source,
-                        expectedPlaceholders = emptyList(),
+                        expectedPlaceholders = requiredRemainingTokens,
                         useTokenMode = useTokenMode,
                     )
                     if (subChunks.size > 1) {
-                        return translateSegmentsSequentially(
+                        return finalizeStylisticRetryOutcome(
                             document = document,
                             block = block,
-                            segments = subChunks,
+                            retryText = retryText,
+                            originalOutput = originalOutput,
                             pair = pair,
-                            stop = stop,
+                            trigger = trigger,
+                            requiredRemainingTokens = requiredRemainingTokens,
                             blockMetrics = blockMetrics,
-                            runMetrics = runMetrics,
-                            stopEarlyOnTruncated = true,
-                            adaptiveDepth = (DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH - 1).coerceAtLeast(0),
-                            useTokenMode = useTokenMode,
-                            expectedPlaceholders = emptyList(),
-                            skipPlaceholderVerification = true,
-                            warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
-                            allowStylisticRetry = false,
-                            options = options,
-                            onPartialText = onPartialText,
+                            outcome = translateSegmentsSequentially(
+                                document = document,
+                                block = block,
+                                segments = subChunks,
+                                pair = pair,
+                                stop = stop,
+                                blockMetrics = blockMetrics,
+                                runMetrics = runMetrics,
+                                stopEarlyOnTruncated = true,
+                                adaptiveDepth = (DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH - 1).coerceAtLeast(0),
+                                useTokenMode = useTokenMode,
+                                expectedPlaceholders = requiredRemainingTokens,
+                                skipPlaceholderVerification = !verifyRemaining,
+                                warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
+                                allowStylisticRetry = false,
+                                options = options,
+                                onPartialText = onPartialText,
+                            ),
                         )
                     }
                 }
@@ -570,15 +649,26 @@ class SequentialDocumentTranslator(
                         metrics = blockMetrics.build(),
                     )
                 } else {
-                    buildCompletedOrRejectedBlock(
+                    finalizeStylisticRetryOutcome(
                         document = document,
                         block = block,
+                        retryText = retryText,
+                        originalOutput = originalOutput,
                         pair = pair,
-                        text = retryResult.text,
-                        truncated = retryResult.truncated,
-                        metrics = blockMetrics.build(),
-                        skipPlaceholderVerification = true,
-                        warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
+                        trigger = trigger,
+                        requiredRemainingTokens = requiredRemainingTokens,
+                        blockMetrics = blockMetrics,
+                        outcome = buildCompletedOrRejectedBlock(
+                            document = document,
+                            block = block,
+                            pair = pair,
+                            text = retryResult.text,
+                            truncated = retryResult.truncated,
+                            metrics = blockMetrics.build(),
+                            skipPlaceholderVerification = !verifyRemaining,
+                            warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
+                            requiredPlaceholders = requiredRemainingTokens,
+                        ),
                     )
                 }
             }
@@ -610,29 +700,39 @@ class SequentialDocumentTranslator(
                     !stop.get()
                 ) {
                     val subChunks = halveSegment(
-                        segmentText = plainRetryText,
+                        segmentText = retryText,
                         sourceLanguage = pair.source,
-                        expectedPlaceholders = emptyList(),
+                        expectedPlaceholders = requiredRemainingTokens,
                         useTokenMode = useTokenMode,
                     )
                     if (subChunks.size > 1) {
-                        return translateSegmentsSequentially(
+                        return finalizeStylisticRetryOutcome(
                             document = document,
                             block = block,
-                            segments = subChunks,
+                            retryText = retryText,
+                            originalOutput = originalOutput,
                             pair = pair,
-                            stop = stop,
+                            trigger = trigger,
+                            requiredRemainingTokens = requiredRemainingTokens,
                             blockMetrics = blockMetrics,
-                            runMetrics = runMetrics,
-                            stopEarlyOnTruncated = true,
-                            adaptiveDepth = (DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH - 1).coerceAtLeast(0),
-                            useTokenMode = useTokenMode,
-                            expectedPlaceholders = emptyList(),
-                            skipPlaceholderVerification = true,
-                            warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
-                            allowStylisticRetry = false,
-                            options = options,
-                            onPartialText = onPartialText,
+                            outcome = translateSegmentsSequentially(
+                                document = document,
+                                block = block,
+                                segments = subChunks,
+                                pair = pair,
+                                stop = stop,
+                                blockMetrics = blockMetrics,
+                                runMetrics = runMetrics,
+                                stopEarlyOnTruncated = true,
+                                adaptiveDepth = (DocumentTranslationOptions.MAX_ADAPTIVE_SUBCHUNK_DEPTH - 1).coerceAtLeast(0),
+                                useTokenMode = useTokenMode,
+                                expectedPlaceholders = requiredRemainingTokens,
+                                skipPlaceholderVerification = !verifyRemaining,
+                                warnings = listOf(TranslationWarning.INLINE_MARKUP_DROPPED),
+                                allowStylisticRetry = false,
+                                options = options,
+                                onPartialText = onPartialText,
+                            ),
                         )
                     }
                 }
@@ -652,6 +752,36 @@ class SequentialDocumentTranslator(
                 )
             }
         }
+    }
+
+    private fun finalizeStylisticRetryOutcome(
+        document: TranslationDocument,
+        block: ContentBlock,
+        retryText: String,
+        originalOutput: String,
+        pair: LanguagePair,
+        trigger: RetryTrigger,
+        requiredRemainingTokens: List<String>,
+        blockMetrics: MetricsAccumulator,
+        outcome: BlockOutcome,
+    ): BlockOutcome {
+        val record = outcome.record
+        if (trigger == RetryTrigger.COPY_THROUGH &&
+            InlineMarkupPolicy.verifyExactOncePlaceholders(originalOutput, block.expectedPlaceholders) &&
+            (record.status != BlockStatus.COMPLETED ||
+                record.translatedText.isNullOrBlank() ||
+                CopyThroughDetector.isCopyThrough(retryText, record.translatedText, requiredRemainingTokens, pair))
+        ) {
+            return buildCompletedOrRejectedBlock(
+                document = document,
+                block = block,
+                pair = pair,
+                text = originalOutput,
+                truncated = false,
+                metrics = blockMetrics.build(),
+            )
+        }
+        return outcome
     }
 
     private fun halveSegment(
@@ -809,14 +939,16 @@ class SequentialDocumentTranslator(
                 if (!anyTruncated &&
                     allowStylisticRetry &&
                     !skipPlaceholderVerification &&
-                    block.expectedPlaceholders.isNotEmpty() &&
-                    !InlineMarkupPolicy.verifyExactOncePlaceholders(assembledText, block.expectedPlaceholders)
+                    expectedPlaceholders.isNotEmpty() &&
+                    !stop.get()
                 ) {
-                    val tagsInBlock = InlineMarkupPolicy.tagsFromPlaceholders(block.expectedPlaceholders)
-                    if (InlineMarkupPolicy.mismatchActionFor(tagsInBlock) ==
-                        InlineMarkupPolicy.MismatchAction.RETRY_PLAIN_TEXT_ONCE_WITH_WARNING &&
-                        !stop.get()
-                    ) {
+                    val retryTrigger = shouldRetryWithEmphasisStripped(
+                        block = block,
+                        wholeText = block.sourceText.trim(),
+                        outputText = assembledText,
+                        pair = pair,
+                    )
+                    if (retryTrigger != null) {
                         return retryStylisticAsPlainText(
                             document = document,
                             block = block,
@@ -824,6 +956,7 @@ class SequentialDocumentTranslator(
                             originalOutput = assembledText,
                             pair = pair,
                             options = options,
+                            trigger = retryTrigger,
                             stop = stop,
                             blockMetrics = blockMetrics,
                             runMetrics = runMetrics,
@@ -840,6 +973,7 @@ class SequentialDocumentTranslator(
                     metrics = blockMetrics.build(),
                     skipPlaceholderVerification = skipPlaceholderVerification,
                     warnings = warnings,
+                    requiredPlaceholders = expectedPlaceholders,
                 )
             }
         }
@@ -1030,6 +1164,7 @@ class SequentialDocumentTranslator(
         metrics: ProviderMetrics,
         skipPlaceholderVerification: Boolean = false,
         warnings: List<TranslationWarning> = emptyList(),
+        requiredPlaceholders: List<String> = block.expectedPlaceholders,
     ): BlockOutcome {
         if (truncated) {
             return BlockOutcome(
@@ -1053,29 +1188,41 @@ class SequentialDocumentTranslator(
             )
         }
 
-        if (!skipPlaceholderVerification &&
-            block.expectedPlaceholders.isNotEmpty() &&
-            !InlineMarkupPolicy.verifyExactOncePlaceholders(text, block.expectedPlaceholders)
-        ) {
-            return BlockOutcome(
-                record = TranslationRecord(
-                    documentId = document.id,
-                    blockId = block.id,
-                    sourceRevision = document.sourceRevision,
-                    sourceHash = block.sourceHash,
-                    pair = pair,
-                    status = BlockStatus.FAILED,
+        var resolvedWarnings = warnings
+        if (!skipPlaceholderVerification && requiredPlaceholders.isNotEmpty()) {
+            val exactOk = InlineMarkupPolicy.verifyExactOncePlaceholders(text, requiredPlaceholders)
+            if (!exactOk) {
+                val droppedRepairable = InlineMarkupPolicy.findDroppedRepairableAtoms(
                     translatedText = text,
-                    failure = TranslationFailure(
-                        kind = TranslationFailureKind.PLACEHOLDER_MISMATCH,
-                        retryable = false,
-                        detail = "Expected inline placeholders were not preserved exact-once",
-                    ),
-                    metrics = metrics,
-                    warnings = warnings,
-                ),
-                truncated = false,
-            )
+                    expectedPlaceholders = requiredPlaceholders,
+                )
+                val cleanedNonBlank = InlineMarkupPolicy
+                    .cleanPlaceholderDebris(text, requiredPlaceholders.toSet())
+                    .isNotBlank()
+                if (droppedRepairable != null && droppedRepairable.isNotEmpty() && cleanedNonBlank) {
+                    resolvedWarnings = (resolvedWarnings + TranslationWarning.MARKER_REPAIRED).distinct()
+                } else {
+                    return BlockOutcome(
+                        record = TranslationRecord(
+                            documentId = document.id,
+                            blockId = block.id,
+                            sourceRevision = document.sourceRevision,
+                            sourceHash = block.sourceHash,
+                            pair = pair,
+                            status = BlockStatus.FAILED,
+                            translatedText = text,
+                            failure = TranslationFailure(
+                                kind = TranslationFailureKind.PLACEHOLDER_MISMATCH,
+                                retryable = false,
+                                detail = "Expected inline placeholders were not preserved exact-once",
+                            ),
+                            metrics = metrics,
+                            warnings = resolvedWarnings,
+                        ),
+                        truncated = false,
+                    )
+                }
+            }
         }
 
         return BlockOutcome(
@@ -1089,7 +1236,7 @@ class SequentialDocumentTranslator(
                 translatedText = text,
                 failure = null,
                 metrics = metrics,
-                warnings = warnings,
+                warnings = resolvedWarnings,
             ),
             truncated = false,
         )

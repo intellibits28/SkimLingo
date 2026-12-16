@@ -394,8 +394,8 @@ class MarkdownAdapterAndRoundtripTest {
         )
         assertTrue(QaFlagReason.PLACEHOLDER_INTEGRITY in qaReport.reasons)
 
-        // 3. SequentialDocumentTranslator rejects dropped emphasis placeholder as PLACEHOLDER_MISMATCH
-        val droppingProvider = object : TranslationProvider {
+        // 3. Direct SequentialDocumentTranslator rejects invalid emphasis output if retry ALSO drops/fails, or recovers cleanly via Stage 2 emphasis-stripped retry
+        val alwaysFailingProvider = object : TranslationProvider {
             override val providerId: String = "test-dropping"
             override val supportedLanguages: List<String> = listOf("en", "my")
 
@@ -403,14 +403,14 @@ class MarkdownAdapterAndRoundtripTest {
                 request: TranslationRequest,
                 onPartial: (PartialTranslation) -> Unit,
             ): ProviderResult = ProviderResult.Completed(
-                text = if ("XBOLD1X" in request.text) brokenOutput else "\u1021\u1005\u102e\u1021\u1005\u1009\u103a",
+                text = if ("XBOLD1X" in request.text) brokenOutput else "",
                 truncated = false,
                 metrics = ProviderMetrics(wallMs = 5.0),
             )
 
             override fun cancel() {}
         }
-        val result = SequentialDocumentTranslator(droppingProvider).translate(book.document, pair)
+        val result = SequentialDocumentTranslator(alwaysFailingProvider).translate(book.document, pair)
         val paraRecord = result.records.first { it.blockId == paraBlock.id }
         assertEquals(BlockStatus.FAILED, paraRecord.status)
         assertEquals(TranslationFailureKind.PLACEHOLDER_MISMATCH, paraRecord.failure?.kind)

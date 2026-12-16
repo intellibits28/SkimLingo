@@ -466,7 +466,8 @@ class SequentialDocumentTranslatorTest {
             listOf(block),
         )
 
-        val provider = FakeOrchestratorProvider()
+        val myanmarWordRegex = Regex("\\b(?!X[A-Z]+[1-9][0-9]*X\\b)[A-Za-z]+\\b")
+        val provider = FakeOrchestratorProvider(transform = { text -> myanmarWordRegex.replace(text, "\u1019\u103c\u1014\u103a") })
         val result = SequentialDocumentTranslator(provider, clock = { 0L }).translate(
             document = doc,
             pair = LanguagePair("en", "my"),
@@ -495,7 +496,7 @@ class SequentialDocumentTranslatorTest {
             "epub",
             listOf(spanningBlock),
         )
-        val spanProvider = FakeOrchestratorProvider()
+        val spanProvider = FakeOrchestratorProvider(transform = { text -> myanmarWordRegex.replace(text, "\u1019\u103c\u1014\u103a") })
         val spanResult = SequentialDocumentTranslator(spanProvider, clock = { 0L }).translate(
             document = spanningDoc,
             pair = LanguagePair("en", "my"),
@@ -590,12 +591,13 @@ class SequentialDocumentTranslatorTest {
             options = DocumentTranslationOptions(errorPolicy = BlockErrorPolicy.CONTINUE_NEXT_BLOCK),
         )
 
-        // Stylistic block gets 1 plain-text retry; link block keeps strict FAIL_PRESERVE_ORIGINAL (no retry).
+        // Stylistic block gets 1 plain-text retry; link+emphasis block strips ONLY emphasis and keeps XA1X/XAEND1X strict (still fails if anchor drops).
         assertEquals(
             listOf(
                 "This XEM1X important phrase XEMEND1X appears here.",
                 "This important phrase appears here.",
                 "Read XEM1X note XEMEND1X in XA1X appendix XAEND1X.",
+                "Read note in XA1X appendix XAEND1X.",
             ),
             provider.calls,
         )
@@ -830,7 +832,7 @@ class SequentialDocumentTranslatorTest {
                     )
                 }
                 return ProviderResult.Completed(
-                    text = "TR:${request.text}",
+                    text = Regex("\\b(?!X[A-Z]+[1-9][0-9]*X\\b)[A-Za-z]+\\b").replace(request.text, "\u1019\u103c\u1014\u103a"),
                     truncated = false,
                     metrics = ProviderMetrics(wallMs = 2.0),
                 )
@@ -940,6 +942,7 @@ class SequentialDocumentTranslatorTest {
             SequentialDocumentTranslator::class.java,
             TextSegmenter::class.java,
             TokenBudgetEstimator::class.java,
+            CopyThroughDetector::class.java,
         )
         val forbiddenPrefixes = listOf(
             "android.",

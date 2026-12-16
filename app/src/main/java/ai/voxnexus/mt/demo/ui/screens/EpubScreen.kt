@@ -4,6 +4,8 @@ import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.engine.ModelState
+import ai.voxnexus.mt.demo.qa.FormattingStatus
+import ai.voxnexus.mt.demo.qa.PreExportSummary
 import ai.voxnexus.mt.demo.ui.BatteryAdvisoryKind
 import ai.voxnexus.mt.demo.ui.EpubBatteryAdvisory
 import ai.voxnexus.mt.demo.ui.EpubPhase
@@ -46,10 +48,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -628,6 +632,7 @@ private fun EpubActionsCard(
     onExport: () -> Unit,
 ) {
     val c = LocalVox.current
+    var showPreExportSummary by rememberSaveable { mutableStateOf(false) }
     VoxCard(Modifier.fillMaxWidth()) {
         val showProgress = epub.isTranslatingActive || epub.completedBlocks > 0
         if (showProgress) {
@@ -850,9 +855,214 @@ private fun EpubActionsCard(
             tag = "vnmt.epub.export",
             modifier = Modifier.fillMaxWidth(),
             enabled = epub.canExport,
-            onClick = onExport,
+            onClick = {
+                if (epub.preExportSummary != null) {
+                    showPreExportSummary = true
+                } else {
+                    onExport()
+                }
+            },
         )
     }
+
+    val summary = epub.preExportSummary
+    if (showPreExportSummary && summary != null) {
+        PreExportSummaryDialog(
+            summary = summary,
+            hasReviewItems = epub.reviewItems.isNotEmpty(),
+            onDismiss = { showPreExportSummary = false },
+            onOpenReview = {
+                showPreExportSummary = false
+                onOpenReview()
+            },
+            onConfirmExport = {
+                showPreExportSummary = false
+                onExport()
+            },
+        )
+    }
+}
+
+@Composable
+private fun PreExportSummaryDialog(
+    summary: PreExportSummary,
+    hasReviewItems: Boolean,
+    onDismiss: () -> Unit,
+    onOpenReview: () -> Unit,
+    onConfirmExport: () -> Unit,
+) {
+    val c = LocalVox.current
+    val formattingMessage = when {
+        summary.formattingLostSectionsCount > 0 && summary.untrackedSegmentsCount > 0 ->
+            stringResource(
+                R.string.epub_pre_export_formatting_lost_with_untracked,
+                summary.formattingLostSectionsCount,
+                summary.totalSections,
+                summary.untrackedSegmentsCount,
+            )
+        summary.formattingLostSectionsCount > 0 ->
+            stringResource(
+                R.string.epub_pre_export_formatting_lost,
+                summary.formattingLostSectionsCount,
+                summary.totalSections,
+            )
+        summary.untrackedSegmentsCount > 0 ->
+            stringResource(
+                R.string.epub_pre_export_formatting_untracked,
+                summary.untrackedSegmentsCount,
+                summary.untrackedSectionsCount,
+                summary.totalSections,
+            )
+        else -> stringResource(R.string.epub_pre_export_formatting_intact)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("vnmt.epub.preExportDialog"),
+        containerColor = c.card,
+        titleContentColor = c.ink,
+        textContentColor = c.ink,
+        title = {
+            Text(
+                text = stringResource(R.string.epub_pre_export_title),
+                style = VoxType.header,
+                color = c.ink,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (summary.isDraft) {
+                            R.string.epub_pre_export_status_draft
+                        } else {
+                            R.string.epub_pre_export_status_completed
+                        },
+                    ),
+                    modifier = Modifier.testTag("vnmt.epub.preExportStatus"),
+                    style = VoxType.caption,
+                    color = if (summary.isDraft) c.error else c.primaryText,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.epub_pre_export_counts,
+                        summary.translatedCount,
+                        summary.flaggedCount,
+                        summary.failedCount,
+                        summary.keptOriginalCount,
+                    ),
+                    modifier = Modifier.testTag("vnmt.epub.preExportCounts"),
+                    style = VoxType.body,
+                    color = c.ink,
+                )
+                Text(
+                    text = formattingMessage,
+                    modifier = Modifier.testTag("vnmt.epub.preExportFormattingLoss"),
+                    style = VoxType.body,
+                    color = if (summary.formattingLostSectionsCount > 0 || summary.untrackedSegmentsCount > 0) {
+                        c.error
+                    } else {
+                        c.muted
+                    },
+                )
+                if (summary.repairedSegmentsCount > 0) {
+                    Text(
+                        text = stringResource(R.string.epub_pre_export_repaired, summary.repairedSegmentsCount),
+                        modifier = Modifier.testTag("vnmt.epub.preExportRepaired"),
+                        style = VoxType.caption,
+                        color = c.primaryText,
+                    )
+                }
+                if (summary.affectedChapters.isNotEmpty()) {
+                    VoxDivider()
+                    Text(
+                        text = stringResource(R.string.epub_pre_export_affected_header),
+                        style = VoxType.label,
+                        color = c.muted,
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vnmt.epub.preExportAffectedList"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (chapter in summary.affectedChapters) {
+                            Text(
+                                text = stringResource(
+                                    R.string.epub_pre_export_chapter_row,
+                                    chapter.chapterTitle,
+                                    chapter.lostCount,
+                                    chapter.repairedCount,
+                                    chapter.failedCount,
+                                    chapter.untrackedCount,
+                                ),
+                                style = VoxType.caption,
+                                color = c.ink,
+                            )
+                            for (seg in chapter.affectedSegments.take(3)) {
+                                val statusTag = when (seg.status) {
+                                    FormattingStatus.LOST -> "lost"
+                                    FormattingStatus.REPAIRED -> "repaired"
+                                    FormattingStatus.FAILED -> "failed"
+                                    FormattingStatus.UNTRACKED -> "untracked"
+                                    FormattingStatus.INTACT -> "intact"
+                                }
+                                Text(
+                                    text = stringResource(
+                                        R.string.epub_pre_export_segment_row,
+                                        seg.blockOrder + 1,
+                                        statusTag,
+                                        seg.sourcePreview,
+                                    ),
+                                    style = VoxType.caption,
+                                    color = c.muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (hasReviewItems) {
+                    VoxCompactButton(
+                        text = stringResource(R.string.epub_pre_export_review),
+                        tag = "vnmt.epub.preExportReview",
+                        onClick = onOpenReview,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirmExport,
+                modifier = Modifier.testTag("vnmt.epub.preExportConfirm"),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (summary.isDraft) {
+                            R.string.epub_pre_export_confirm_draft
+                        } else {
+                            R.string.epub_pre_export_confirm_complete
+                        },
+                    ),
+                    color = c.primary,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("vnmt.epub.preExportCancel"),
+            ) {
+                Text(stringResource(R.string.epub_cancel), color = c.muted)
+            }
+        },
+    )
 }
 
 @Composable

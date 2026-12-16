@@ -16,6 +16,7 @@ enum class QaFlagReason {
     REPETITION_LOOP,
     NON_UNICODE_ZAWGYI,
     INLINE_MARKUP_DROPPED,
+    MARKER_REPAIRED,
     GLOSSARY_TOKEN_DROPPED,
 }
 
@@ -119,10 +120,17 @@ object TranslationQaEvaluator {
         val findings = mutableListOf<QaFinding>()
 
         val inlineDropped = TranslationWarning.INLINE_MARKUP_DROPPED in warnings
+        val markerRepaired = TranslationWarning.MARKER_REPAIRED in warnings
         if (inlineDropped) {
             findings += QaFinding(
                 QaFlagReason.INLINE_MARKUP_DROPPED,
                 "Stylistic inline markup was dropped on plain-text retry",
+            )
+        }
+        if (markerRepaired) {
+            findings += QaFinding(
+                QaFlagReason.MARKER_REPAIRED,
+                "Dropped image or note reference marker was re-appended at block end",
             )
         }
 
@@ -130,10 +138,27 @@ object TranslationQaEvaluator {
         val sourceTokens = ANY_PLACEHOLDER_REGEX.findAll(rawSource).map { it.value }.toSet()
         val translatedTokens = ANY_PLACEHOLDER_REGEX.findAll(rawTranslated).map { it.value }.toList()
         if (inlineDropped) {
-            if (translatedTokens.isNotEmpty()) {
+            val (emphasisTokens, nonEmphasisTokens) =
+                InlineMarkupPolicy.partitionEmphasisPlaceholders(expectedPlaceholders)
+            val remainingExpected = if (emphasisTokens.isNotEmpty()) nonEmphasisTokens else emptyList()
+            val expectedSet = remainingExpected.toSet()
+            val unexpected = translatedTokens.filter { it !in expectedSet }.distinct()
+            val nonEmphasisIntact = if (markerRepaired) {
+                InlineMarkupPolicy.findDroppedRepairableAtoms(rawTranslated, remainingExpected) != null
+            } else {
+                InlineMarkupPolicy.verifyExactOncePlaceholders(rawTranslated, remainingExpected)
+            }
+            if (!nonEmphasisIntact || unexpected.isNotEmpty()) {
                 findings += QaFinding(
                     QaFlagReason.PLACEHOLDER_INTEGRITY,
-                    "Placeholder tokens remained after plain-text fallback: ${translatedTokens.distinct().joinToString()}",
+                    "Placeholder integrity failed after emphasis fallback: ${unexpected.joinToString()}",
+                )
+            }
+        } else if (markerRepaired && expectedPlaceholders.isNotEmpty()) {
+            if (InlineMarkupPolicy.findDroppedRepairableAtoms(rawTranslated, expectedPlaceholders) == null) {
+                findings += QaFinding(
+                    QaFlagReason.PLACEHOLDER_INTEGRITY,
+                    "Non-repairable placeholders did not match exact-once rules",
                 )
             }
         } else if (expectedPlaceholders.isNotEmpty()) {

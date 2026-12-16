@@ -5,6 +5,7 @@ import ai.voxnexus.mt.demo.document.BlockStatus
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.document.TranslationDocument
 import ai.voxnexus.mt.demo.document.TranslationRecord
+import ai.voxnexus.mt.demo.document.TranslationWarning
 import ai.voxnexus.mt.demo.epub.EpubExportOptions
 import ai.voxnexus.mt.demo.epub.EpubExportResult
 import ai.voxnexus.mt.demo.epub.EpubExportStats
@@ -66,12 +67,40 @@ class MarkdownOutputAdapter {
                 return null
             }
             val candidate = record.translatedText.trim()
-            return when (val restored = MarkdownPlaceholderProtector.restore(candidate, protectedText)) {
+            val allowDroppedEmphasis = TranslationWarning.INLINE_MARKUP_DROPPED in record.warnings ||
+                blockId in options.flaggedBlockIds
+            return when (
+                val restored = MarkdownPlaceholderProtector.restore(
+                    translatedText = candidate,
+                    meta = protectedText,
+                    allowDroppedEmphasis = allowDroppedEmphasis,
+                )
+            ) {
                 is MarkdownRestoreOutcome.Restored -> {
                     translatedApplied++
                     if (blockId in options.flaggedBlockIds) {
                         flaggedIncluded++
                     }
+                    restored.text
+                }
+                is MarkdownRestoreOutcome.Repaired -> {
+                    translatedApplied++
+                    if (blockId in options.flaggedBlockIds) {
+                        flaggedIncluded++
+                    }
+                    warnings += EpubExportWarning(
+                        code = EpubExportWarningCode.INLINE_MARKUP_DROPPED_PLAIN_FALLBACK,
+                        message = buildString {
+                            if (restored.repairedTokens.isNotEmpty()) {
+                                append("Repaired dropped marker(s): ")
+                                append(restored.repairedTokens.joinToString())
+                            } else {
+                                append("Emphasis markers dropped during fallback translation")
+                            }
+                        },
+                        chapterPath = chapterKey,
+                        blockId = blockId,
+                    )
                     restored.text
                 }
                 is MarkdownRestoreOutcome.Failed -> {

@@ -44,7 +44,7 @@ class EpubTranslationPipelineTest {
                 listener: PartialListener?,
             ): NativeResult {
                 calls += text
-                val out = "[my] $text"
+                val out = "[\u1018\u102c\u101e\u102c\u1015\u103c\u1014\u103a\u1001\u103b\u1000\u103a] $text"
                 listener?.onPartial(out)
                 return NativeResult(
                     text = out,
@@ -120,7 +120,11 @@ class EpubTranslationPipelineTest {
             extracted.document.id,
         ) as EpubExtractionResult.Success
         assertEquals(
-            listOf("[my] Chapter One", "[my] First XEM1X paragraph XEMEND1X .", "[my] Second chapter."),
+            listOf(
+                "[\u1018\u102c\u101e\u102c\u1015\u103c\u1014\u103a\u1001\u103b\u1000\u103a] Chapter One",
+                "[\u1018\u102c\u101e\u102c\u1015\u103c\u1014\u103a\u1001\u103b\u1000\u103a] First XEM1X paragraph XEMEND1X .",
+                "[\u1018\u102c\u101e\u102c\u1015\u103c\u1014\u103a\u1001\u103b\u1000\u103a] Second chapter.",
+            ),
             reExtracted.document.blocks.map { it.sourceText },
         )
     }

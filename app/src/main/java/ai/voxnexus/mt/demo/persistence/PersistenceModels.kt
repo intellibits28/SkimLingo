@@ -53,6 +53,19 @@ object TranslationCacheKeys {
      */
     const val CHUNKING_VERSION: Int = 3
 
+    /**
+     * Version of Stage 2+ processing/post-processing semantics included in [cacheSourceHash].
+     *
+     * - v1: pre-Stage-2 behavior (no `proc:v` suffix in cache hash).
+     * - v2: Stage 2 emphasis copy-through fallback retry, marker repair (`img` / note refs),
+     *       EPUB `<mark>` support, and deterministic per-segment formatting-loss tracking.
+     *
+     * Keeping this separate from [CHUNKING_VERSION] invalidates pre-Stage-2 non-edited cache
+     * entries so stale copy-through outputs cannot be silently reused, while leaving chunking
+     * budget/semantics (`CHUNKING_VERSION = 3`) unchanged and preserving [SegmentStatus.EDITED].
+     */
+    const val PROCESSING_VERSION: Int = 2
+
     fun jobId(
         bookSha256: String,
         sourceLang: String,
@@ -66,8 +79,10 @@ object TranslationCacheKeys {
         expectedPlaceholders: List<String> = emptyList(),
         glossaryFingerprint: String = "",
         chunkingVersion: Int = CHUNKING_VERSION,
+        processingVersion: Int = PROCESSING_VERSION,
     ): String {
         require(chunkingVersion > 0) { "chunkingVersion must be positive" }
+        require(processingVersion > 0) { "processingVersion must be positive" }
         val descriptor = buildString {
             append("cache-v1\u0000")
             append(sourceText.trim())
@@ -82,6 +97,10 @@ object TranslationCacheKeys {
             if (chunkingVersion > 1) {
                 append("\u0000chunk:v")
                 append(chunkingVersion)
+            }
+            if (processingVersion > 1) {
+                append("\u0000proc:v")
+                append(processingVersion)
             }
         }
         return ContentHashes.sha256Hex(descriptor.toByteArray(StandardCharsets.UTF_8))

@@ -203,6 +203,22 @@
     <string name="qa_flag_repetition_loop" tools:ignore="MissingTranslation">Repetition loop</string>
     <string name="qa_flag_non_unicode_zawgyi" tools:ignore="MissingTranslation">Non-Unicode / Zawgyi</string>
     <string name="qa_flag_inline_dropped" tools:ignore="MissingTranslation">Inline formatting dropped</string>
+    <string name="qa_flag_marker_repaired" tools:ignore="MissingTranslation">Image or note marker repaired</string>
+    <string name="epub_pre_export_title" tools:ignore="MissingTranslation">Export summary</string>
+    <string name="epub_pre_export_status_draft" tools:ignore="MissingTranslation">Status: Draft (some segments need review or keep original)</string>
+    <string name="epub_pre_export_status_completed" tools:ignore="MissingTranslation">Status: Completed</string>
+    <string name="epub_pre_export_counts" tools:ignore="MissingTranslation">Translated: %1$d | Flagged: %2$d | Failed: %3$d | Kept original: %4$d</string>
+    <string name="epub_pre_export_formatting_lost" tools:ignore="MissingTranslation">Formatting was lost in %1$d of %2$d sections</string>
+    <string name="epub_pre_export_formatting_lost_with_untracked" tools:ignore="MissingTranslation">Formatting was lost in %1$d of %2$d sections (%3$d segment(s) not tracked)</string>
+    <string name="epub_pre_export_formatting_untracked" tools:ignore="MissingTranslation">Formatting status not tracked for %1$d segment(s) in %2$d of %3$d sections</string>
+    <string name="epub_pre_export_formatting_intact" tools:ignore="MissingTranslation">All protected formatting is intact.</string>
+    <string name="epub_pre_export_repaired" tools:ignore="MissingTranslation">Repaired dropped image or note markers in %1$d segment(s).</string>
+    <string name="epub_pre_export_affected_header" tools:ignore="MissingTranslation">Affected chapters and segments</string>
+    <string name="epub_pre_export_chapter_row" tools:ignore="MissingTranslation">%1$s (%2$d lost, %3$d repaired, %4$d failed, %5$d untracked)</string>
+    <string name="epub_pre_export_segment_row" tools:ignore="MissingTranslation">#%1$d (%2$s): %3$s</string>
+    <string name="epub_pre_export_confirm_draft" tools:ignore="MissingTranslation">Export anyway</string>
+    <string name="epub_pre_export_confirm_complete" tools:ignore="MissingTranslation">Export</string>
+    <string name="epub_pre_export_review" tools:ignore="MissingTranslation">Review segments</string>
     <string name="epub_export_success_breakdown" tools:ignore="MissingTranslation">Exported %1$s (%2$d translated, %3$d flagged included, %4$d fallback to original).</string>
     <string name="epub_review_flag_summary_title" tools:ignore="MissingTranslation">Flag summary</string>
     <string name="epub_review_accept_all_flag" tools:ignore="MissingTranslation">Accept all (%1$d)</string>
