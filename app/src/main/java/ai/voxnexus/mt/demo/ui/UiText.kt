@@ -82,6 +82,10 @@ object Messages {
         EpubValidationErrorCode.EMPTY_FILE -> UiText(R.string.book_error_empty_file)
         EpubValidationErrorCode.UNREADABLE_ENCODING -> UiText(R.string.book_error_unreadable_encoding)
         EpubValidationErrorCode.UNSUPPORTED_FORMAT -> UiText(R.string.book_error_unsupported_format)
+        EpubValidationErrorCode.EXPORT_VALIDATION_FAILED -> {
+            val reason = issue.message.trim().take(140).ifEmpty { "invalid export output" }
+            UiText(R.string.book_error_export_validation, listOf(reason))
+        }
         EpubValidationErrorCode.CANCELLED -> UiText(R.string.epub_error_cancelled)
         EpubValidationErrorCode.IO_ERROR -> UiText(R.string.epub_error_io)
     }

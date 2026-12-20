@@ -2,6 +2,7 @@ package ai.voxnexus.mt.demo.qa
 
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.BlockStatus
+import ai.voxnexus.mt.demo.document.BookImportReport
 import ai.voxnexus.mt.demo.document.ContentBlock
 import ai.voxnexus.mt.demo.document.InlineMarkupPolicy
 import ai.voxnexus.mt.demo.document.TranslationRecord
@@ -23,6 +24,7 @@ enum class FormattingStatus {
     INTACT,
     REPAIRED,
     LOST,
+    COPY_THROUGH,
     FAILED,
     UNTRACKED,
 }
@@ -47,6 +49,7 @@ data class AffectedChapterSummary(
     val repairedCount: Int,
     val failedCount: Int,
     val untrackedCount: Int = 0,
+    val copyThroughCount: Int = 0,
     val affectedSegments: List<SegmentFormattingReport>,
 )
 
@@ -64,6 +67,9 @@ data class PreExportSummary(
     val repairedSegmentsCount: Int,
     val untrackedSegmentsCount: Int = 0,
     val untrackedSectionsCount: Int = 0,
+    val preservedUnsupportedCount: Int = 0,
+    val preservedChaptersCount: Int = 0,
+    val copyThroughAfterRetryCount: Int = 0,
     val isDraft: Boolean,
     val affectedChapters: List<AffectedChapterSummary>,
     val segmentReports: List<SegmentFormattingReport>,
@@ -108,6 +114,7 @@ object FormattingTracker {
         segmentStates: Map<BlockId, SegmentStateRecord>,
         records: Map<BlockId, TranslationRecord>,
         expectedTrackedSourceHashes: Map<BlockId, String> = emptyMap(),
+        importReport: BookImportReport = BookImportReport.EMPTY,
     ): PreExportSummary {
         var passedCount = 0
         var editedCount = 0
@@ -118,6 +125,7 @@ object FormattingTracker {
         var formattingLostSegmentsCount = 0
         var repairedSegmentsCount = 0
         var untrackedSegmentsCount = 0
+        var copyThroughAfterRetryCount = 0
 
         val lostSectionKeys = LinkedHashSet<String>()
         val untrackedSectionKeys = LinkedHashSet<String>()
@@ -148,6 +156,8 @@ object FormattingTracker {
             val translationText = seg?.translation ?: rec?.translatedText
             val qaReasons = if (seg != null) QaFlagsCodec.decode(seg.qaFlags) else emptyList()
             val warnings = rec?.warnings.orEmpty()
+            val copyThroughAfterRetry = QaFlagReason.COPY_THROUGH_AFTER_RETRY in qaReasons ||
+                TranslationWarning.COPY_THROUGH_RETAINED in warnings
 
             when (status) {
                 SegmentStatus.DONE -> {
@@ -161,7 +171,14 @@ object FormattingTracker {
                 }
                 SegmentStatus.FLAGGED -> {
                     flaggedCount++
-                    if (!translationText.isNullOrBlank()) translatedCount++ else keptOriginalCount++
+                    if (copyThroughAfterRetry) {
+                        copyThroughAfterRetryCount++
+                        keptOriginalCount++
+                    } else if (!translationText.isNullOrBlank()) {
+                        translatedCount++
+                    } else {
+                        keptOriginalCount++
+                    }
                 }
                 SegmentStatus.FAILED -> {
                     failedCount++
@@ -210,7 +227,12 @@ object FormattingTracker {
                 }
             }
 
-            val failureDetail = rec?.failure?.detail ?: rec?.failure?.kind?.name ?: seg?.qaFlags
+            val baseDetail = rec?.failure?.detail ?: rec?.failure?.kind?.name ?: seg?.qaFlags
+            val failureDetail = if (copyThroughAfterRetry && baseDetail.isNullOrBlank()) {
+                "Untranslated source text after emphasis fallback retry"
+            } else {
+                baseDetail
+            }
             val fmtStatus = when {
                 status == SegmentStatus.FAILED -> {
                     val isTruncationOrMismatch = failureDetail?.contains("TRUNCATED", ignoreCase = true) == true ||
@@ -224,6 +246,7 @@ object FormattingTracker {
                 }
                 isUntrackedLegacy -> FormattingStatus.UNTRACKED
                 lostMarkers.isNotEmpty() || inlineLost -> FormattingStatus.LOST
+                copyThroughAfterRetry -> FormattingStatus.COPY_THROUGH
                 repairedMarkers.isNotEmpty() || markerRepaired -> FormattingStatus.REPAIRED
                 else -> FormattingStatus.INTACT
             }
@@ -236,6 +259,7 @@ object FormattingTracker {
                 FormattingStatus.REPAIRED -> {
                     repairedSegmentsCount++
                 }
+                FormattingStatus.COPY_THROUGH -> Unit
                 FormattingStatus.FAILED -> {
                     if (lostMarkers.isNotEmpty() ||
                         failureDetail?.contains("TRUNCATED", ignoreCase = true) == true ||
@@ -280,6 +304,7 @@ object FormattingTracker {
                 repairedCount = segs.count { it.status == FormattingStatus.REPAIRED },
                 failedCount = segs.count { it.status == FormattingStatus.FAILED },
                 untrackedCount = segs.count { it.status == FormattingStatus.UNTRACKED },
+                copyThroughCount = segs.count { it.status == FormattingStatus.COPY_THROUGH },
                 affectedSegments = segs.toList(),
             )
         }
@@ -300,6 +325,9 @@ object FormattingTracker {
             repairedSegmentsCount = repairedSegmentsCount,
             untrackedSegmentsCount = untrackedSegmentsCount,
             untrackedSectionsCount = untrackedSectionKeys.size.coerceAtMost(normalizedSections),
+            preservedUnsupportedCount = importReport.totalPreservedCount,
+            preservedChaptersCount = importReport.chaptersWithNotes.size,
+            copyThroughAfterRetryCount = copyThroughAfterRetryCount,
             isDraft = isDraft,
             affectedChapters = affectedChapters,
             segmentReports = segmentReports,

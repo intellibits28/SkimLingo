@@ -6,21 +6,30 @@ import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.document.TranslationDocument
 import ai.voxnexus.mt.demo.document.TranslationRecord
 import ai.voxnexus.mt.demo.document.TranslationWarning
+import ai.voxnexus.mt.demo.epub.AtomicFileReplacer
 import ai.voxnexus.mt.demo.epub.EpubExportOptions
 import ai.voxnexus.mt.demo.epub.EpubExportResult
 import ai.voxnexus.mt.demo.epub.EpubExportStats
 import ai.voxnexus.mt.demo.epub.EpubExportWarning
 import ai.voxnexus.mt.demo.epub.EpubExportWarningCode
 import ai.voxnexus.mt.demo.epub.EpubValidationErrorCode
+import ai.voxnexus.mt.demo.epub.EpubValidationException
 import ai.voxnexus.mt.demo.epub.EpubValidationIssue
+import ai.voxnexus.mt.demo.epub.ExportArtifactValidator
 import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.util.UUID
 
 /**
  * Pure-JVM Markdown exporter supporting `BILINGUAL`, `TRANSLATION_ONLY`, and untranslated roundtrips.
  */
-class MarkdownOutputAdapter {
+class MarkdownOutputAdapter() {
+    private var postWriteTempHook: ((File) -> Unit)? = null
+
+    internal constructor(postWriteTempHook: (File) -> Unit) : this() {
+        this.postWriteTempHook = postWriteTempHook
+    }
     data class RenderOutcome(
         val content: String,
         val translatedApplied: Int,
@@ -128,7 +137,7 @@ class MarkdownOutputAdapter {
                 is MarkdownElement.ImageBlock -> element.rawLine
                 is MarkdownElement.HtmlBlock -> element.rawLines.joinToString("\n")
                 is MarkdownElement.RawLine -> element.rawLine
-                is MarkdownElement.Heading -> {
+                is MarkdownElement.Heading -> runCatching {
                     val tr = resolveTranslation(element.blockId, element.protectedText, element.chapterKey)
                     if (tr == null) {
                         element.rawLines.joinToString("\n")
@@ -142,8 +151,16 @@ class MarkdownOutputAdapter {
                             "${element.prefix}$tr${element.closingHashes}"
                         }
                     }
+                }.getOrElse { err ->
+                    warnings += EpubExportWarning(
+                        code = EpubExportWarningCode.CHAPTER_FALLBACK_ORIGINAL_KEPT,
+                        message = "Markdown heading fallback (${err.message?.take(80) ?: "error"}); original kept",
+                        chapterPath = element.chapterKey,
+                        blockId = element.blockId,
+                    )
+                    element.rawLines.joinToString("\n")
                 }
-                is MarkdownElement.Paragraph -> {
+                is MarkdownElement.Paragraph -> runCatching {
                     val tr = resolveTranslation(element.blockId, element.protectedText, element.chapterKey)
                     if (tr == null) {
                         element.rawLines.joinToString("\n")
@@ -152,8 +169,16 @@ class MarkdownOutputAdapter {
                     } else {
                         tr
                     }
+                }.getOrElse { err ->
+                    warnings += EpubExportWarning(
+                        code = EpubExportWarningCode.CHAPTER_FALLBACK_ORIGINAL_KEPT,
+                        message = "Markdown paragraph fallback (${err.message?.take(80) ?: "error"}); original kept",
+                        chapterPath = element.chapterKey,
+                        blockId = element.blockId,
+                    )
+                    element.rawLines.joinToString("\n")
                 }
-                is MarkdownElement.ListItem -> {
+                is MarkdownElement.ListItem -> runCatching {
                     val tr = resolveTranslation(element.blockId, element.protectedText, element.chapterKey)
                     if (tr == null) {
                         element.rawLines.joinToString("\n")
@@ -163,8 +188,16 @@ class MarkdownOutputAdapter {
                     } else {
                         "${element.indent}${element.marker}${element.taskPrefix}$tr"
                     }
+                }.getOrElse { err ->
+                    warnings += EpubExportWarning(
+                        code = EpubExportWarningCode.CHAPTER_FALLBACK_ORIGINAL_KEPT,
+                        message = "Markdown list item fallback (${err.message?.take(80) ?: "error"}); original kept",
+                        chapterPath = element.chapterKey,
+                        blockId = element.blockId,
+                    )
+                    element.rawLines.joinToString("\n")
                 }
-                is MarkdownElement.Blockquote -> {
+                is MarkdownElement.Blockquote -> runCatching {
                     val tr = resolveTranslation(element.blockId, element.protectedText, element.chapterKey)
                     if (tr == null) {
                         element.rawLines.joinToString("\n")
@@ -174,8 +207,16 @@ class MarkdownOutputAdapter {
                     } else {
                         "${element.prefix}$tr"
                     }
+                }.getOrElse { err ->
+                    warnings += EpubExportWarning(
+                        code = EpubExportWarningCode.CHAPTER_FALLBACK_ORIGINAL_KEPT,
+                        message = "Markdown blockquote fallback (${err.message?.take(80) ?: "error"}); original kept",
+                        chapterPath = element.chapterKey,
+                        blockId = element.blockId,
+                    )
+                    element.rawLines.joinToString("\n")
                 }
-                is MarkdownElement.Table -> {
+                is MarkdownElement.Table -> runCatching {
                     val translatedHeader = element.headerRow.cells.map { cell ->
                         resolveTranslation(cell.blockId, cell.protectedText, element.chapterKey)
                     }
@@ -196,6 +237,13 @@ class MarkdownOutputAdapter {
                             translatedTable
                         }
                     }
+                }.getOrElse { err ->
+                    warnings += EpubExportWarning(
+                        code = EpubExportWarningCode.CHAPTER_FALLBACK_ORIGINAL_KEPT,
+                        message = "Markdown table fallback (${err.message?.take(80) ?: "error"}); original kept",
+                        chapterPath = element.chapterKey,
+                    )
+                    buildRawTable(element)
                 }
             }
             renderedParts += rendered
@@ -234,43 +282,56 @@ class MarkdownOutputAdapter {
                 )
             }
             val bytes = outcome.content.toByteArray(StandardCharsets.UTF_8)
-            outputFile.parentFile?.mkdirs()
-            val tmpFile = File(outputFile.parentFile, "${outputFile.name}.tmp")
-            tmpFile.outputStream().use { out ->
-                out.write(bytes)
-                out.fd.sync()
-            }
-            if (outputFile.exists() && !outputFile.delete()) {
-                tmpFile.delete()
+            val parentDir = outputFile.absoluteFile.parentFile
+                ?: return EpubExportResult.Failure(
+                    EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "Invalid Markdown export directory"),
+                    outcome.warnings,
+                )
+            if (!parentDir.exists() && !parentDir.mkdirs() && !parentDir.isDirectory) {
                 return EpubExportResult.Failure(
-                    EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "Unable to replace Markdown export file"),
+                    EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "Unable to create Markdown export directory"),
                     outcome.warnings,
                 )
             }
-            if (!tmpFile.renameTo(outputFile)) {
-                tmpFile.delete()
-                return EpubExportResult.Failure(
-                    EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "Unable to finalize Markdown export file"),
-                    outcome.warnings,
+            val tmpFile = File(parentDir, "${outputFile.name}.tmp.${UUID.randomUUID()}")
+            var succeeded = false
+            try {
+                tmpFile.outputStream().use { out ->
+                    out.write(bytes)
+                    out.fd.sync()
+                }
+                postWriteTempHook?.invoke(tmpFile)
+                ExportArtifactValidator.validateTextExport(
+                    file = tmpFile,
+                    formatLabel = "Markdown",
+                    expectNonEmpty = outcome.translatedApplied > 0 || document.blocks.isNotEmpty(),
                 )
+                AtomicFileReplacer.replace(tmpFile, outputFile)
+                succeeded = true
+                EpubExportResult.Success(
+                    outputFile = outputFile,
+                    mode = options.mode,
+                    stats = EpubExportStats(
+                        totalBlocks = document.blocks.size,
+                        translatedBlocksApplied = outcome.translatedApplied,
+                        plainFallbackBlocks = 0,
+                        originalKeptBlocks = outcome.originalKept,
+                        chaptersModified = model.chapters.size,
+                        entriesWritten = 1,
+                        outputCompressedBytes = bytes.size.toLong(),
+                        outputUncompressedBytes = bytes.size.toLong(),
+                        embeddedFontPath = null,
+                        flaggedBlocksIncluded = outcome.flaggedIncluded,
+                    ),
+                    warnings = outcome.warnings,
+                )
+            } catch (e: EpubValidationException) {
+                EpubExportResult.Failure(e.issue, outcome.warnings)
+            } finally {
+                if (!succeeded) {
+                    tmpFile.delete()
+                }
             }
-            EpubExportResult.Success(
-                outputFile = outputFile,
-                mode = options.mode,
-                stats = EpubExportStats(
-                    totalBlocks = document.blocks.size,
-                    translatedBlocksApplied = outcome.translatedApplied,
-                    plainFallbackBlocks = 0,
-                    originalKeptBlocks = outcome.originalKept,
-                    chaptersModified = model.chapters.size,
-                    entriesWritten = 1,
-                    outputCompressedBytes = bytes.size.toLong(),
-                    outputUncompressedBytes = bytes.size.toLong(),
-                    embeddedFontPath = null,
-                    flaggedBlocksIncluded = outcome.flaggedIncluded,
-                ),
-                warnings = outcome.warnings,
-            )
         } catch (e: IOException) {
             EpubExportResult.Failure(
                 EpubValidationIssue(

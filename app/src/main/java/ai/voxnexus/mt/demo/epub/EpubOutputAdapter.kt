@@ -8,6 +8,7 @@ import ai.voxnexus.mt.demo.document.TranslationDocument
 import ai.voxnexus.mt.demo.document.TranslationRecord
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CancellationException
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
@@ -25,6 +26,15 @@ class EpubOutputAdapter(
 ) {
     private val packageParser = EpubPackageParser(config)
     private val packager = EpubArchivePackager(config, freeSpaceProvider)
+    private var postWriteTempHook: ((File) -> Unit)? = null
+
+    internal constructor(
+        config: EpubSafetyConfig = EpubSafetyConfig(),
+        freeSpaceProvider: (File) -> Long = { dir -> dir.usableSpace },
+        postWriteTempHook: (File) -> Unit,
+    ) : this(config, freeSpaceProvider) {
+        this.postWriteTempHook = postWriteTempHook
+    }
 
     fun export(
         workspace: ValidatedEpubWorkspace,
@@ -149,28 +159,50 @@ class EpubOutputAdapter(
                         null
                     }
                     val chapterBytes = packageParser.readBounded(sourceZip, chapterEntry, chapter.resolvedPath)
-                    val chapterOutcome = XhtmlChapterReconstructor.reconstruct(
-                        chapterBytes = chapterBytes,
-                        chapterPath = chapter.resolvedPath,
-                        document = document,
-                        chapterBlocks = chapterBlocks,
-                        metaByBlockId = reconstruction.blocksById,
-                        recordsByBlockId = recordsByBlockId,
-                        options = options,
-                        maxOutputBytes = config.maxSingleTextEntryBytes,
-                        translatedChapterTitle = effectiveTitlesByKey[chapterKey],
-                        updateHeadTitle = options.updateChapterHeadTitles,
-                        fontCss = chapterFontCss,
-                    )
-                    translatedBlocksApplied += chapterOutcome.appliedBlocks
-                    flaggedBlocksIncluded += chapterOutcome.flaggedAppliedBlocks
-                    plainFallbackBlocks += chapterOutcome.plainFallbackBlocks
-                    originalKeptBlocks += chapterOutcome.originalKeptBlocks
-                    warnings += chapterOutcome.warnings
-
-                    if (chapterOutcome.modifiedBytes != null) {
-                        replacementsByKey[chapterKey] = chapterOutcome.modifiedBytes
-                        chaptersModified++
+                    try {
+                        val chapterOutcome = XhtmlChapterReconstructor.reconstruct(
+                            chapterBytes = chapterBytes,
+                            chapterPath = chapter.resolvedPath,
+                            document = document,
+                            chapterBlocks = chapterBlocks,
+                            metaByBlockId = reconstruction.blocksById,
+                            recordsByBlockId = recordsByBlockId,
+                            options = options,
+                            maxOutputBytes = config.maxSingleTextEntryBytes,
+                            translatedChapterTitle = effectiveTitlesByKey[chapterKey],
+                            updateHeadTitle = options.updateChapterHeadTitles,
+                            fontCss = chapterFontCss,
+                        )
+                        if (chapterOutcome.modifiedBytes != null) {
+                            ExportArtifactValidator.validateXmlEntryBytes(
+                                entryBytes = chapterOutcome.modifiedBytes,
+                                entryPath = chapter.resolvedPath,
+                            )
+                            replacementsByKey[chapterKey] = chapterOutcome.modifiedBytes
+                            chaptersModified++
+                        }
+                        translatedBlocksApplied += chapterOutcome.appliedBlocks
+                        flaggedBlocksIncluded += chapterOutcome.flaggedAppliedBlocks
+                        plainFallbackBlocks += chapterOutcome.plainFallbackBlocks
+                        originalKeptBlocks += chapterOutcome.originalKeptBlocks
+                        warnings += chapterOutcome.warnings
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: EpubValidationException) {
+                        if (e.issue.code == EpubValidationErrorCode.CANCELLED) throw e
+                        originalKeptBlocks += chapterBlocks.size
+                        warnings += EpubExportWarning(
+                            code = EpubExportWarningCode.CHAPTER_FALLBACK_ORIGINAL_KEPT,
+                            message = "Chapter export fallback (${e.issue.message.take(100)}); original chapter preserved",
+                            chapterPath = chapter.resolvedPath,
+                        )
+                    } catch (e: Exception) {
+                        originalKeptBlocks += chapterBlocks.size
+                        warnings += EpubExportWarning(
+                            code = EpubExportWarningCode.CHAPTER_FALLBACK_ORIGINAL_KEPT,
+                            message = "Chapter export fallback (${e.message?.take(100) ?: "error"}); original chapter preserved",
+                            chapterPath = chapter.resolvedPath,
+                        )
                     }
                 }
 
@@ -254,6 +286,8 @@ class EpubOutputAdapter(
                     outputFile = outputFile,
                     isCancelled = isCancelled,
                     additionalEntries = additionalEntries,
+                    expectedSpinePaths = reconstruction.spineChapters.map { it.resolvedPath },
+                    postWriteTempHook = postWriteTempHook,
                 )
 
                 EpubExportResult.Success(

@@ -204,10 +204,24 @@
     <string name="qa_flag_non_unicode_zawgyi" tools:ignore="MissingTranslation">Non-Unicode / Zawgyi</string>
     <string name="qa_flag_inline_dropped" tools:ignore="MissingTranslation">Inline formatting dropped</string>
     <string name="qa_flag_marker_repaired" tools:ignore="MissingTranslation">Image or note marker repaired</string>
+    <string name="qa_flag_copy_through_after_retry" tools:ignore="MissingTranslation">Untranslated after retry</string>
+    <string name="epub_import_notes_summary" tools:ignore="MissingTranslation">Preserved unchanged by design: %1$d unsupported block(s) in %2$d section(s) (not counted as failed).</string>
+    <string name="epub_import_notes_chapter_row" tools:ignore="MissingTranslation">%1$s: %2$s</string>
+    <string name="epub_import_notes_location_row" tools:ignore="MissingTranslation">  %1$s (%2$s)</string>
+    <string name="epub_kind_table" tools:ignore="MissingTranslation">%1$d table</string>
+    <string name="epub_kind_math" tools:ignore="MissingTranslation">%1$d MathML/math</string>
+    <string name="epub_kind_pre" tools:ignore="MissingTranslation">%1$d code block</string>
+    <string name="epub_kind_svg_media" tools:ignore="MissingTranslation">%1$d media/SVG</string>
+    <string name="epub_kind_raw_html" tools:ignore="MissingTranslation">%1$d HTML block</string>
+    <string name="epub_kind_front_matter" tools:ignore="MissingTranslation">%1$d front matter</string>
+    <string name="epub_kind_code_symbol" tools:ignore="MissingTranslation">%1$d code/symbol</string>
+    <string name="epub_chapter_progress_with_preserved" tools:ignore="MissingTranslation">%1$d / %2$d segments (%3$d preserved unchanged)</string>
     <string name="epub_pre_export_title" tools:ignore="MissingTranslation">Export summary</string>
     <string name="epub_pre_export_status_draft" tools:ignore="MissingTranslation">Status: Draft (some segments need review or keep original)</string>
     <string name="epub_pre_export_status_completed" tools:ignore="MissingTranslation">Status: Completed</string>
-    <string name="epub_pre_export_counts" tools:ignore="MissingTranslation">Translated: %1$d | Flagged: %2$d | Failed: %3$d | Kept original: %4$d</string>
+    <string name="epub_pre_export_counts" tools:ignore="MissingTranslation">Translated: %1$d | Flagged: %2$d | Failed: %3$d | Kept original: %4$d | Preserved: %5$d</string>
+    <string name="epub_pre_export_preserved" tools:ignore="MissingTranslation">Preserved unchanged by design: %1$d unsupported block(s) across %2$d section(s).</string>
+    <string name="epub_pre_export_copy_through" tools:ignore="MissingTranslation">Untranslated after retry: %1$d segment(s) kept source text (flagged in review).</string>
     <string name="epub_pre_export_formatting_lost" tools:ignore="MissingTranslation">Formatting was lost in %1$d of %2$d sections</string>
     <string name="epub_pre_export_formatting_lost_with_untracked" tools:ignore="MissingTranslation">Formatting was lost in %1$d of %2$d sections (%3$d segment(s) not tracked)</string>
     <string name="epub_pre_export_formatting_untracked" tools:ignore="MissingTranslation">Formatting status not tracked for %1$d segment(s) in %2$d of %3$d sections</string>
@@ -249,6 +263,7 @@
     <string name="book_error_empty_file" tools:ignore="MissingTranslation">The selected file is empty or contains no translatable text.</string>
     <string name="book_error_unreadable_encoding" tools:ignore="MissingTranslation">Could not detect the file\u2019s text encoding reliably. Save it as UTF-8 and try again.</string>
     <string name="book_error_unsupported_format" tools:ignore="MissingTranslation">Unsupported file format. Please pick an .epub, .md, or .txt file.</string>
+    <string name="book_error_export_validation" tools:ignore="MissingTranslation">Export validation failed: %1$s. Previous file was not modified.</string>
     <string name="book_encoding_fallback_note" tools:ignore="MissingTranslation">Decoded using %1$s fallback encoding.</string>
     <string name="book_export_format" tools:ignore="MissingTranslation">Export %1$s</string>
     <string name="book_exporting_format" tools:ignore="MissingTranslation">Exporting %1$s\u2026</string>

@@ -2,6 +2,7 @@ package ai.voxnexus.mt.demo.epub
 
 import ai.voxnexus.mt.demo.document.ContentKind
 import ai.voxnexus.mt.demo.document.InlineMarkupPolicy
+import ai.voxnexus.mt.demo.document.PreservedBlockKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -30,7 +31,8 @@ class XhtmlBlockExtractorTest {
             </html>
         """.trimIndent().toByteArray(StandardCharsets.UTF_8)
 
-        val blocks = XhtmlBlockExtractor.extractChapter(xhtml, "OEBPS/ch1.xhtml")
+        val outcome = XhtmlBlockExtractor.extractChapterWithReport(xhtml, "OEBPS/ch1.xhtml")
+        val blocks = outcome.blocks
         assertEquals(
             listOf(
                 ContentKind.HEADING,
@@ -39,8 +41,6 @@ class XhtmlBlockExtractorTest {
                 ContentKind.CAPTION,
                 ContentKind.DEFINITION,
                 ContentKind.DEFINITION,
-                ContentKind.TABLE_CELL,
-                ContentKind.TABLE_CELL,
             ),
             blocks.map { it.kind },
         )
@@ -52,11 +52,13 @@ class XhtmlBlockExtractorTest {
                 "Figure one",
                 "Term",
                 "Meaning",
-                "Header",
-                "Cell",
             ),
             blocks.map { it.sourceText },
         )
+        val tableNote = outcome.preservedNotes.single()
+        assertEquals(PreservedBlockKind.TABLE, tableNote.kind)
+        assertEquals("OEBPS/ch1.xhtml#body/table[0]", tableNote.location)
+        assertEquals("<table>", tableNote.tagOrSyntax)
     }
 
     @Test

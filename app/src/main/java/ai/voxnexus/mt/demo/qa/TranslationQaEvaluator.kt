@@ -17,6 +17,7 @@ enum class QaFlagReason {
     NON_UNICODE_ZAWGYI,
     INLINE_MARKUP_DROPPED,
     MARKER_REPAIRED,
+    COPY_THROUGH_AFTER_RETRY,
     GLOSSARY_TOKEN_DROPPED,
 }
 
@@ -121,6 +122,7 @@ object TranslationQaEvaluator {
 
         val inlineDropped = TranslationWarning.INLINE_MARKUP_DROPPED in warnings
         val markerRepaired = TranslationWarning.MARKER_REPAIRED in warnings
+        val copyThroughRetained = TranslationWarning.COPY_THROUGH_RETAINED in warnings
         if (inlineDropped) {
             findings += QaFinding(
                 QaFlagReason.INLINE_MARKUP_DROPPED,
@@ -131,6 +133,12 @@ object TranslationQaEvaluator {
             findings += QaFinding(
                 QaFlagReason.MARKER_REPAIRED,
                 "Dropped image or note reference marker was re-appended at block end",
+            )
+        }
+        if (copyThroughRetained) {
+            findings += QaFinding(
+                QaFlagReason.COPY_THROUGH_AFTER_RETRY,
+                "Segment remained untranslated in source language after emphasis-stripped retry",
             )
         }
 

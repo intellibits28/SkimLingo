@@ -1,5 +1,6 @@
 package ai.voxnexus.mt.demo.book
 
+import ai.voxnexus.mt.demo.document.BookImportReport
 import ai.voxnexus.mt.demo.document.ContentBlock
 import ai.voxnexus.mt.demo.document.SourceRevision
 import ai.voxnexus.mt.demo.document.TranslationDocument
@@ -66,6 +67,19 @@ data class LoadedBook(
     val chapters: List<BookChapterInfo>,
     val payload: BookReconstructionPayload,
 ) {
+    val importReport: BookImportReport by lazy(LazyThreadSafetyMode.NONE) {
+        val rawNotes = when (payload) {
+            is BookReconstructionPayload.Epub -> payload.metadata.importNotes
+            is BookReconstructionPayload.Markdown -> payload.model.importNotes
+            is BookReconstructionPayload.Text -> payload.model.importNotes
+        }
+        val titlesByKey = LinkedHashMap<String, String>(chapters.size)
+        for (ch in chapters) {
+            titlesByKey[ch.key] = ch.label?.takeIf { it.isNotBlank() } ?: "Chapter ${ch.index + 1}"
+        }
+        BookImportReport.fromNotes(rawNotes, titlesByKey)
+    }
+
     fun chapterPathFor(block: ContentBlock): String = when (payload) {
         is BookReconstructionPayload.Epub ->
             payload.metadata.blocksById[block.id]?.chapterPath ?: block.structure.parentKey.orEmpty()

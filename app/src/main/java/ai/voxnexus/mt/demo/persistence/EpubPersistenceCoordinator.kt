@@ -114,6 +114,7 @@ class EpubPersistenceCoordinator(
             if (existing != null && existing.blockSourceHash == block.sourceHash) {
                 val tr = existing.translation
                 val staleCopyThrough = existing.status != SegmentStatus.EDITED &&
+                    QaFlagReason.COPY_THROUGH_AFTER_RETRY !in QaFlagsCodec.decode(existing.qaFlags) &&
                     tr != null &&
                     block.expectedPlaceholders.any(InlineMarkupPolicy::isEmphasisPlaceholder) &&
                     CopyThroughDetector.isCopyThrough(block.sourceText, tr, block.expectedPlaceholders, pair)
@@ -692,6 +693,9 @@ class EpubPersistenceCoordinator(
         }
         if (QaFlagReason.MARKER_REPAIRED in reasons) {
             out += TranslationWarning.MARKER_REPAIRED
+        }
+        if (QaFlagReason.COPY_THROUGH_AFTER_RETRY in reasons) {
+            out += TranslationWarning.COPY_THROUGH_RETAINED
         }
         return out
     }

@@ -3,7 +3,6 @@ package ai.voxnexus.mt.demo.epub
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.BlockStatus
 import ai.voxnexus.mt.demo.document.ContentBlock
-import ai.voxnexus.mt.demo.document.EpubArchiveSafetyLimits
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.document.TranslationDocument
 import ai.voxnexus.mt.demo.document.TranslationRecord
@@ -37,14 +36,19 @@ internal data class ChapterReconstructionResult(
  * placeholder restoration/fallback to [InlinePlaceholderRestorer].
  */
 internal object XhtmlChapterReconstructor {
+    private val SILENT_METADATA_SUBTREES: Set<String> =
+        setOf("head", "script", "style", "noscript", "template")
+    private val PRESERVED_UNSUPPORTED_SUBTREES: Set<String> =
+        setOf("table", "math", "pre", "svg", "video", "audio", "canvas", "iframe", "object")
     private val IGNORED_SUBTREES: Set<String> =
-        EpubArchiveSafetyLimits.IGNORED_EXTRACTION_ELEMENTS + setOf("head", "noscript", "template", "math")
+        SILENT_METADATA_SUBTREES + PRESERVED_UNSUPPORTED_SUBTREES
 
     private val HEADING_TAGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
     private val ELIGIBLE_BLOCK_TAGS = HEADING_TAGS + setOf(
-        "p", "li", "blockquote", "figcaption", "dt", "dd", "td", "th",
+        "p", "li", "blockquote", "figcaption", "dt", "dd",
     )
-    private val NESTED_CONTAINER_BLOCK_TAGS = setOf("ul", "ol", "div", "section", "table", "blockquote")
+    private val NESTED_CONTAINER_BLOCK_TAGS =
+        setOf("ul", "ol", "div", "section", "blockquote") + PRESERVED_UNSUPPORTED_SUBTREES
     private val IN_PLACE_BILINGUAL_CONTAINER_TAGS = setOf("li", "td", "th")
     private val SAFE_CSS_CLASS_REGEX = Regex("^[A-Za-z_-][A-Za-z0-9_-]*$")
 

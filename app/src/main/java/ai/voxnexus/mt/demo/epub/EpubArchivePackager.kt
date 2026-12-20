@@ -3,8 +3,6 @@ package ai.voxnexus.mt.demo.epub
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -36,6 +34,8 @@ internal class EpubArchivePackager(
         outputFile: File,
         isCancelled: () -> Boolean,
         additionalEntries: Map<String, ByteArray> = emptyMap(),
+        expectedSpinePaths: List<String> = emptyList(),
+        postWriteTempHook: ((File) -> Unit)? = null,
     ): PackagingSummary {
         checkCancelled(isCancelled)
         if (outputFile.canonicalFile == sourceArchiveFile.canonicalFile) {
@@ -271,7 +271,15 @@ internal class EpubArchivePackager(
                 )
             }
 
-            moveAtomically(tmpFile, outputFile)
+            postWriteTempHook?.invoke(tmpFile)
+            ExportArtifactValidator.validateEpubExport(
+                archiveFile = tmpFile,
+                expectedSpinePaths = expectedSpinePaths,
+                config = config,
+                isCancelled = isCancelled,
+            )
+
+            AtomicFileReplacer.replace(tmpFile, outputFile)
             succeeded = true
             return PackagingSummary(
                 entriesWritten = entryCount,
@@ -324,25 +332,6 @@ internal class EpubArchivePackager(
             }
         }
         return entryBytes
-    }
-
-    private fun moveAtomically(tmpFile: File, targetFile: File) {
-        val moved = runCatching {
-            Files.move(tmpFile.toPath(), targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            true
-        }.getOrDefault(false)
-        if (moved) return
-
-        if (targetFile.exists() && !targetFile.delete()) {
-            throw EpubValidationException(
-                EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "Unable to replace existing export file"),
-            )
-        }
-        if (!tmpFile.renameTo(targetFile)) {
-            throw EpubValidationException(
-                EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "Failed finalizing exported EPUB file"),
-            )
-        }
     }
 
     private fun checkCancelled(isCancelled: () -> Boolean) {

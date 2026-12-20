@@ -2,6 +2,9 @@ package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.book.BookFormat
+import ai.voxnexus.mt.demo.document.BookImportReport
+import ai.voxnexus.mt.demo.document.PreservedBlockKind
+import ai.voxnexus.mt.demo.document.PreservedBlockNote
 import ai.voxnexus.mt.demo.engine.EngineInfo
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.engine.NativeResult
@@ -344,6 +347,9 @@ class BookUiScreenTest {
             repairedSegmentsCount = 1,
             untrackedSegmentsCount = 0,
             untrackedSectionsCount = 0,
+            preservedUnsupportedCount = 2,
+            preservedChaptersCount = 1,
+            copyThroughAfterRetryCount = 1,
             isDraft = true,
             affectedChapters = listOf(
                 AffectedChapterSummary(
@@ -383,6 +389,13 @@ class BookUiScreenTest {
             selectedTotalBlocks = 4,
             flaggedBlocks = 1,
             failedBlocks = 1,
+            importReport = BookImportReport.fromNotes(
+                notes = listOf(
+                    PreservedBlockNote("ch1", PreservedBlockKind.TABLE, "ch1#body/table[0]", "<table>"),
+                    PreservedBlockNote("ch1", PreservedBlockKind.MATH, "ch1#body/math[0]", "<math>"),
+                ),
+                chapterTitlesByKey = mapOf("ch1" to "Action Plan", "ch2" to "Next Phase"),
+            ),
             preExportSummary = summary,
             reviewItems = listOf(
                 ai.voxnexus.mt.demo.ui.EpubReviewItem(
@@ -397,13 +410,23 @@ class BookUiScreenTest {
             ),
         )
         render(readyToExport)
+        compose.onNodeWithTag("vnmt.epub.importNotesSummary").performScrollTo()
+            .assertTextContains("Preserved unchanged by design: 2 unsupported block(s) in 1 section(s)", substring = true)
+        compose.onNodeWithTag("vnmt.epub.importNotesChapter.0")
+            .assertTextContains("1 table, 1 MathML/math", substring = true)
+        compose.onNodeWithTag("vnmt.epub.importNotesLocation.0.0")
+            .assertTextContains("#body/table[0]", substring = true)
         compose.onNodeWithTag("vnmt.epub.export").performScrollTo().performClick()
         assertTrue("export must wait for pre-export acknowledgement", "export" !in calls)
         compose.onNodeWithTag("vnmt.epub.preExportDialog").assertExists()
         compose.onNodeWithTag("vnmt.epub.preExportFormattingLoss")
             .assertTextContains("Formatting was lost in 1 of 2 sections")
         compose.onNodeWithTag("vnmt.epub.preExportCounts")
-            .assertTextContains("Translated: 3 | Flagged: 1 | Failed: 1 | Kept original: 1")
+            .assertTextContains("Translated: 3 | Flagged: 1 | Failed: 1 | Kept original: 1 | Preserved: 2")
+        compose.onNodeWithTag("vnmt.epub.preExportPreserved")
+            .assertTextContains("Preserved unchanged by design: 2 unsupported block(s) across 1 section(s).")
+        compose.onNodeWithTag("vnmt.epub.preExportCopyThrough")
+            .assertTextContains("Untranslated after retry: 1 segment(s) kept source text", substring = true)
         compose.onNodeWithTag("vnmt.epub.preExportAffectedList").assertExists()
         compose.onNodeWithTag("vnmt.epub.preExportAffectedChapter.0")
             .assertTextContains("Action Plan", substring = true)

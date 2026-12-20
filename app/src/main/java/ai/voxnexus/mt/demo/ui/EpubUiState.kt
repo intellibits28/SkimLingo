@@ -2,6 +2,7 @@ package ai.voxnexus.mt.demo.ui
 
 import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.document.BlockId
+import ai.voxnexus.mt.demo.document.BookImportReport
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.epub.EpubExportStats
 import ai.voxnexus.mt.demo.glossary.GlossaryCandidate
@@ -48,6 +49,7 @@ data class EpubChapterUiItem(
     val blockCount: Int,
     val completedBlocks: Int = 0,
     val selected: Boolean = true,
+    val preservedBlocks: Int = 0,
 )
 
 data class EpubUiState(
@@ -92,6 +94,7 @@ data class EpubUiState(
     val glossaryCandidates: List<GlossaryCandidate> = emptyList(),
     val glossaryStatus: UiText? = null,
     val suggestedExportFileName: String? = null,
+    val importReport: BookImportReport = BookImportReport.EMPTY,
     val preExportSummary: PreExportSummary? = null,
     val retryingBlockId: BlockId? = null,
     val error: UiText? = null,

@@ -13,6 +13,8 @@ import ai.voxnexus.mt.demo.document.ContentHashes
 import ai.voxnexus.mt.demo.document.ContentKind
 import ai.voxnexus.mt.demo.document.DocumentId
 import ai.voxnexus.mt.demo.document.DocumentMetadata
+import ai.voxnexus.mt.demo.document.PreservedBlockKind
+import ai.voxnexus.mt.demo.document.PreservedBlockNote
 import ai.voxnexus.mt.demo.document.SectionInfo
 import ai.voxnexus.mt.demo.document.Separation
 import ai.voxnexus.mt.demo.document.SourceLocation
@@ -51,6 +53,7 @@ class MarkdownInputAdapter {
         val elements = mutableListOf<MarkdownElement>()
         val chapters = mutableListOf<BookChapterInfo>()
         val blocks = mutableListOf<ContentBlock>()
+        val importNotes = mutableListOf<PreservedBlockNote>()
         val chapterOrdinals = HashMap<String, Int>()
         var currentChapterIdx = 0
         var currentChapterKey = chapterKey(0)
@@ -103,10 +106,33 @@ class MarkdownInputAdapter {
             return blockId
         }
 
+        fun addPreservedNote(
+            chapterKey: String,
+            kind: PreservedBlockKind,
+            location: String,
+            tagOrSyntax: String,
+            preview: String? = null,
+        ) {
+            importNotes += PreservedBlockNote(
+                chapterKey = chapterKey,
+                kind = kind,
+                location = location,
+                tagOrSyntax = tagOrSyntax,
+                preview = preview?.replace(Regex("\\s+"), " ")?.trim()?.takeIf { it.isNotEmpty() }?.take(72),
+            )
+        }
+
         var i = 0
         val frontMatterEnd = parseLeadingYamlFrontMatter(lines)
+        var hasFrontMatter = false
+        var frontMatterPreview: String? = null
+        var frontMatterEndLine = 0
         if (frontMatterEnd != null) {
-            elements += MarkdownElement.FrontMatter(lines.subList(0, frontMatterEnd + 1).toList())
+            val fmLines = lines.subList(0, frontMatterEnd + 1).toList()
+            elements += MarkdownElement.FrontMatter(fmLines)
+            hasFrontMatter = true
+            frontMatterEndLine = frontMatterEnd + 1
+            frontMatterPreview = fmLines.drop(1).dropLast(1).firstOrNull { it.isNotBlank() }
             i = frontMatterEnd + 1
         }
         while (i < lines.size) {
@@ -131,6 +157,8 @@ class MarkdownInputAdapter {
             // 2. Fenced code block
             val fenceMatch = FENCE_OPEN_REGEX.matchEntire(line)
             if (fenceMatch != null) {
+                val startLine = i + 1
+                ensureCurrentChapter()
                 val fenceChars = fenceMatch.groupValues[1]
                 val fenceChar = fenceChars[0]
                 val fenceLen = fenceChars.length
@@ -143,14 +171,30 @@ class MarkdownInputAdapter {
                     if (isClosingFence(curr, fenceChar, fenceLen)) break
                 }
                 elements += MarkdownElement.FencedCodeBlock(codeLines)
+                addPreservedNote(
+                    chapterKey = currentChapterKey,
+                    kind = PreservedBlockKind.PREFORMATTED_CODE,
+                    location = "$currentChapterKey#line[$startLine]",
+                    tagOrSyntax = "fenced code (${fenceChars.take(3)})",
+                    preview = codeLines.drop(1).dropLast(1).firstOrNull { it.isNotBlank() },
+                )
                 continue
             }
 
             // 3. Display math block ($$ ... $$)
             if (line.trimStart().startsWith("$$")) {
+                val startLine = i + 1
+                ensureCurrentChapter()
                 val trimmed = line.trim()
                 if (trimmed.length > 4 && trimmed.endsWith("$$")) {
                     elements += MarkdownElement.DisplayMathBlock(listOf(line))
+                    addPreservedNote(
+                        chapterKey = currentChapterKey,
+                        kind = PreservedBlockKind.MATH,
+                        location = "$currentChapterKey#line[$startLine]",
+                        tagOrSyntax = "$$ math block",
+                        preview = trimmed,
+                    )
                     i++
                     continue
                 }
@@ -163,13 +207,22 @@ class MarkdownInputAdapter {
                     if (curr.trimEnd().endsWith("$$")) break
                 }
                 elements += MarkdownElement.DisplayMathBlock(mathLines)
+                addPreservedNote(
+                    chapterKey = currentChapterKey,
+                    kind = PreservedBlockKind.MATH,
+                    location = "$currentChapterKey#line[$startLine]",
+                    tagOrSyntax = "$$ math block",
+                    preview = mathLines.drop(1).dropLast(1).firstOrNull { it.isNotBlank() } ?: trimmed,
+                )
                 continue
             }
 
             // 4. HTML comment / block
             if (isHtmlBlockStart(line)) {
+                val startLine = i + 1
                 val htmlLines = mutableListOf(line)
-                if (line.trimStart().startsWith("<!--") && "-->" !in line) {
+                val isComment = line.trimStart().startsWith("<!--")
+                if (isComment && "-->" !in line) {
                     i++
                     while (i < lines.size) {
                         val curr = lines[i]
@@ -185,12 +238,32 @@ class MarkdownInputAdapter {
                     }
                 }
                 elements += MarkdownElement.HtmlBlock(htmlLines)
+                if (!isComment) {
+                    ensureCurrentChapter()
+                    val openTag = HTML_BLOCK_TAG_REGEX.find(line.trimStart())?.groupValues?.getOrNull(1)?.lowercase()
+                    val (htmlKind, htmlSyntax) = when (openTag) {
+                        "table" -> PreservedBlockKind.TABLE to "HTML <table>"
+                        "math" -> PreservedBlockKind.MATH to "HTML <math>"
+                        "pre" -> PreservedBlockKind.PREFORMATTED_CODE to "HTML <pre>"
+                        "svg" -> PreservedBlockKind.SVG_OR_MEDIA to "HTML <svg>"
+                        null -> PreservedBlockKind.RAW_HTML to "HTML block"
+                        else -> PreservedBlockKind.RAW_HTML to "HTML <$openTag>"
+                    }
+                    addPreservedNote(
+                        chapterKey = currentChapterKey,
+                        kind = htmlKind,
+                        location = "$currentChapterKey#line[$startLine]",
+                        tagOrSyntax = htmlSyntax,
+                        preview = htmlLines.joinToString(" "),
+                    )
+                }
                 continue
             }
 
             // 5. ATX heading
             val atxMatch = ATX_HEADING_REGEX.matchEntire(line)
             if (atxMatch != null) {
+                val startLine = i + 1
                 val prefix = atxMatch.groupValues[1]
                 val hashes = atxMatch.groupValues[2]
                 val level = hashes.length
@@ -214,6 +287,15 @@ class MarkdownInputAdapter {
                 val blockId = if (protected.hasTranslatableText) {
                     nextBlock(currentChapterKey, ContentKind.HEADING, Separation.HEADING, protected)
                 } else {
+                    if (content.isNotBlank()) {
+                        addPreservedNote(
+                            chapterKey = currentChapterKey,
+                            kind = PreservedBlockKind.CODE_OR_SYMBOL_ONLY,
+                            location = "$currentChapterKey#line[$startLine]",
+                            tagOrSyntax = "heading code/symbol",
+                            preview = content,
+                        )
+                    }
                     null
                 }
                 elements += MarkdownElement.Heading(
@@ -355,13 +437,24 @@ class MarkdownInputAdapter {
 
             // 10. Standalone image block
             if (STANDALONE_IMAGE_REGEX.matches(line)) {
+                ensureCurrentChapter()
+                val startLine = i + 1
                 elements += MarkdownElement.ImageBlock(line)
+                addPreservedNote(
+                    chapterKey = currentChapterKey,
+                    kind = PreservedBlockKind.SVG_OR_MEDIA,
+                    location = "$currentChapterKey#line[$startLine]",
+                    tagOrSyntax = "image",
+                    preview = line.trim(),
+                )
                 i++
                 continue
             }
 
             // 11. Indented code block (4 spaces or leading tab)
             if (line.startsWith("    ") || line.startsWith("\t")) {
+                val startLine = i + 1
+                ensureCurrentChapter()
                 val codeLines = mutableListOf(line)
                 i++
                 while (i < lines.size && (lines[i].startsWith("    ") || lines[i].startsWith("\t"))) {
@@ -369,10 +462,18 @@ class MarkdownInputAdapter {
                     i++
                 }
                 elements += MarkdownElement.IndentedCodeBlock(codeLines)
+                addPreservedNote(
+                    chapterKey = currentChapterKey,
+                    kind = PreservedBlockKind.PREFORMATTED_CODE,
+                    location = "$currentChapterKey#line[$startLine]",
+                    tagOrSyntax = "indented code",
+                    preview = codeLines.firstOrNull { it.isNotBlank() },
+                )
                 continue
             }
 
             // 12. Paragraph or Setext heading
+            val paraStartLine = i + 1
             val paraLines = mutableListOf(line)
             i++
             if (i < lines.size && SETEXT_UNDERLINE_REGEX.matches(lines[i])) {
@@ -425,6 +526,15 @@ class MarkdownInputAdapter {
             val blockId = if (protected.hasTranslatableText) {
                 nextBlock(currentChapterKey, ContentKind.PARAGRAPH, Separation.PARAGRAPH, protected)
             } else {
+                if (joinedPara.isNotBlank()) {
+                    addPreservedNote(
+                        chapterKey = currentChapterKey,
+                        kind = PreservedBlockKind.CODE_OR_SYMBOL_ONLY,
+                        location = "$currentChapterKey#line[$paraStartLine]",
+                        tagOrSyntax = "code/symbol-only",
+                        preview = joinedPara,
+                    )
+                }
                 null
             }
             elements += MarkdownElement.Paragraph(
@@ -441,10 +551,30 @@ class MarkdownInputAdapter {
             )
         }
 
+        val preliminaryChapterKeys = buildSet {
+            for (b in blocks) b.structure.parentKey?.let(::add)
+            for (n in importNotes) add(n.chapterKey)
+        }
         val resolvedChapters = chapters.filter { ch ->
-            blocks.any { it.structure.parentKey == ch.key }
+            ch.key in preliminaryChapterKeys
         }.mapIndexed { idx, ch -> ch.copy(index = idx) }
             .ifEmpty { listOf(BookChapterInfo(index = 0, key = currentChapterKey, label = defaultTitle)) }
+
+        val finalImportNotes = buildList {
+            if (hasFrontMatter) {
+                val fmChapterKey = resolvedChapters.first().key
+                add(
+                    PreservedBlockNote(
+                        chapterKey = fmChapterKey,
+                        kind = PreservedBlockKind.FRONT_MATTER,
+                        location = "$fmChapterKey#lines[1..$frontMatterEndLine]",
+                        tagOrSyntax = "YAML front matter",
+                        preview = frontMatterPreview?.replace(Regex("\\s+"), " ")?.trim()?.takeIf { it.isNotEmpty() }?.take(72),
+                    ),
+                )
+            }
+            addAll(importNotes)
+        }
 
         val sections = resolvedChapters.map { ch ->
             SectionInfo(key = ch.key, order = ch.index, label = ch.label)
@@ -465,6 +595,7 @@ class MarkdownInputAdapter {
             elements = elements,
             chapters = resolvedChapters,
             title = metadata.title,
+            importNotes = finalImportNotes,
         )
         return BookExtractionResult.Success(
             LoadedBook(

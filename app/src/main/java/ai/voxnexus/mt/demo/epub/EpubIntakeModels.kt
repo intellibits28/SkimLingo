@@ -26,6 +26,7 @@ enum class EpubValidationErrorCode {
     EMPTY_FILE,
     UNREADABLE_ENCODING,
     UNSUPPORTED_FORMAT,
+    EXPORT_VALIDATION_FAILED,
     CANCELLED,
     IO_ERROR,
 }

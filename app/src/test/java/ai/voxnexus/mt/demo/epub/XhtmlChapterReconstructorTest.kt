@@ -52,8 +52,6 @@ class XhtmlChapterReconstructorTest {
             "အခန်း ခေါင်းစဉ်",
             "မင်္ဂလာပါ & ကြိုဆိုပါတယ် XEM1X မိတ်ဆွေ XEMEND1X။",
             "ပထမ အချက်",
-            "ခေါင်းစီး",
-            "အကွက် <ဒေတာ>",
             "တိုက်ရိုက် ဦးဆောင်စာ",
             "ကိုးကား စာပိုဒ်",
         )
@@ -112,7 +110,8 @@ class XhtmlChapterReconstructorTest {
 
         assertEquals(1, elementsByLocalName(root, "th").size)
         assertEquals(1, elementsByLocalName(root, "td").size)
-        assertTrue(elementsByLocalName(root, "td").single().textContent.contains("အကွက် <ဒေတာ>"))
+        assertEquals("Header", elementsByLocalName(root, "th").single().textContent.trim())
+        assertEquals("Cell <data>", elementsByLocalName(root, "td").single().textContent.trim())
 
         // Untouched SVG preserved
         assertEquals("KEEP_SVG", elementsByLocalName(root, "svg").single().textContent.trim())

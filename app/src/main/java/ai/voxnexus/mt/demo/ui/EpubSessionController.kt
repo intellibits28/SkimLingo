@@ -236,6 +236,7 @@ class EpubSessionController(
                                         } else {
                                             count > 0
                                         },
+                                        preservedBlocks = loaded.importReport.countForChapter(ch.key),
                                     )
                                 }
                                 val resolvedTitle = loaded.document.metadata?.title
@@ -268,6 +269,7 @@ class EpubSessionController(
                                         cacheHitsCount = rehydrated.cacheHitCount,
                                         glossaryEntries = glossary,
                                         glossaryCandidates = candidates,
+                                        importReport = loaded.importReport,
                                     ),
                                 )
                             }
@@ -1876,7 +1878,10 @@ class EpubSessionController(
             .forEach { (flag, count) -> orderedFlagCounts[flag] = count }
 
         val updatedChapters = base.chapters.map { ch ->
-            ch.copy(completedBlocks = completedByChapter[ch.path] ?: 0)
+            ch.copy(
+                completedBlocks = completedByChapter[ch.path] ?: 0,
+                preservedBlocks = book.importReport.countForChapter(ch.path),
+            )
         }
         val selectedTotal = updatedChapters.filter { it.selected && it.blockCount > 0 }.sumOf { it.blockCount }
         val expectedTrackedHashes = HashMap<BlockId, String>(book.document.blocks.size)
@@ -1891,6 +1896,7 @@ class EpubSessionController(
             segmentStates = segmentStatesSnapshot,
             records = recordsSnapshot,
             expectedTrackedSourceHashes = expectedTrackedHashes,
+            importReport = book.importReport,
         )
         val updatedWithBook = base.copy(
             chapters = updatedChapters,
@@ -1902,6 +1908,7 @@ class EpubSessionController(
             failedBlocks = failedCount,
             flaggedCountsByReason = orderedFlagCounts,
             reviewItems = reviewItems,
+            importReport = book.importReport,
             preExportSummary = preExportSummary,
         )
         return applyDeviceAndEta(

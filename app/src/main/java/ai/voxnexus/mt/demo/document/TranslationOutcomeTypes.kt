@@ -37,6 +37,8 @@ enum class TranslationWarning {
     INLINE_MARKUP_DROPPED,
     /** Dropped image or note reference was re-appended at block end during export/repair. */
     MARKER_REPAIRED,
+    /** Emphasized segment stayed untranslated in source language even after emphasis-stripped retry. */
+    COPY_THROUGH_RETAINED,
     SUSPICIOUSLY_SHORT,
 }
 

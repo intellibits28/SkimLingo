@@ -6,6 +6,8 @@ import ai.voxnexus.mt.demo.document.ContentBlock
 import ai.voxnexus.mt.demo.document.ContentHashes
 import ai.voxnexus.mt.demo.document.DocumentId
 import ai.voxnexus.mt.demo.document.DocumentMetadata
+import ai.voxnexus.mt.demo.document.PreservedBlockKind
+import ai.voxnexus.mt.demo.document.PreservedBlockNote
 import ai.voxnexus.mt.demo.document.SectionInfo
 import ai.voxnexus.mt.demo.document.SourceLocation
 import ai.voxnexus.mt.demo.document.SourceRevision
@@ -33,6 +35,7 @@ data class EpubExtractionMetadata(
     val ncxPath: String?,
     val spineChapters: List<EpubSpineChapter>,
     val blocksById: Map<BlockId, EpubBlockReconstructionMeta>,
+    val importNotes: List<PreservedBlockNote> = emptyList(),
 )
 
 sealed interface EpubExtractionResult {
@@ -97,6 +100,7 @@ class EpubInputAdapter(
 
             val blocks = mutableListOf<ContentBlock>()
             val reconstructionById = LinkedHashMap<BlockId, EpubBlockReconstructionMeta>()
+            val importNotes = mutableListOf<PreservedBlockNote>()
             var globalOrder = 0
 
             for (chapter in pkg.spineChapters) {
@@ -107,6 +111,13 @@ class EpubInputAdapter(
                 }
                 val manifestItem = pkg.manifestById[chapter.idref]
                 if (manifestItem != null && manifestItem.mediaType !in READABLE_MEDIA_TYPES) {
+                    importNotes += PreservedBlockNote(
+                        chapterKey = chapter.resolvedPath,
+                        kind = PreservedBlockKind.SVG_OR_MEDIA,
+                        location = chapter.resolvedPath,
+                        tagOrSyntax = manifestItem.mediaType,
+                        preview = chapter.label,
+                    )
                     continue
                 }
                 val entry = zip.getEntry(chapter.resolvedPath)
@@ -118,7 +129,9 @@ class EpubInputAdapter(
                         ),
                     )
                 val chapterBytes = packageParser.readBounded(zip, entry, chapter.resolvedPath)
-                val extracted = XhtmlBlockExtractor.extractChapter(chapterBytes, chapter.resolvedPath)
+                val chapterOutcome = XhtmlBlockExtractor.extractChapterWithReport(chapterBytes, chapter.resolvedPath)
+                val extracted = chapterOutcome.blocks
+                importNotes += chapterOutcome.preservedNotes
                 val chapterHashPrefix = ContentHashes
                     .sha256Hex(chapter.resolvedPath.toByteArray(StandardCharsets.UTF_8))
                     .take(12)
@@ -171,6 +184,7 @@ class EpubInputAdapter(
                     ncxPath = pkg.ncxPath,
                     spineChapters = pkg.spineChapters,
                     blocksById = reconstructionById,
+                    importNotes = importNotes.toList(),
                 ),
             )
         }

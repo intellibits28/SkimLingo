@@ -1,8 +1,9 @@
 package ai.voxnexus.mt.demo.epub
 
 import ai.voxnexus.mt.demo.document.ContentKind
-import ai.voxnexus.mt.demo.document.EpubArchiveSafetyLimits
 import ai.voxnexus.mt.demo.document.InlineMarkupPolicy
+import ai.voxnexus.mt.demo.document.PreservedBlockKind
+import ai.voxnexus.mt.demo.document.PreservedBlockNote
 import ai.voxnexus.mt.demo.document.Separation
 import org.w3c.dom.Document
 import org.w3c.dom.Element
@@ -30,42 +31,86 @@ internal data class ExtractedXhtmlBlock(
     val inlineTagsUsed: Set<String>,
 )
 
+internal data class ChapterExtractionOutcome(
+    val blocks: List<ExtractedXhtmlBlock>,
+    val preservedNotes: List<PreservedBlockNote>,
+)
+
 /**
  * Pure-JVM reflowable XHTML semantic block extractor.
  *
- * - Extracts eligible readable blocks (`h1`–`h6`, `p`, `li`, `blockquote`, `figcaption`, `dt`, `dd`, `td`, `th`)
+ * - Extracts eligible readable blocks (`h1`-`h6`, `p`, `li`, `blockquote`, `figcaption`, `dt`, `dd`)
  *   in exact DOM reading order while normalizing internal layout whitespace.
- * - Skips `<script>`, `<style>`, `<svg>` (per [EpubArchiveSafetyLimits.IGNORED_EXTRACTION_ELEMENTS]) and `<head>`.
+ * - Skips silent metadata (`<head>`, `<script>`, `<style>`, `<noscript>`, `<template>`) and
+ *   preserves unsupported structural/media subtrees (`<table>`, `<math>`, `<pre>`, `<svg>`, `<video>`,
+ *   `<audio>`, `<canvas>`, `<iframe>`, `<object>`) unchanged while recording [PreservedBlockNote]s.
  * - Avoids duplicate extraction when eligible containers wrap inner block elements (e.g. `<blockquote><p>`).
- * - Protects supported inline elements (`em`, `strong`, `i`, `b`, `a`, `sup`, `sub`) with collision-free
- *   ASCII tokens conforming to [InlineMarkupPolicy.PLACEHOLDER_TOKEN_PATTERN] (`X<TYPE><N>X` / `X<TYPE>END<N>X`).
+ * - Protects supported inline elements (`em`, `strong`, `i`, `b`, `a`, `sup`, `sub`, `mark`, `img`) with
+ *   collision-free ASCII tokens conforming to [InlineMarkupPolicy.PLACEHOLDER_TOKEN_PATTERN].
  */
 internal object XhtmlBlockExtractor {
+    private val SILENT_METADATA_SUBTREES: Set<String> =
+        setOf("head", "script", "style", "noscript", "template")
+
+    private val PRESERVED_UNSUPPORTED_TAGS: Map<String, PreservedBlockKind> = mapOf(
+        "table" to PreservedBlockKind.TABLE,
+        "math" to PreservedBlockKind.MATH,
+        "pre" to PreservedBlockKind.PREFORMATTED_CODE,
+        "svg" to PreservedBlockKind.SVG_OR_MEDIA,
+        "video" to PreservedBlockKind.SVG_OR_MEDIA,
+        "audio" to PreservedBlockKind.SVG_OR_MEDIA,
+        "canvas" to PreservedBlockKind.SVG_OR_MEDIA,
+        "iframe" to PreservedBlockKind.SVG_OR_MEDIA,
+        "object" to PreservedBlockKind.SVG_OR_MEDIA,
+    )
+
+    private val BLOCK_ATOMIC_PRESERVED_TAGS: Set<String> = setOf("table", "math", "pre")
+    private val MEDIA_PRESERVED_TAGS: Set<String> =
+        setOf("svg", "video", "audio", "canvas", "iframe", "object")
     private val IGNORED_SUBTREES: Set<String> =
-        EpubArchiveSafetyLimits.IGNORED_EXTRACTION_ELEMENTS + setOf("head", "noscript", "template", "math")
+        SILENT_METADATA_SUBTREES + PRESERVED_UNSUPPORTED_TAGS.keys
 
     private val HEADING_TAGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
     private val ELIGIBLE_BLOCK_TAGS = HEADING_TAGS + setOf(
-        "p", "li", "blockquote", "figcaption", "dt", "dd", "td", "th",
+        "p", "li", "blockquote", "figcaption", "dt", "dd",
     )
 
     private val WHITESPACE_RUN = Regex("\\s+")
     private val NOTE_REF_INNER_REGEX = Regex("^(?:\\[?\\d{1,4}\\]?|[*\u2020\u2021\u00A7]+)$")
 
-    fun extractChapter(xhtmlBytes: ByteArray, chapterPath: String): List<ExtractedXhtmlBlock> {
+    fun extractChapter(xhtmlBytes: ByteArray, chapterPath: String): List<ExtractedXhtmlBlock> =
+        extractChapterWithReport(xhtmlBytes, chapterPath).blocks
+
+    fun extractChapterWithReport(xhtmlBytes: ByteArray, chapterPath: String): ChapterExtractionOutcome {
         val doc = EpubContentXmlParser.parse(xhtmlBytes, chapterPath)
-        return extractDocument(doc)
+        return extractDocumentWithReport(doc, chapterPath)
     }
 
-    fun extractDocument(doc: Document): List<ExtractedXhtmlBlock> {
-        val root = doc.documentElement ?: return emptyList()
+    fun extractDocument(doc: Document): List<ExtractedXhtmlBlock> =
+        extractDocumentWithReport(doc, "").blocks
+
+    fun extractDocumentWithReport(doc: Document, chapterPath: String): ChapterExtractionOutcome {
+        val root = doc.documentElement ?: return ChapterExtractionOutcome(emptyList(), emptyList())
         val body = findFirstElement(root, "body") ?: root
         val results = mutableListOf<ExtractedXhtmlBlock>()
-        walkContainer(body, pathPrefix = localName(body), results = results)
-        return results
+        val notes = mutableListOf<PreservedBlockNote>()
+        walkContainer(
+            element = body,
+            pathPrefix = localName(body),
+            chapterPath = chapterPath,
+            results = results,
+            notes = notes,
+        )
+        return ChapterExtractionOutcome(blocks = results, preservedNotes = notes)
     }
 
-    private fun walkContainer(element: Element, pathPrefix: String, results: MutableList<ExtractedXhtmlBlock>) {
+    private fun walkContainer(
+        element: Element,
+        pathPrefix: String,
+        chapterPath: String,
+        results: MutableList<ExtractedXhtmlBlock>,
+        notes: MutableList<PreservedBlockNote>,
+    ) {
         val tagCounts = HashMap<String, Int>()
         var child = element.firstChild
         while (child != null) {
@@ -75,7 +120,19 @@ internal object XhtmlBlockExtractor {
                 tagCounts[tag] = ordinal + 1
                 val childPath = "$pathPrefix/$tag[$ordinal]"
 
-                if (tag in IGNORED_SUBTREES) {
+                if (tag in SILENT_METADATA_SUBTREES) {
+                    child = child.nextSibling
+                    continue
+                }
+                val preservedKind = PRESERVED_UNSUPPORTED_TAGS[tag]
+                if (preservedKind != null) {
+                    notes += PreservedBlockNote(
+                        chapterKey = chapterPath,
+                        kind = preservedKind,
+                        location = if (chapterPath.isNotEmpty()) "$chapterPath#$childPath" else childPath,
+                        tagOrSyntax = "<$tag>",
+                        preview = summarizePreview(child),
+                    )
                     child = child.nextSibling
                     continue
                 }
@@ -83,13 +140,13 @@ internal object XhtmlBlockExtractor {
                 if (tag in ELIGIBLE_BLOCK_TAGS) {
                     if (containsNestedEligibleBlock(child)) {
                         // Avoid duplicating parent container text when it wraps child blocks like <blockquote><p> or <li><p>.
-                        extractDirectInlineRunsIfAny(child, tag, childPath, results)
-                        walkContainer(child, childPath, results)
+                        extractDirectInlineRunsIfAny(child, tag, childPath, chapterPath, results, notes)
+                        walkContainer(child, childPath, chapterPath, results, notes)
                     } else {
-                        extractLeafBlock(child, tag, childPath)?.let { results += it }
+                        extractLeafBlock(child, tag, childPath, chapterPath, notes)?.let { results += it }
                     }
                 } else {
-                    walkContainer(child, childPath, results)
+                    walkContainer(child, childPath, chapterPath, results, notes)
                 }
             }
             child = child.nextSibling
@@ -100,20 +157,30 @@ internal object XhtmlBlockExtractor {
         container: Element,
         containerTag: String,
         containerPath: String,
+        chapterPath: String,
         results: MutableList<ExtractedXhtmlBlock>,
+        notes: MutableList<PreservedBlockNote>,
     ) {
         val runNodes = mutableListOf<Node>()
         var runIndex = 0
         var child = container.firstChild
         while (child != null) {
-            val isBlockChild = child is Element && (
-                localName(child) in ELIGIBLE_BLOCK_TAGS ||
-                    localName(child) in setOf("ul", "ol", "div", "section", "table", "blockquote") ||
-                    containsNestedEligibleBlock(child)
+            val childTag = if (child is Element) localName(child) else null
+            val isBlockChild = childTag != null && (
+                childTag in ELIGIBLE_BLOCK_TAGS ||
+                    childTag in setOf("ul", "ol", "div", "section", "table", "blockquote") ||
+                    childTag in PRESERVED_UNSUPPORTED_TAGS ||
+                    containsNestedEligibleBlock(child as Element)
                 )
             if (isBlockChild) {
                 if (runNodes.isNotEmpty()) {
-                    extractFromNodes(runNodes, containerTag, "$containerPath#run[$runIndex]")?.let { results += it }
+                    extractFromNodes(
+                        nodes = runNodes,
+                        blockTag = containerTag,
+                        elementPath = "$containerPath#run[$runIndex]",
+                        chapterPath = chapterPath,
+                        notes = notes,
+                    )?.let { results += it }
                     runNodes.clear()
                     runIndex++
                 }
@@ -123,25 +190,83 @@ internal object XhtmlBlockExtractor {
             child = child.nextSibling
         }
         if (runNodes.isNotEmpty()) {
-            extractFromNodes(runNodes, containerTag, "$containerPath#run[$runIndex]")?.let { results += it }
+            extractFromNodes(
+                nodes = runNodes,
+                blockTag = containerTag,
+                elementPath = "$containerPath#run[$runIndex]",
+                chapterPath = chapterPath,
+                notes = notes,
+            )?.let { results += it }
         }
     }
 
-    private fun extractLeafBlock(element: Element, tag: String, elementPath: String): ExtractedXhtmlBlock? {
+    private fun extractLeafBlock(
+        element: Element,
+        tag: String,
+        elementPath: String,
+        chapterPath: String,
+        notes: MutableList<PreservedBlockNote>,
+    ): ExtractedXhtmlBlock? {
+        val unsupportedTag = findDescendantTag(element, BLOCK_ATOMIC_PRESERVED_TAGS)
+        if (unsupportedTag != null) {
+            val kind = PRESERVED_UNSUPPORTED_TAGS.getValue(unsupportedTag)
+            notes += PreservedBlockNote(
+                chapterKey = chapterPath,
+                kind = kind,
+                location = if (chapterPath.isNotEmpty()) "$chapterPath#$elementPath" else elementPath,
+                tagOrSyntax = "<$tag><$unsupportedTag>",
+                preview = summarizePreview(element),
+            )
+            return null
+        }
+
+        val mediaTags = collectDescendantTags(element, MEDIA_PRESERVED_TAGS)
+        for (mediaTag in mediaTags) {
+            notes += PreservedBlockNote(
+                chapterKey = chapterPath,
+                kind = PreservedBlockKind.SVG_OR_MEDIA,
+                location = if (chapterPath.isNotEmpty()) "$chapterPath#$elementPath/$mediaTag" else "$elementPath/$mediaTag",
+                tagOrSyntax = "<$mediaTag>",
+                preview = null,
+            )
+        }
+
         val children = mutableListOf<Node>()
         var child = element.firstChild
         while (child != null) {
             children += child
             child = child.nextSibling
         }
-        return extractFromNodes(children, tag, elementPath)
+        return extractFromNodes(children, tag, elementPath, chapterPath, notes)
     }
 
     private fun extractFromNodes(
         nodes: List<Node>,
         blockTag: String,
         elementPath: String,
+        chapterPath: String,
+        notes: MutableList<PreservedBlockNote>,
     ): ExtractedXhtmlBlock? {
+        val unsupportedInlineTag = nodes.firstNotNullOfOrNull { node ->
+            when {
+                node is Element && localName(node) in BLOCK_ATOMIC_PRESERVED_TAGS -> localName(node)
+                node is Element && localName(node) !in SILENT_METADATA_SUBTREES ->
+                    findDescendantTag(node, BLOCK_ATOMIC_PRESERVED_TAGS)
+                else -> null
+            }
+        }
+        if (unsupportedInlineTag != null) {
+            val kind = PRESERVED_UNSUPPORTED_TAGS.getValue(unsupportedInlineTag)
+            notes += PreservedBlockNote(
+                chapterKey = chapterPath,
+                kind = kind,
+                location = if (chapterPath.isNotEmpty()) "$chapterPath#$elementPath" else elementPath,
+                tagOrSyntax = "<$blockTag><$unsupportedInlineTag>",
+                preview = null,
+            )
+            return null
+        }
+
         val rawPlainText = buildRawTextSnapshot(nodes)
         val rawOutput = StringBuilder()
         val placeholders = mutableListOf<InlinePlaceholderMeta>()
@@ -166,6 +291,13 @@ internal object XhtmlBlockExtractor {
         if (tagsUsed == setOf("img") &&
             InlineMarkupPolicy.stripPlaceholderTokens(normalized, expectedTokens).isEmpty()
         ) {
+            notes += PreservedBlockNote(
+                chapterKey = chapterPath,
+                kind = PreservedBlockKind.SVG_OR_MEDIA,
+                location = if (chapterPath.isNotEmpty()) "$chapterPath#$elementPath" else elementPath,
+                tagOrSyntax = "<img>",
+                preview = null,
+            )
             return null
         }
 
@@ -389,6 +521,48 @@ internal object XhtmlBlockExtractor {
             child = child.nextSibling
         }
         return false
+    }
+
+    private fun findDescendantTag(element: Element, targetTags: Set<String>): String? {
+        var child = element.firstChild
+        while (child != null) {
+            if (child is Element) {
+                val tag = localName(child)
+                if (tag !in SILENT_METADATA_SUBTREES) {
+                    if (tag in targetTags) return tag
+                    findDescendantTag(child, targetTags)?.let { return it }
+                }
+            }
+            child = child.nextSibling
+        }
+        return null
+    }
+
+    private fun collectDescendantTags(element: Element, targetTags: Set<String>): List<String> {
+        val found = mutableListOf<String>()
+        fun walk(el: Element) {
+            var child = el.firstChild
+            while (child != null) {
+                if (child is Element) {
+                    val tag = localName(child)
+                    if (tag !in SILENT_METADATA_SUBTREES) {
+                        if (tag in targetTags) {
+                            found += tag
+                        } else {
+                            walk(child)
+                        }
+                    }
+                }
+                child = child.nextSibling
+            }
+        }
+        walk(element)
+        return found
+    }
+
+    private fun summarizePreview(element: Element): String? {
+        val raw = element.textContent.orEmpty().replace(WHITESPACE_RUN, " ").trim()
+        return raw.takeIf { it.isNotEmpty() }?.take(72)
     }
 
     private fun classifyBlock(tag: String): Pair<ContentKind, Separation> = when {

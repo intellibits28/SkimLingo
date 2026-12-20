@@ -1,7 +1,8 @@
 # SkimLingo Beta User Guide (English)
 
-Welcome to the **SkimLingo** offline Android beta! SkimLingo translates plain text and reflowable
-EPUB books locally on your device with zero internet access.
+Welcome to the **SkimLingo** offline Android beta! SkimLingo translates plain text, Markdown
+(`.md`), plain text files (`.txt`), and reflowable EPUB books (`.epub`) locally on your device
+with zero internet access.
 
 > **Note for Burmese Readers:** A Burmese Unicode version of this guide (`SkimLingo_Beta_User_Guide_MY.md`)
 > is distributed alongside the beta release assets (kept outside tracked Git documentation so the
@@ -52,19 +53,33 @@ EPUB books locally on your device with zero internet access.
 
 ---
 
-## 5. Translating Reflowable EPUB Books
+## 5. Translating Reflowable EPUB, Markdown & TXT Books
 
 ### Opening & Validating a Book
-1. Tap **Open EPUB** and select a DRM-free reflowable `.epub` file.
-2. SkimLingo validates archive safety limits (`<= 50 MiB` compressed, `<= 150 MiB` uncompressed,
-   `<= 2,000` entries, `<= 10 MiB` binary / `<= 2 MiB` XML entry caps) and rejects DRM-encrypted or
-   fixed-layout (`pre-paginated`) EPUBs with a clear error message.
+1. Tap **Open Book** (or **Open EPUB / MD / TXT**) and select a DRM-free reflowable `.epub`,
+   `.md`, or `.txt` file.
+2. **EPUB validation:** SkimLingo validates archive safety limits (`<= 50 MiB` compressed,
+   `<= 150 MiB` uncompressed, `<= 2,000` entries, `<= 10 MiB` binary / `<= 2 MiB` XML entry caps)
+   and rejects DRM-encrypted or fixed-layout (`pre-paginated`) EPUBs with a clear error message.
+3. **Markdown (`.md`) protection:** SkimLingo detects YAML front matter (`--- ... ---` at file
+   start) and preserves it verbatim, splits chapters by top headings, protects code blocks, inline
+   code, math (`$...$` / `$$...$$`), URLs/autolinks (`<https://...>`), images, and paired emphasis
+   markers (`**bold**`, `__bold__`, `*italic*`, `_italic_`, `==highlight==`, `~~strike~~`) with
+   fail-closed placeholders.
+4. **Plain Text (`.txt`) intake & encoding:** SkimLingo tries UTF-8 first, then falls back safely to
+   common legacy encodings (notifying you which encoding was used, or refusing unreadable files
+   instead of producing mojibake). It detects chapter headings (`Chapter N`, `Part N`, etc.) and
+   conservatively repairs hard-wrapped webpage lines while keeping dialogue and lists separate.
+5. **Unsupported-Block Import Notes:** Blocks that cannot be safely translated (such as EPUB tables,
+   MathML `<math>`, `<pre>` code blocks, or Markdown code/front-matter blocks) are preserved
+   unchanged by design and listed per chapter under Import Notes so they are never mixed up with
+   translation failures.
 
 ### Choosing Output Mode & Chapters
 - **Bilingual (default):** Keeps original source paragraphs above each translated paragraph. Output
-  filenames use `<book>_my_bilingual.epub` (or `_en_bilingual.epub`).
-- **Translation only:** Replaces source text with translated text. Output filenames use
-  `<book>_my.epub` (or `_en.epub`).
+  filenames keep the source extension (`<book>_my_bilingual.epub`, `.md`, or `.txt`).
+- **Translation only:** Replaces source text with translated text while preserving document
+  structure (`<book>_my.epub`, `.md`, or `.txt`).
 - Expand the chapter list to select specific chapters or translate the whole book.
 
 ### Long-Running Reliability, Thermal Guard & Resume
@@ -74,12 +89,13 @@ EPUB books locally on your device with zero internet access.
 - **Thermal Cooldown & Battery Advisory:** If your phone heats up (`SEVERE` or higher thermal state),
   SkimLingo automatically pauses after the active chunk, lets the device cool down, and resumes once
   safe. Plug in a charger for full-book runs when warned about low battery or long ETAs.
-- **Resume & Cache (Room DB):** Progress and a `(sourceHash, sourceLang, targetLang, glossaryVersion)`
-  cache are saved block-by-block. Closing or stopping and resuming later skips completed (`done` /
-  `edited`) blocks automatically.
-- **Long Paragraphs:** Plain paragraphs use a conservative `640`-character chunk budget along
-  sentence boundaries; if a chunk still hits the model's output limit, SkimLingo automatically splits
-  it into smaller sub-chunks (down to `80` characters) to recover without dropping text.
+- **Resume & Cache (Room DB):** Progress and chunked segments are saved block-by-block. Closing or
+  stopping and resuming later skips completed (`done` / `edited`) blocks automatically.
+- **Script-Aware Chunking & Recovery:** Long paragraphs use a script-aware `180`-estimated-token
+  budget along sentence/clause boundaries (splitting placeholder-bearing blocks only when paired
+  marker nesting depth is 0). If a chunk hits input or output limits, SkimLingo halves and retries
+  up to depth 3; if emphasis placeholders fail restore or trigger copy-through, it retries once with
+  emphasis stripped while keeping code/links/math protected and flags formatting loss.
 
 ---
 
@@ -97,21 +113,32 @@ EPUB books locally on your device with zero internet access.
 
 ---
 
-## 7. Automated QA, Review & Export Semantics
+## 7. Automated QA, Pre-Export Preflight & Validated Export
 
-After translation, SkimLingo runs 9 deterministic QA checks (`EMPTY_OR_TOO_SHORT`,
+After translation, SkimLingo runs 11 deterministic QA checks (`EMPTY_OR_TOO_SHORT`,
 `SOURCE_SCRIPT_BLEED`, `NUMBER_MISMATCH`, `BURMESE_REGISTER_MIX`, `PLACEHOLDER_INTEGRITY`,
-`REPETITION_LOOP`, `NON_UNICODE_ZAWGYI`, `INLINE_MARKUP_DROPPED`, `GLOSSARY_TOKEN_DROPPED`):
+`REPETITION_LOOP`, `NON_UNICODE_ZAWGYI`, `INLINE_MARKUP_DROPPED`, `GLOSSARY_TOKEN_DROPPED`,
+`MARKER_REPAIRED`, `COPY_THROUGH_AFTER_RETRY`):
 
-- **Flagged Does Not Mean Dropped:** A QA flag is a review warning, not a failure. Exported EPUBs
-  **include translations for all translated, edited, and QA-flagged segments**, and fall back to
-  original source text **only** for failed, empty, or missing blocks.
+- **Flagged Does Not Mean Dropped:** A QA flag is a review warning, not a failure. Exported files
+  **include translations for all translated, edited, and QA-flagged segments**, repair dropped
+  image/note markers where safe, and keep original source text only for failed, empty, or
+  preserved-by-design blocks.
+- **Pre-Export Preflight Summary:** Before writing an export, SkimLingo shows unified counts for
+  translated, flagged, failed, kept-original, and preserved-unsupported blocks plus any section
+  formatting-loss count, and warns clearly when a draft export has unfinished segments without
+  blocking export.
+- **Validated Atomic Export:** Every EPUB, Markdown, and TXT export is built to a temporary target
+  and validated (EPUB zip structure, `mimetype` first/uncompressed, parseable OPF/spine, UTF-8
+  readback, and zero `X<TYPE><N>X` placeholder leaks) before replacing the final file; if one
+  chapter fails XHTML reconstruction, SkimLingo keeps that chapter's original source text rather
+  than failing the whole export.
 - **Review Queue (`Review flagged / failed`):** Open the Review screen to compare source vs.
   translation, edit text directly, re-translate individual blocks, keep original, or use **Accept
   all** grouped by flag reason when a warning (such as `BURMESE_REGISTER_MIX` or `NUMBER_MISMATCH`)
   is acceptable to you.
 - **Burmese Reading Support:** When translating into Burmese (`my`), SkimLingo automatically embeds
-  SIL OFL `Noto Sans Myanmar` and `@font-face` CSS inside the exported EPUB so e-readers without a
+  SIL OFL `Noto Sans Myanmar` and `@font-face` CSS inside exported EPUBs so e-readers without a
   built-in Myanmar font render Burmese cleanly.
 
 ---
@@ -121,7 +148,12 @@ After translation, SkimLingo runs 9 deterministic QA checks (`EMPTY_OR_TOO_SHORT
 - **UI Language:** App menus are currently in English (plus existing Simplified/Traditional Chinese
   resources). Burmese UI localization (`values-my/strings.xml`) is deferred because the bundled
   display serif font (`song_serif.otf`) does not yet include Myanmar glyphs.
-- **Unsupported EPUBs:** DRM-protected EPUBs and fixed-layout (`pre-paginated`) comics/textbooks
-  are rejected cleanly.
-- **Reporting Beta Issues:** Include device model, Android version, target book/chapter summary,
-  whether the issue happened in single-text or EPUB mode, and any QA flag or error message shown.
+- **Unsupported EPUBs & Blocks:** DRM-protected EPUBs and fixed-layout (`pre-paginated`)
+  comics/textbooks are rejected cleanly; tables, MathML, and preformatted blocks inside reflowable
+  books are preserved untranslated by design and listed in Import Notes.
+- **Legacy Cached Books:** Books cached before Stage 2 formatting tracking show formatting status
+  as unknown/not tracked until re-translated; older `.txt`/`.md` imports recompute import notes when
+  opened if needed.
+- **Reporting Beta Issues:** Include device model, Android version, book format (`.epub`/`.md`/`.txt`)
+  and chapter summary, whether the issue happened in single-text or book mode, and any QA flag or
+  error message shown.

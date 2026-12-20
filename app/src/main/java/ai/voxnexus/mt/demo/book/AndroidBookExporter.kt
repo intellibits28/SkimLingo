@@ -68,8 +68,10 @@ class AndroidBookExporter(
             when (exportOutcome) {
                 is EpubExportResult.Failure -> exportOutcome
                 is EpubExportResult.Success -> {
-                    val outStream = context.contentResolver.openOutputStream(destinationUri, "w")
-                        ?: return@withContext EpubExportResult.Failure(
+                    val outStream = (
+                        context.contentResolver.openOutputStream(destinationUri, "wt")
+                            ?: context.contentResolver.openOutputStream(destinationUri, "w")
+                        ) ?: return@withContext EpubExportResult.Failure(
                             EpubValidationIssue(
                                 EpubValidationErrorCode.IO_ERROR,
                                 "Unable to open destination output stream for export",

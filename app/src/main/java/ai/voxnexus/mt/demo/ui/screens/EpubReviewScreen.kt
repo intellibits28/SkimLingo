@@ -406,5 +406,6 @@ private fun qaFlagLabel(flag: QaFlagReason): String = when (flag) {
     QaFlagReason.NON_UNICODE_ZAWGYI -> stringResource(R.string.qa_flag_non_unicode_zawgyi)
     QaFlagReason.INLINE_MARKUP_DROPPED -> stringResource(R.string.qa_flag_inline_dropped)
     QaFlagReason.MARKER_REPAIRED -> stringResource(R.string.qa_flag_marker_repaired)
+    QaFlagReason.COPY_THROUGH_AFTER_RETRY -> stringResource(R.string.qa_flag_copy_through_after_retry)
     QaFlagReason.GLOSSARY_TOKEN_DROPPED -> stringResource(R.string.qa_flag_glossary_dropped)
 }

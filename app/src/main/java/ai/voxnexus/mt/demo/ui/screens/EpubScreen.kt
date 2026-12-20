@@ -2,7 +2,9 @@ package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.book.BookFormat
+import ai.voxnexus.mt.demo.document.BookImportReport
 import ai.voxnexus.mt.demo.document.EpubOutputMode
+import ai.voxnexus.mt.demo.document.PreservedBlockKind
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.qa.FormattingStatus
 import ai.voxnexus.mt.demo.qa.PreExportSummary
@@ -145,6 +147,11 @@ fun EpubScreen(
         )
 
         if (epub.hasBook) {
+            if (epub.importReport.totalPreservedCount > 0) {
+                Spacer(Modifier.height(12.dp))
+                EpubImportNotesCard(report = epub.importReport)
+            }
+
             Spacer(Modifier.height(12.dp))
             EpubModeCard(
                 mode = epub.outputMode,
@@ -609,7 +616,20 @@ private fun EpubChaptersCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = stringResource(R.string.epub_chapter_progress, chapter.completedBlocks, chapter.blockCount),
+                            text = if (chapter.preservedBlocks > 0) {
+                                stringResource(
+                                    R.string.epub_chapter_progress_with_preserved,
+                                    chapter.completedBlocks,
+                                    chapter.blockCount,
+                                    chapter.preservedBlocks,
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.epub_chapter_progress,
+                                    chapter.completedBlocks,
+                                    chapter.blockCount,
+                                )
+                            },
                             style = VoxType.caption,
                             color = c.muted,
                         )
@@ -955,11 +975,35 @@ private fun PreExportSummaryDialog(
                         summary.flaggedCount,
                         summary.failedCount,
                         summary.keptOriginalCount,
+                        summary.preservedUnsupportedCount,
                     ),
                     modifier = Modifier.testTag("vnmt.epub.preExportCounts"),
                     style = VoxType.body,
                     color = c.ink,
                 )
+                if (summary.preservedUnsupportedCount > 0) {
+                    Text(
+                        text = stringResource(
+                            R.string.epub_pre_export_preserved,
+                            summary.preservedUnsupportedCount,
+                            summary.preservedChaptersCount,
+                        ),
+                        modifier = Modifier.testTag("vnmt.epub.preExportPreserved"),
+                        style = VoxType.caption,
+                        color = c.primaryText,
+                    )
+                }
+                if (summary.copyThroughAfterRetryCount > 0) {
+                    Text(
+                        text = stringResource(
+                            R.string.epub_pre_export_copy_through,
+                            summary.copyThroughAfterRetryCount,
+                        ),
+                        modifier = Modifier.testTag("vnmt.epub.preExportCopyThrough"),
+                        style = VoxType.caption,
+                        color = c.error,
+                    )
+                }
                 Text(
                     text = formattingMessage,
                     modifier = Modifier.testTag("vnmt.epub.preExportFormattingLoss"),
@@ -1009,6 +1053,7 @@ private fun PreExportSummaryDialog(
                                 val statusTag = when (seg.status) {
                                     FormattingStatus.LOST -> "lost"
                                     FormattingStatus.REPAIRED -> "repaired"
+                                    FormattingStatus.COPY_THROUGH -> "copy-through"
                                     FormattingStatus.FAILED -> "failed"
                                     FormattingStatus.UNTRACKED -> "untracked"
                                     FormattingStatus.INTACT -> "intact"
@@ -1097,4 +1142,94 @@ private fun formatBatteryAdvisoryText(advisory: EpubBatteryAdvisory): String = w
     } else {
         stringResource(R.string.epub_advisory_long_run, advisory.remainingBlocks)
     }
+}
+
+@Composable
+private fun EpubImportNotesCard(report: BookImportReport) {
+    val c = LocalVox.current
+    var expanded by rememberSaveable(report.totalPreservedCount) {
+        mutableStateOf(report.chaptersWithNotes.size <= 3)
+    }
+    VoxCard(
+        Modifier
+            .fillMaxWidth()
+            .testTag("vnmt.epub.importNotesCard"),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.epub_import_notes_summary,
+                    report.totalPreservedCount,
+                    report.chaptersWithNotes.size,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("vnmt.epub.importNotesSummary"),
+                style = VoxType.caption,
+                color = c.primaryText,
+            )
+            VoxCompactButton(
+                text = stringResource(
+                    if (expanded) R.string.epub_chapters_hide else R.string.epub_chapters_show,
+                    report.chaptersWithNotes.size,
+                ),
+                tag = "vnmt.epub.importNotesToggle",
+                enabled = true,
+                onClick = { expanded = !expanded },
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(6.dp))
+            report.chaptersWithNotes.forEachIndexed { idx, ch ->
+                if (idx > 0) VoxDivider()
+                val kindParts = ArrayList<String>(ch.countsByKind.size)
+                for ((kind, count) in ch.countsByKind) {
+                    kindParts += preservedKindCountLabel(kind, count)
+                }
+                val breakdown = kindParts.joinToString(", ")
+                Text(
+                    text = stringResource(R.string.epub_import_notes_chapter_row, ch.chapterTitle, breakdown),
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .testTag("vnmt.epub.importNotesChapter.$idx"),
+                    style = VoxType.caption,
+                    color = c.ink,
+                )
+                ch.notes.forEachIndexed { noteIdx, note ->
+                    val shortLocation = if ('#' in note.location) {
+                        "#${note.location.substringAfter('#')}"
+                    } else {
+                        note.location
+                    }
+                    Text(
+                        text = stringResource(
+                            R.string.epub_import_notes_location_row,
+                            shortLocation,
+                            note.tagOrSyntax,
+                        ),
+                        modifier = Modifier.testTag("vnmt.epub.importNotesLocation.$idx.$noteIdx"),
+                        style = VoxType.caption,
+                        color = c.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun preservedKindCountLabel(kind: PreservedBlockKind, count: Int): String = when (kind) {
+    PreservedBlockKind.TABLE -> stringResource(R.string.epub_kind_table, count)
+    PreservedBlockKind.MATH -> stringResource(R.string.epub_kind_math, count)
+    PreservedBlockKind.PREFORMATTED_CODE -> stringResource(R.string.epub_kind_pre, count)
+    PreservedBlockKind.SVG_OR_MEDIA -> stringResource(R.string.epub_kind_svg_media, count)
+    PreservedBlockKind.RAW_HTML -> stringResource(R.string.epub_kind_raw_html, count)
+    PreservedBlockKind.FRONT_MATTER -> stringResource(R.string.epub_kind_front_matter, count)
+    PreservedBlockKind.CODE_OR_SYMBOL_ONLY -> stringResource(R.string.epub_kind_code_symbol, count)
 }

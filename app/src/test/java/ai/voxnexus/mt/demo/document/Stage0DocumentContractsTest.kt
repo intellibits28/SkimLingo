@@ -289,6 +289,10 @@ class Stage0DocumentContractsTest {
             InlineMarkupPolicy::class.java,
             EpubArchiveSafetyLimits::class.java,
             EpubOutputMode::class.java,
+            PreservedBlockKind::class.java,
+            PreservedBlockNote::class.java,
+            ChapterImportNoteSummary::class.java,
+            BookImportReport::class.java,
         )
         val forbiddenPrefixes = listOf(
             "android.",

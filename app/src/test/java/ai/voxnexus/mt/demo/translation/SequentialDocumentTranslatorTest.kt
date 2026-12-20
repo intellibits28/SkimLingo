@@ -581,8 +581,13 @@ class SequentialDocumentTranslatorTest {
 
         val provider = FakeOrchestratorProvider(
             transform = { input ->
-                // Simulate small model dropping inline placeholder tokens when tokens are present.
-                input.replace(Regex("X[A-Z]+[1-9][0-9]*X"), "").replace(Regex("\\s+"), " ").trim().uppercase()
+                // Simulate small model dropping inline placeholder tokens when tokens are present,
+                // while producing Myanmar output once emphasis placeholders are stripped.
+                if (Regex("X[A-Z]+[1-9][0-9]*X").containsMatchIn(input)) {
+                    input.replace(Regex("X[A-Z]+[1-9][0-9]*X"), "").replace(Regex("\\s+"), " ").trim().uppercase()
+                } else {
+                    Regex("\\b[A-Za-z]+\\b").replace(input, "\u1019\u103c\u1014\u103a")
+                }
             },
         )
         val result = SequentialDocumentTranslator(provider, clock = { 0L }).translate(
@@ -602,7 +607,10 @@ class SequentialDocumentTranslatorTest {
             provider.calls,
         )
         assertEquals(BlockStatus.COMPLETED, result.records[0].status)
-        assertEquals("THIS IMPORTANT PHRASE APPEARS HERE.", result.records[0].translatedText)
+        assertEquals(
+            "\u1019\u103c\u1014\u103a \u1019\u103c\u1014\u103a \u1019\u103c\u1014\u103a \u1019\u103c\u1014\u103a \u1019\u103c\u1014\u103a.",
+            result.records[0].translatedText,
+        )
         assertEquals(listOf(TranslationWarning.INLINE_MARKUP_DROPPED), result.records[0].warnings)
 
         assertEquals(BlockStatus.FAILED, result.records[1].status)
@@ -908,7 +916,11 @@ class SequentialDocumentTranslatorTest {
                 }
                 val trunc = TokenBudgetEstimator.estimateTokens(request.text) > 35
                 return ProviderResult.Completed(
-                    text = if (trunc) "[PART]" else "TR:${request.text}",
+                    text = if (trunc) {
+                        "[PART]"
+                    } else {
+                        Regex("\\b[A-Za-z]+\\b").replace(request.text, "\u1019\u103c\u1014\u103a")
+                    },
                     truncated = trunc,
                     metrics = ProviderMetrics(wallMs = 2.0),
                 )

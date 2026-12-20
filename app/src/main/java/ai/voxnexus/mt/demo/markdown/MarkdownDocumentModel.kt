@@ -2,6 +2,7 @@ package ai.voxnexus.mt.demo.markdown
 
 import ai.voxnexus.mt.demo.book.BookChapterInfo
 import ai.voxnexus.mt.demo.document.BlockId
+import ai.voxnexus.mt.demo.document.PreservedBlockNote
 
 data class MarkdownTableCell(
     val rawText: String,
@@ -86,4 +87,5 @@ data class MarkdownDocumentModel(
     val elements: List<MarkdownElement>,
     val chapters: List<BookChapterInfo>,
     val title: String?,
+    val importNotes: List<PreservedBlockNote> = emptyList(),
 )

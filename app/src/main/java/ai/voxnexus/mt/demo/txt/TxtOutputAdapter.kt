@@ -5,19 +5,28 @@ import ai.voxnexus.mt.demo.document.BlockStatus
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.document.TranslationDocument
 import ai.voxnexus.mt.demo.document.TranslationRecord
+import ai.voxnexus.mt.demo.epub.AtomicFileReplacer
 import ai.voxnexus.mt.demo.epub.EpubExportOptions
 import ai.voxnexus.mt.demo.epub.EpubExportResult
 import ai.voxnexus.mt.demo.epub.EpubExportStats
 import ai.voxnexus.mt.demo.epub.EpubValidationErrorCode
+import ai.voxnexus.mt.demo.epub.EpubValidationException
 import ai.voxnexus.mt.demo.epub.EpubValidationIssue
+import ai.voxnexus.mt.demo.epub.ExportArtifactValidator
 import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.util.UUID
 
 /**
  * Pure-JVM plain text exporter supporting `BILINGUAL` and `TRANSLATION_ONLY` modes.
  */
-class TxtOutputAdapter {
+class TxtOutputAdapter() {
+    private var postWriteTempHook: ((File) -> Unit)? = null
+
+    internal constructor(postWriteTempHook: (File) -> Unit) : this() {
+        this.postWriteTempHook = postWriteTempHook
+    }
     data class RenderOutcome(
         val content: String,
         val translatedApplied: Int,
@@ -107,41 +116,54 @@ class TxtOutputAdapter {
                 )
             }
             val bytes = outcome.content.toByteArray(StandardCharsets.UTF_8)
-            outputFile.parentFile?.mkdirs()
-            val tmpFile = File(outputFile.parentFile, "${outputFile.name}.tmp")
-            tmpFile.outputStream().use { out ->
-                out.write(bytes)
-                out.fd.sync()
-            }
-            if (outputFile.exists() && !outputFile.delete()) {
-                tmpFile.delete()
+            val parentDir = outputFile.absoluteFile.parentFile
+                ?: return EpubExportResult.Failure(
+                    EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "Invalid text export directory"),
+                )
+            if (!parentDir.exists() && !parentDir.mkdirs() && !parentDir.isDirectory) {
                 return EpubExportResult.Failure(
-                    EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "Unable to replace text export file"),
+                    EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "Unable to create text export directory"),
                 )
             }
-            if (!tmpFile.renameTo(outputFile)) {
-                tmpFile.delete()
-                return EpubExportResult.Failure(
-                    EpubValidationIssue(EpubValidationErrorCode.IO_ERROR, "Unable to finalize text export file"),
+            val tmpFile = File(parentDir, "${outputFile.name}.tmp.${UUID.randomUUID()}")
+            var succeeded = false
+            try {
+                tmpFile.outputStream().use { out ->
+                    out.write(bytes)
+                    out.fd.sync()
+                }
+                postWriteTempHook?.invoke(tmpFile)
+                ExportArtifactValidator.validateTextExport(
+                    file = tmpFile,
+                    formatLabel = "TXT",
+                    expectNonEmpty = outcome.translatedApplied > 0 || document.blocks.isNotEmpty(),
                 )
+                AtomicFileReplacer.replace(tmpFile, outputFile)
+                succeeded = true
+                EpubExportResult.Success(
+                    outputFile = outputFile,
+                    mode = options.mode,
+                    stats = EpubExportStats(
+                        totalBlocks = document.blocks.size,
+                        translatedBlocksApplied = outcome.translatedApplied,
+                        plainFallbackBlocks = 0,
+                        originalKeptBlocks = outcome.originalKept,
+                        chaptersModified = model.chapters.size,
+                        entriesWritten = 1,
+                        outputCompressedBytes = bytes.size.toLong(),
+                        outputUncompressedBytes = bytes.size.toLong(),
+                        embeddedFontPath = null,
+                        flaggedBlocksIncluded = outcome.flaggedIncluded,
+                    ),
+                    warnings = emptyList(),
+                )
+            } catch (e: EpubValidationException) {
+                EpubExportResult.Failure(e.issue)
+            } finally {
+                if (!succeeded) {
+                    tmpFile.delete()
+                }
             }
-            EpubExportResult.Success(
-                outputFile = outputFile,
-                mode = options.mode,
-                stats = EpubExportStats(
-                    totalBlocks = document.blocks.size,
-                    translatedBlocksApplied = outcome.translatedApplied,
-                    plainFallbackBlocks = 0,
-                    originalKeptBlocks = outcome.originalKept,
-                    chaptersModified = model.chapters.size,
-                    entriesWritten = 1,
-                    outputCompressedBytes = bytes.size.toLong(),
-                    outputUncompressedBytes = bytes.size.toLong(),
-                    embeddedFontPath = null,
-                    flaggedBlocksIncluded = outcome.flaggedIncluded,
-                ),
-                warnings = emptyList(),
-            )
         } catch (e: IOException) {
             EpubExportResult.Failure(
                 EpubValidationIssue(

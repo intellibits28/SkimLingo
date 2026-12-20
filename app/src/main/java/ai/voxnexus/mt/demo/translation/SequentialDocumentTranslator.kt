@@ -766,11 +766,14 @@ class SequentialDocumentTranslator(
         outcome: BlockOutcome,
     ): BlockOutcome {
         val record = outcome.record
+        val retryRemainsCopyThrough = record.status == BlockStatus.COMPLETED &&
+            !record.translatedText.isNullOrBlank() &&
+            CopyThroughDetector.isCopyThrough(retryText, record.translatedText, requiredRemainingTokens, pair)
         if (trigger == RetryTrigger.COPY_THROUGH &&
-            InlineMarkupPolicy.verifyExactOncePlaceholders(originalOutput, block.expectedPlaceholders) &&
+            InlineMarkupPolicy.findDroppedRepairableAtoms(originalOutput, block.expectedPlaceholders) != null &&
             (record.status != BlockStatus.COMPLETED ||
                 record.translatedText.isNullOrBlank() ||
-                CopyThroughDetector.isCopyThrough(retryText, record.translatedText, requiredRemainingTokens, pair))
+                retryRemainsCopyThrough)
         ) {
             return buildCompletedOrRejectedBlock(
                 document = document,
@@ -779,6 +782,14 @@ class SequentialDocumentTranslator(
                 text = originalOutput,
                 truncated = false,
                 metrics = blockMetrics.build(),
+                warnings = listOf(TranslationWarning.COPY_THROUGH_RETAINED),
+            )
+        }
+        if (retryRemainsCopyThrough) {
+            return outcome.copy(
+                record = record.copy(
+                    warnings = (record.warnings + TranslationWarning.COPY_THROUGH_RETAINED).distinct(),
+                ),
             )
         }
         return outcome
