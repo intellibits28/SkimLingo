@@ -1,7 +1,11 @@
 package ai.voxnexus.mt.demo.cloud
 
 import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.security.KeyStore
+import org.junit.Test
+import org.junit.runner.RunWith
 
 /**
  * WP-02 gate G-06 real-device verification (Owner device: Xiaomi Mi 11
@@ -11,12 +15,17 @@ import java.security.KeyStore
  * evidence is recorded in the WP-02 closure report and CI success
  * cannot substitute for it.
  *
- * The repository has no androidTest runner dependency and WP-02 may
- * not change Gradle files, so this is a plain harness: invoke
- * [runAll] with an application Context from an instrumented entry
- * point. Every check throws on failure; no secret is logged.
+ * Runs under AndroidJUnitRunner as an instrumented test (Owner-
+ * approved Option A scope expansion). Every check throws on
+ * failure; no secret is logged.
  */
+@RunWith(AndroidJUnit4::class)
 class CredentialStoreDeviceTest {
+
+    @Test
+    fun g06RealDeviceVerification() {
+        runAll(ApplicationProvider.getApplicationContext())
+    }
 
     fun runAll(context: Context) {
         val store = CredentialStore(context)
