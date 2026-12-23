@@ -23,20 +23,24 @@ class CloudErrorTest {
     @Test
     fun verifiedRejectionHasNoPublicConstructionPath() {
         // No public constructor.
-        assertTrue(VerifiedRejection::class.java.constructors.isEmpty())
+        // Exclude the synthetic public constructor Kotlin generates for
+        // companion access to the private constructor.
+        assertTrue(
+            VerifiedRejection::class.java.constructors.none { !it.isSynthetic },
+        )
         // No public factory method on the type itself. (The evidence
         // factory is module-internal; tests cannot prove only adapter code
         // calls it -- that boundary is convention + review, per Scope
         // Freeze Section 7.)
         val publicFactories = VerifiedRejection::class.java.declaredMethods.filter {
-            Modifier.isStatic(it.modifiers) &&
+            Modifier.isPublic(it.modifiers) && !it.isSynthetic && Modifier.isStatic(it.modifiers) &&
                 VerifiedRejection::class.java.isAssignableFrom(it.returnType)
         }
         assertTrue(publicFactories.isEmpty())
         // No factory accepts a transport exception, timeout, or HTTP status.
         val companionMethods = VerifiedRejection.Companion::class.java.declaredMethods
         assertTrue(
-            companionMethods.none { method ->
+            companionMethods.filter { !it.isSynthetic }.none { method ->
                 method.parameterTypes.any { type ->
                     Throwable::class.java.isAssignableFrom(type) ||
                         type == Int::class.javaPrimitiveType ||

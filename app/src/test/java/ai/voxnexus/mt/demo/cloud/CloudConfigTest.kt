@@ -134,7 +134,10 @@ class CloudConfigTest {
             modelId = ModelId("example-model"),
             endpoint = ok("https://example.com/v1"),
         )
-        val fieldNames = CloudConfig::class.java.declaredFields.map { it.name }
+        // Exclude synthetic/compiler-generated fields (e.g. Compose $stable).
+        val fieldNames = CloudConfig::class.java.declaredFields
+            .filter { !it.isSynthetic && !it.name.startsWith("$") }
+            .map { it.name }
         assertEquals(setOf("providerId", "modelId", "endpoint"), fieldNames.toSet())
         assertEquals("example-provider", config.providerId.value)
     }
