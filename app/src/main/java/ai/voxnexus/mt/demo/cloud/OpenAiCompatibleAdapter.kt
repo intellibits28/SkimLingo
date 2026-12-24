@@ -31,8 +31,10 @@ sealed class TestConnectionOutcome {
     data object Reachable : TestConnectionOutcome()
     data class Rejected(val rejection: VerifiedRejection) :
         TestConnectionOutcome()
-    data class Ambiguous(val kind: AmbiguousOutcomeKind) :
-        TestConnectionOutcome()
+    data class Ambiguous(
+        val kind: AmbiguousOutcomeKind,
+        val diagnostic: CloudDiagnostic? = null,
+    ) : TestConnectionOutcome()
 }
 
 class OpenAiCompatibleAdapter(
@@ -94,10 +96,11 @@ class OpenAiCompatibleAdapter(
             )
             .put("max_tokens", 16)
             .put("stream", false)
+        val startedNs = System.nanoTime()
         val response = try {
             transport.post(request(endpoint, apiKey, payload))
         } catch (e: CloudTransportException) {
-            return TestConnectionOutcome.Ambiguous(e.kind)
+            return TestConnectionOutcome.Ambiguous(e.kind, e.diagnostic)
         }
         // Reachability only: any HTTP 2xx means the provider
         // accepted the test request. It is not proof that a
@@ -110,6 +113,14 @@ class OpenAiCompatibleAdapter(
                 TestConnectionOutcome.Rejected(outcome.rejection)
             else -> TestConnectionOutcome.Ambiguous(
                 AmbiguousOutcomeKind.RESPONSE_LOST,
+                CloudDiagnostic(
+                    category = CloudFailureCategory.HTTP_RESPONSE,
+                    phase = "read",
+                    elapsedMs =
+                        (System.nanoTime() - startedNs) / 1_000_000,
+                    httpStatus = response.statusCode,
+                    providerError = parseErrorCode(response.body),
+                ),
             )
         }
     }

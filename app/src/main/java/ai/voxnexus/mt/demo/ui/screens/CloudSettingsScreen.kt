@@ -234,7 +234,10 @@ fun CloudSettingsScreen(
                         is TestConnectionOutcome.Rejected ->
                             testRejectedText
                         is TestConnectionOutcome.Ambiguous ->
-                            testAmbiguousText
+                            testAmbiguousText +
+                                (outcome.diagnostic?.let {
+                                    " (" + it.summary() + ")"
+                                } ?: "")
                         null -> testNotConfiguredText
                     }
                     testRunning = false
