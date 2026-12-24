@@ -50,6 +50,17 @@ fun CloudConsentSection(
             stringResource(R.string.cloud_consent_disclosure),
             color = c.muted,
         )
+        if (config != null) {
+            Text(
+                stringResource(
+                    R.string.cloud_consent_saved_target,
+                    config.providerId.value,
+                    config.modelId.value,
+                    config.endpoint.value,
+                ),
+                color = c.muted,
+            )
+        }
         if (config == null) {
             Text(
                 stringResource(R.string.cloud_consent_needs_setup),

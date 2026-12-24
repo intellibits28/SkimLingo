@@ -39,7 +39,7 @@ class CloudFeedbackControllerTest {
 
     @Test
     fun testConnectionFailsClosed() {
-        val controller = CloudFeedbackController({ emptyList() }, { null })
+        val controller = CloudFeedbackController(emptyList()) { null }
         assertEquals(
             TestConnectionState.NOT_YET_ENABLED,
             controller.testConnection(),
@@ -48,19 +48,15 @@ class CloudFeedbackControllerTest {
 
     @Test
     fun usageHonestyAndRecovery() {
-        val records = mutableListOf(
+        val records = listOf(
             record("a", CloudRequestState.COMPLETED, 100, 50, 1L),
             record("b", CloudRequestState.COMPLETED, null, null, 2L),
             record("c", CloudRequestState.OUTCOME_UNKNOWN, null, null, 3L),
         )
-        val controller = CloudFeedbackController(
-            { records.toList() },
-            { id ->
-                val found = records.firstOrNull { it.requestId == id }
-                if (found != null) records.remove(found)
-                found
-            },
-        )
+        val controller = CloudFeedbackController(records) { id ->
+            records.firstOrNull { it.requestId == id }
+                ?.copy(state = CloudRequestState.ABANDONED)
+        }
         val summary = controller.usageSummary()
         assertEquals(100L, summary.reportedInputTokens)
         assertEquals(50L, summary.reportedOutputTokens)
@@ -71,6 +67,11 @@ class CloudFeedbackControllerTest {
             it.requestId
         })
         assertTrue(controller.discard("c"))
+        // The owned snapshot updates immediately; no re-entry or
+        // external list mutation is needed for the item to vanish.
+        assertEquals(emptyList<String>(), controller.outcomeUnknown().map {
+            it.requestId
+        })
         assertFalse(controller.discard("missing"))
         assertEquals(0, controller.usageSummary().outcomeUnknownCount)
     }

@@ -11,11 +11,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * WP-09 usage + recovery section (H4/H5): provider-reported tokens
@@ -27,9 +32,16 @@ fun CloudUsageRecoverySection(
     modifier: Modifier = Modifier,
 ) {
     val c = LocalVox.current
+    val scope = rememberCoroutineScope()
     var refresh by remember { mutableStateOf(0) }
-    val summary = remember(refresh) { controller.usageSummary() }
-    val unknown = remember(refresh) { controller.outcomeUnknown() }
+    var discardingId by remember { mutableStateOf<String?>(null) }
+    var discardFailed by remember { mutableStateOf(false) }
+    val summary = remember(controller, refresh) {
+        controller.usageSummary()
+    }
+    val unknown = remember(controller, refresh) {
+        controller.outcomeUnknown()
+    }
     Column(
         modifier.testTag("vnmt.cloudUsageRecovery"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -80,10 +92,38 @@ fun CloudUsageRecoverySection(
                 VoxSecondaryButton(
                     text = stringResource(R.string.cloud_recovery_discard),
                     tag = "vnmt.cloudRecoveryDiscard",
+                    enabled = discardingId == null,
                     onClick = {
-                        controller.discard(record.requestId)
-                        refresh++
+                        discardingId = record.requestId
+                        discardFailed = false
+                        scope.launch {
+                            try {
+                                val discarded =
+                                    withContext(Dispatchers.IO) {
+                                        controller.discard(record.requestId)
+                                    }
+                                if (discarded) {
+                                    refresh++
+                                } else {
+                                    discardFailed = true
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                discardFailed = true
+                            } finally {
+                                discardingId = null
+                            }
+                        }
                     },
+                )
+            }
+            if (discardFailed) {
+                Text(
+                    stringResource(
+                        R.string.cloud_recovery_discard_failed,
+                    ),
+                    color = c.muted,
                 )
             }
         }

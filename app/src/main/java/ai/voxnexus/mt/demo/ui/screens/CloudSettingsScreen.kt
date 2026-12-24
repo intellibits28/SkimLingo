@@ -14,6 +14,7 @@ import ai.voxnexus.mt.demo.ui.components.VoxPrimaryButton
 import ai.voxnexus.mt.demo.ui.components.VoxSecondaryButton
 import ai.voxnexus.mt.demo.ui.theme.LocalVox
 import ai.voxnexus.mt.demo.ui.theme.VoxDimens
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -29,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,9 +42,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 /**
- * WP-08 Cloud Settings (F3/F8): provider/model/endpoint + masked
- * API-key replace/delete via WP-02 stores. No consent, no Test
- * Connection, no network call (WP-09 owns those).
+ * Cloud Settings: provider/model/endpoint + masked API-key
+ * replace/delete via WP-02 stores, plus WP-09 consent, H3a
+ * fail-closed Test Connection state, usage, and recovery. No
+ * dispatch and no network call.
  */
 @Composable
 fun CloudSettingsScreen(
@@ -52,7 +53,16 @@ fun CloudSettingsScreen(
     onBack: () -> Unit,
 ) {
     val c = LocalVox.current
+    val context = LocalContext.current
+    val credentialStore = remember(context) { CredentialStore(context) }
+    val consentStore = remember(context) {
+        SharedPreferencesConsentStore(context)
+    }
     val existing = remember { controller.currentConfig() }
+    var savedConfig by remember { mutableStateOf(existing) }
+    var credentialMarker by remember {
+        mutableStateOf(credentialStore.status().marker)
+    }
     var providerId by remember {
         mutableStateOf(existing?.providerId?.value ?: "")
     }
@@ -128,6 +138,7 @@ fun CloudSettingsScreen(
                     controller.saveSettings(providerId, modelId, endpoint)
                         .isSuccess
                 ) {
+                    savedConfig = controller.currentConfig()
                     setupState = controller.setupState()
                     savedText
                 } else {
@@ -158,6 +169,7 @@ fun CloudSettingsScreen(
             onClick = {
                 val result = controller.replaceKey(apiKey.toCharArray())
                 apiKey = ""
+                credentialMarker = credentialStore.status().marker
                 hasKey = controller.hasKey()
                 setupState = controller.setupState()
                 message = if (result == CredentialOperationResult.SUCCESS) {
@@ -174,6 +186,7 @@ fun CloudSettingsScreen(
                 enabled = true,
                 onClick = {
                     val result = controller.deleteKey()
+                    credentialMarker = credentialStore.status().marker
                     hasKey = controller.hasKey()
                     setupState = controller.setupState()
                     message =
@@ -186,7 +199,6 @@ fun CloudSettingsScreen(
             )
         }
         message?.let { Text(it, color = c.ink) }
-        val context = LocalContext.current
         var testMessage by remember { mutableStateOf<String?>(null) }
         val testNotEnabledText =
             stringResource(R.string.cloud_test_not_enabled)
@@ -200,36 +212,47 @@ fun CloudSettingsScreen(
         )
         testMessage?.let { Text(it, color = c.muted) }
         CloudConsentSection(
-            consentStore = remember {
-                SharedPreferencesConsentStore(context)
-            },
-            config = controller.currentConfig(),
-            credentialMarker = remember {
-                CredentialStore(context).status().marker
-            },
+            consentStore = consentStore,
+            config = savedConfig,
+            credentialMarker = credentialMarker,
         )
         var feedback by remember {
             mutableStateOf<CloudFeedbackController?>(null)
         }
         LaunchedEffect(Unit) {
             feedback = withContext(Dispatchers.IO) {
-                val database = CloudRequestDatabase.create(context)
+                val database = CloudRequestDatabaseHolder.get(context)
                 val dao = database.cloudRequestDao()
                 val store = CloudRequestStore(database)
                 // Snapshot loaded off the main thread; Room queries
-                // must never run during composition.
+                // must never run during composition. Discard is
+                // likewise invoked on IO by the recovery section.
                 val snapshot = dao.terminalNewestFirst() +
                     dao.nonTerminal()
                 CloudFeedbackController(
-                    records = { snapshot },
-                    abandon = { id ->
-                        runBlocking(Dispatchers.IO) {
-                            store.abandon(id)
-                        }
-                    },
+                    initialRecords = snapshot,
+                    abandon = { id -> store.abandon(id) },
                 )
             }
         }
         feedback?.let { CloudUsageRecoverySection(it) }
     }
+}
+
+/**
+ * Process-wide Room instance for the Cloud request database.
+ * Re-entering Cloud Settings reuses it instead of leaking a new
+ * unclosed instance each time. The application context is used so
+ * no Activity is retained.
+ */
+private object CloudRequestDatabaseHolder {
+    @Volatile
+    private var instance: CloudRequestDatabase? = null
+
+    fun get(context: Context): CloudRequestDatabase =
+        instance ?: synchronized(this) {
+            instance ?: CloudRequestDatabase.create(
+                context.applicationContext,
+            ).also { instance = it }
+        }
 }
