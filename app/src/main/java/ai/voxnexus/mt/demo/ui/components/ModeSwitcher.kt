@@ -11,13 +11,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -90,7 +93,7 @@ private fun ModeSegment(
     ) {
         if (showCloudIcon) {
             Icon(
-                Icons.Filled.Cloud,
+                CloudGlyph,
                 contentDescription = null,
                 tint = c.primaryText,
                 modifier = Modifier.size(18.dp),
@@ -114,7 +117,7 @@ fun CloudNotYetAvailable(modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
-            Icons.Filled.Cloud,
+            CloudGlyph,
             contentDescription = null,
             tint = c.primaryText,
             modifier = Modifier.size(18.dp),
@@ -125,3 +128,30 @@ fun CloudNotYetAvailable(modifier: Modifier = Modifier) {
         )
     }
 }
+
+/**
+ * Cloud glyph as a local ImageVector: material-icons-core (the only
+ * icon dependency) has no Cloud icon, and WP-08 adds no dependency.
+ */
+private val CloudGlyph: ImageVector = ImageVector.Builder(
+    name = "CloudGlyph",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(
+        fill = SolidColor(Color.Black),
+        pathFillType = PathFillType.NonZero,
+    ) {
+        moveTo(19.35f, 10.04f)
+        curveTo(18.67f, 6.59f, 15.64f, 4f, 12f, 4f)
+        curveTo(9.11f, 4f, 6.6f, 5.64f, 5.35f, 8.04f)
+        curveTo(2.34f, 8.36f, 0f, 10.91f, 0f, 14f)
+        curveTo(0f, 17.31f, 2.69f, 20f, 6f, 20f)
+        horizontalLineTo(19f)
+        curveTo(21.76f, 20f, 24f, 17.76f, 24f, 15f)
+        curveTo(24f, 12.36f, 21.95f, 10.22f, 19.35f, 10.04f)
+        close()
+    }
+}.build()
