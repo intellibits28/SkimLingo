@@ -1,0 +1,4 @@
+id: my-baseline
+version: 1
+---
+Write natural Myanmar. Keep names and numbers accurate.
