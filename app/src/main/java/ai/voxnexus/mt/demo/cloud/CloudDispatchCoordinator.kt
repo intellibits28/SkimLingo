@@ -93,7 +93,7 @@ class CloudDispatchCoordinator(
      * Returns false if the transition did not apply.
      */
     fun complete(requestId: String): Boolean {
-        val done = store.complete(requestId)
+        val done = store.complete(requestId) != null
         if (done) cancelled.remove(requestId)
         return done
     }
@@ -210,13 +210,13 @@ class CloudDispatchCoordinator(
 
         return when (val result = outcome) {
             is AdapterOutcome.Success -> {
-                if (!store.markSubmitted(requestId) ||
-                    !store.markResponseReceived(
+                if (store.markSubmitted(requestId) == null ||
+                    store.markResponseReceived(
                         requestId,
                         result.text,
                         result.usageInputTokens,
                         result.usageOutputTokens,
-                    )
+                    ) == null
                 ) {
                     // Response in hand but durable record failed:
                     // report unknown, never pretend completion.
@@ -236,7 +236,7 @@ class CloudDispatchCoordinator(
                 }
             }
             is AdapterOutcome.Rejected -> {
-                if (store.markExplicitError(requestId, result.rejection)) {
+                if (store.markExplicitError(requestId, result.rejection) != null) {
                     cancelled.remove(requestId)
                     DispatchResult.ExplicitlyRejected(
                         requestId,
@@ -250,8 +250,8 @@ class CloudDispatchCoordinator(
                 }
             }
             is AdapterOutcome.Partial -> {
-                if (store.markSubmitted(requestId) &&
-                    store.markPartial(requestId)
+                if (store.markSubmitted(requestId) != null &&
+                    store.markPartial(requestId) != null
                 ) {
                     cancelled.remove(requestId)
                     DispatchResult.Partial(requestId)
