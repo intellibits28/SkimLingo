@@ -2,6 +2,7 @@ package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.book.BookFormat
+import ai.voxnexus.mt.demo.cloud.AppMode
 import ai.voxnexus.mt.demo.document.BookImportReport
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.document.PreservedBlockKind
@@ -16,6 +17,8 @@ import ai.voxnexus.mt.demo.ui.LanguagePair
 import ai.voxnexus.mt.demo.ui.Languages
 import ai.voxnexus.mt.demo.ui.Links
 import ai.voxnexus.mt.demo.ui.Messages
+import ai.voxnexus.mt.demo.ui.components.CloudNotYetAvailable
+import ai.voxnexus.mt.demo.ui.components.ModeSwitcher
 import ai.voxnexus.mt.demo.ui.components.VoxCard
 import ai.voxnexus.mt.demo.ui.components.VoxCompactButton
 import ai.voxnexus.mt.demo.ui.components.VoxDivider
@@ -98,6 +101,9 @@ fun EpubScreen(
     onExport: () -> Unit,
     onImportModel: () -> Unit,
     onRetryModel: () -> Unit,
+    mode: AppMode = AppMode.LOCAL,
+    onModeChange: (AppMode) -> Unit = {},
+    onOpenCloudSettings: () -> Unit = {},
 ) {
     val c = LocalVox.current
     val ready = model is ModelState.Ready
@@ -114,6 +120,12 @@ fun EpubScreen(
             backDescription = stringResource(R.string.back),
             onBack = onBack,
         )
+        Spacer(Modifier.height(8.dp))
+        ModeSwitcher(mode, onModeChange, onOpenCloudSettings)
+        if (mode == AppMode.CLOUD) {
+            Spacer(Modifier.height(8.dp))
+            CloudNotYetAvailable(Modifier.fillMaxWidth())
+        }
         Spacer(Modifier.height(8.dp))
 
         EpubLanguageCard(

@@ -1,6 +1,7 @@
 package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
+import ai.voxnexus.mt.demo.cloud.AppMode
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.ui.Languages
 import ai.voxnexus.mt.demo.ui.Links
@@ -8,6 +9,8 @@ import ai.voxnexus.mt.demo.ui.Messages
 import ai.voxnexus.mt.demo.ui.Stats
 import ai.voxnexus.mt.demo.ui.StatsStrings
 import ai.voxnexus.mt.demo.ui.UiState
+import ai.voxnexus.mt.demo.ui.components.CloudNotYetAvailable
+import ai.voxnexus.mt.demo.ui.components.ModeSwitcher
 import ai.voxnexus.mt.demo.ui.components.VoxCard
 import ai.voxnexus.mt.demo.ui.components.VoxCompactButton
 import ai.voxnexus.mt.demo.ui.components.VoxDivider
@@ -100,6 +103,9 @@ fun HomeScreen(
     onImport: () -> Unit,
     onRetry: () -> Unit,
     onOpenEpub: () -> Unit = {},
+    mode: AppMode = AppMode.LOCAL,
+    onModeChange: (AppMode) -> Unit = {},
+    onOpenCloudSettings: () -> Unit = {},
 ) {
     val c = LocalVox.current
     val ready = model is ModelState.Ready
@@ -118,6 +124,11 @@ fun HomeScreen(
                 ),
         ) {
             TopBar(dark, compactTopBar, onToggleTheme, onAbout, onOpenEpub)
+            ModeSwitcher(mode, onModeChange, onOpenCloudSettings)
+            if (mode == AppMode.CLOUD) {
+                Spacer(Modifier.height(8.dp))
+                CloudNotYetAvailable(Modifier.fillMaxWidth())
+            }
             if (heading) {
                 Spacer(Modifier.height(4.dp))
                 Text(stringResource(R.string.home_title), style = VoxType.title, color = c.ink)
