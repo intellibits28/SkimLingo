@@ -94,8 +94,8 @@ jobs:
           fi
           permissions=$("$aapt2" dump permissions "$apk_path")
           printf '%s\n' "$permissions"
-          if printf '%s\n' "$permissions" | grep -Eq "name='android.permission.(INTERNET|RECORD_AUDIO)'"; then
-            echo "::error::the APK must not request network or microphone access"
+          if printf '%s\n' "$permissions" | grep -Eq "name='android.permission.RECORD_AUDIO'"; then
+            echo "::error::the APK must not request microphone access"
             exit 1
           fi
           # AndroidX adds DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION; M3 BookTranslationService uses dataSync FGS + notification permissions
@@ -103,6 +103,7 @@ jobs:
               | sed -n "s/^uses-permission: name='\([^']*\)'.*/\1/p" \
               | grep -v -x \
                   -e 'ai.skimlingo.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION' \
+                  -e 'android.permission.INTERNET' \
                   -e 'android.permission.FOREGROUND_SERVICE' \
                   -e 'android.permission.FOREGROUND_SERVICE_DATA_SYNC' \
                   -e 'android.permission.POST_NOTIFICATIONS' || true)

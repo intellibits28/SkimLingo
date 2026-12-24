@@ -52,6 +52,12 @@ data class EpubChapterUiItem(
     val preservedBlocks: Int = 0,
 )
 
+/** WP-06B Cloud pause surface (I2/I5); reason is CloudPauseReason name. */
+data class CloudPauseUi(
+    val reason: String,
+    val requestId: String?,
+)
+
 data class EpubUiState(
     val phase: EpubPhase = EpubPhase.EMPTY,
     val importProgress: Float = 0f,
@@ -98,6 +104,7 @@ data class EpubUiState(
     val preExportSummary: PreExportSummary? = null,
     val retryingBlockId: BlockId? = null,
     val error: UiText? = null,
+    val cloudPause: CloudPauseUi? = null,
 ) {
     val isTranslatingActive: Boolean
         get() = phase == EpubPhase.TRANSLATING || phase == EpubPhase.PAUSED_USER || phase == EpubPhase.PAUSED_THERMAL

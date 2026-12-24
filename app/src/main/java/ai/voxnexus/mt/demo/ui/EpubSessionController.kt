@@ -2,6 +2,9 @@ package ai.voxnexus.mt.demo.ui
 
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.book.BookExtractionResult
+import ai.voxnexus.mt.demo.cloud.CloudBookSession
+import ai.voxnexus.mt.demo.cloud.CloudJobStart
+import ai.voxnexus.mt.demo.cloud.CloudPause
 import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.book.BookIntakeResult
 import ai.voxnexus.mt.demo.book.BookTranslationPipeline
@@ -34,6 +37,7 @@ import ai.voxnexus.mt.demo.persistence.NoOpEpubPersistenceStore
 import ai.voxnexus.mt.demo.persistence.RehydratedBookState
 import ai.voxnexus.mt.demo.persistence.SegmentStateRecord
 import ai.voxnexus.mt.demo.persistence.SegmentStatus
+import ai.voxnexus.mt.demo.persistence.TranslationCacheKeys
 import ai.voxnexus.mt.demo.qa.FormattingTracker
 import ai.voxnexus.mt.demo.qa.QaFlagReason
 import ai.voxnexus.mt.demo.qa.QaFlagsCodec
@@ -86,6 +90,7 @@ class EpubSessionController(
     private val bookWorkspaceCleaner: (BookWorkspace) -> Unit = { ws ->
         if (ws.epubWorkspace != null) workspaceCleaner(ws.epubWorkspace) else ws.workspaceDir.deleteRecursively()
     },
+    private val cloudSession: CloudBookSession? = null,
 ) {
     private val _state = MutableStateFlow(applyDeviceAndEta(EpubUiState()))
     val state: StateFlow<EpubUiState> = _state.asStateFlow()
@@ -98,6 +103,18 @@ class EpubSessionController(
     private var activeGlossary: List<GlossaryEntry> = emptyList()
     private val segmentAttempts = HashMap<BlockId, Int>()
     private val persistence = EpubPersistenceCoordinator(persistenceStore)
+    // WP-06B (I8): Cloud jobs never read/write translation_cache.
+    private val cloudPersistence = EpubPersistenceCoordinator(
+        persistenceStore,
+        cacheEnabled = false,
+    )
+
+    private fun persistenceForCurrentJob(): EpubPersistenceCoordinator =
+        if (currentJobId?.startsWith("cloud-book-job-v1:") == true) {
+            cloudPersistence
+        } else {
+            persistence
+        }
     private val etaEstimator = EpubEtaEstimator()
 
     private var currentBook: LoadedBook? = null
@@ -600,7 +617,9 @@ class EpubSessionController(
             .toSet()
         if (selectedChapters.isEmpty()) return
 
-        val hasTranslatorBackend = providerFactory?.invoke() != null || translatorFactory() != null
+        val cloudRun = cloudSession?.isCloudMode() == true
+        val hasTranslatorBackend = cloudRun ||
+            providerFactory?.invoke() != null || translatorFactory() != null
         if (!hasTranslatorBackend) return
         val uiPair = pairProvider()
         val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
@@ -652,6 +671,7 @@ class EpubSessionController(
                     estimatedRemainingMs = null,
                     averageBlockMs = null,
                     error = null,
+                    cloudPause = null,
                 ),
             )
         }
@@ -660,17 +680,76 @@ class EpubSessionController(
             var resolvedJobId: String? = null
             var runTranslator: DocumentTranslator? = null
             try {
+                // WP-06B: Cloud run uses book-scoped glossary,
+                // cloudJobId identity, cache-disabled persistence,
+                // and the job-start consent gate (I2/I6/I8). Local
+                // run is byte-identical to before.
+                var cloudPauseReason: String? = null
+                val cloudDigest = if (cloudRun) {
+                    val bookEntries = withContext(ioDispatcher) {
+                        cloudPersistence.loadBookGlossaryEntries(
+                            book.workspace.sourceSha256,
+                            docPair,
+                        )
+                    }.map { it.toGlossaryEntry() }
+                    when (val start = cloudSession?.jobStart(docPair, bookEntries)) {
+                        is CloudJobStart.Ready -> start.digest to bookEntries
+                        is CloudJobStart.Paused -> {
+                            cloudPauseReason = start.reason.name
+                            null
+                        }
+                        null -> {
+                            cloudPauseReason = "CONSENT_INVALID"
+                            null
+                        }
+                    }
+                } else {
+                    null
+                }
+                if (cloudRun && cloudDigest == null) {
+                    _state.update { current ->
+                        recomputeProgress(
+                            current.copy(
+                                phase = EpubPhase.READY,
+                                cloudPause = CloudPauseUi(
+                                    reason = cloudPauseReason ?: "CONSENT_INVALID",
+                                    requestId = null,
+                                ),
+                            ),
+                        )
+                    }
+                    return@launch
+                }
                 val (glossarySnapshot, rehydrated) = withContext(ioDispatcher) {
-                    val entries = persistence.loadGlossaryEntries(docPair)
-                    val state = persistence.rehydrateLoadedBook(
-                        book = book,
-                        pair = docPair,
-                        mode = outputMode,
-                        selectedChapterPaths = selectedChapters,
-                        nowMs = clockMs(),
-                        glossaryEntries = entries,
-                    )
-                    entries to state
+                    if (cloudRun && cloudDigest != null) {
+                        val entries = cloudDigest.second
+                        val state = cloudPersistence.rehydrateLoadedBook(
+                            book = book,
+                            pair = docPair,
+                            mode = outputMode,
+                            selectedChapterPaths = selectedChapters,
+                            nowMs = clockMs(),
+                            glossaryEntries = entries,
+                            jobIdOverride = TranslationCacheKeys.cloudJobId(
+                                bookSha256 = book.workspace.sourceSha256,
+                                sourceLang = docPair.source,
+                                targetLang = docPair.target,
+                                engineIdentityDigest = cloudDigest.first,
+                            ),
+                        )
+                        entries to state
+                    } else {
+                        val entries = persistence.loadGlossaryEntries(docPair)
+                        val state = persistence.rehydrateLoadedBook(
+                            book = book,
+                            pair = docPair,
+                            mode = outputMode,
+                            selectedChapterPaths = selectedChapters,
+                            nowMs = clockMs(),
+                            glossaryEntries = entries,
+                        )
+                        entries to state
+                    }
                 }
                 resolvedJobId = rehydrated.jobId
                 synchronized(recordsLock) {
@@ -705,8 +784,29 @@ class EpubSessionController(
                 }
                 val droppedLock = Any()
                 val droppedTerms = mutableListOf<String>()
-                val docTranslator = resolveTranslator(glossarySnapshot) { dropped ->
-                    synchronized(droppedLock) { droppedTerms.addAll(dropped) }
+                val docTranslator = if (cloudRun) {
+                    // Cloud glossary goes into the prompt (WP-05);
+                    // no placeholder wrap, no Local fallback (I1).
+                    cloudSession?.provider(
+                        bookSha256 = book.workspace.sourceSha256,
+                        jobId = rehydrated.jobId,
+                        glossary = glossarySnapshot,
+                        onPause = { pause ->
+                            stopSignal.value = true
+                            _state.update { current ->
+                                current.copy(
+                                    cloudPause = CloudPauseUi(
+                                        reason = pause.reason.name,
+                                        requestId = pause.requestId,
+                                    ),
+                                )
+                            }
+                        },
+                    )?.let { SequentialDocumentTranslator(it) }
+                } else {
+                    resolveTranslator(glossarySnapshot) { dropped ->
+                        synchronized(droppedLock) { droppedTerms.addAll(dropped) }
+                    }
                 }
                 if (docTranslator == null) {
                     _state.update { current ->
@@ -844,7 +944,8 @@ class EpubSessionController(
                             null
                         }
                         val savedSegment = withContext(NonCancellable + ioDispatcher) {
-                            persistence.persistLoadedBlockOutcome(
+                            (if (cloudRun) cloudPersistence else persistence)
+                                .persistLoadedBlockOutcome(
                                 jobId = rehydrated.jobId,
                                 book = book,
                                 record = record,
@@ -858,6 +959,14 @@ class EpubSessionController(
                             synchronized(recordsLock) {
                                 segmentAttempts[record.blockId] = savedSegment.attempts
                                 segmentStates[record.blockId] = savedSegment
+                            }
+                        }
+                        if (cloudRun &&
+                            record.status == BlockStatus.COMPLETED
+                        ) {
+                            // Persist-then-complete (I5).
+                            withContext(NonCancellable + ioDispatcher) {
+                                cloudSession?.confirmPersisted()
                             }
                         }
                         processedInRun++
@@ -1135,6 +1244,45 @@ class EpubSessionController(
         activeUserPausedSignal?.value = true
     }
 
+    /** WP-06B explicit Cloud retry (I5); user action only. */
+    fun retryCloudPause() {
+        val pause = _state.value.cloudPause ?: return
+        cloudSession?.retry(
+            CloudPause(
+                reason = runCatching {
+                    ai.voxnexus.mt.demo.cloud.CloudPauseReason
+                        .valueOf(pause.reason)
+                }.getOrDefault(
+                    ai.voxnexus.mt.demo.cloud.CloudPauseReason
+                        .OUTCOME_UNKNOWN,
+                ),
+                requestId = pause.requestId,
+            ),
+        )
+        _state.update { it.copy(cloudPause = null) }
+        translateOrStop()
+    }
+
+    /** WP-06B explicit Cloud discard (I5); user action only. */
+    fun discardCloudPause() {
+        val pause = _state.value.cloudPause ?: return
+        scope.launch(ioDispatcher) {
+            cloudSession?.discard(
+                CloudPause(
+                    reason = runCatching {
+                        ai.voxnexus.mt.demo.cloud.CloudPauseReason
+                            .valueOf(pause.reason)
+                    }.getOrDefault(
+                        ai.voxnexus.mt.demo.cloud.CloudPauseReason
+                            .OUTCOME_UNKNOWN,
+                    ),
+                    requestId = pause.requestId,
+                ),
+            )
+        }
+        _state.update { it.copy(cloudPause = null) }
+    }
+
     fun resumeTranslation() {
         activeUserPausedSignal?.value = false
     }
@@ -1200,7 +1348,7 @@ class EpubSessionController(
             val glossarySnapshot = withContext(ioDispatcher) { persistence.loadGlossaryEntries(docPair) }
             val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters, glossarySnapshot)
             val savedSegment = withContext(NonCancellable + ioDispatcher) {
-                persistence.markLoadedSegmentEdited(
+                persistenceForCurrentJob().markLoadedSegmentEdited(
                     jobId = jobId,
                     book = book,
                     blockId = blockId,
@@ -1255,7 +1403,7 @@ class EpubSessionController(
             val glossarySnapshot = withContext(ioDispatcher) { persistence.loadGlossaryEntries(docPair) }
             val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters, glossarySnapshot)
             val savedSegment = withContext(NonCancellable + ioDispatcher) {
-                persistence.markLoadedSegmentAccepted(
+                persistenceForCurrentJob().markLoadedSegmentAccepted(
                     jobId = jobId,
                     book = book,
                     blockId = blockId,
@@ -1305,7 +1453,7 @@ class EpubSessionController(
         scope.launch(defaultDispatcher) {
             val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters)
             val updatedSegments = withContext(NonCancellable + ioDispatcher) {
-                persistence.acceptAllFlaggedByReason(
+                persistenceForCurrentJob().acceptAllFlaggedByReason(
                     jobId = jobId,
                     pair = docPair,
                     reasonWireName = reason.name,
@@ -1360,7 +1508,7 @@ class EpubSessionController(
             val glossarySnapshot = withContext(ioDispatcher) { persistence.loadGlossaryEntries(docPair) }
             val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters, glossarySnapshot)
             val savedSegment = withContext(NonCancellable + ioDispatcher) {
-                persistence.markLoadedSegmentKeepOriginal(
+                persistenceForCurrentJob().markLoadedSegmentKeepOriginal(
                     jobId = jobId,
                     book = book,
                     blockId = blockId,
@@ -1388,6 +1536,9 @@ class EpubSessionController(
     }
 
     fun retranslateSegment(blockId: BlockId) {
+        // WP-06B: single-segment Cloud retranslate is not wired;
+        // never fall back to the Local provider in Cloud mode.
+        if (cloudSession?.isCloudMode() == true) return
         if (_state.value.busy) return
         val book = currentBook ?: return
         val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return

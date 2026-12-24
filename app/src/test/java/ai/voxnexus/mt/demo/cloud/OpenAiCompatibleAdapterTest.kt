@@ -277,4 +277,72 @@ class OpenAiCompatibleAdapterTest {
             ) is TestConnectionOutcome.Rejected,
         )
     }
+
+    @Test
+    fun testConnection2xxIsReachableEvenWhenPartial() {
+        // Gemini with tiny max_tokens can return finish_reason
+        // length / empty content on HTTP 200. Reachability only.
+        val partial = FakeTransport(
+            response = CloudHttpResponse(
+                200,
+                ("{\"choices\":[{\"finish_reason\":\"length\"," +
+                    "\"message\":{\"content\":\"\"}}]}")
+                    .toByteArray(Charsets.UTF_8),
+            ),
+        )
+        assertTrue(
+            adapter(partial).testConnection(
+                endpoint, "test-key".toCharArray(), modelId,
+            ) is TestConnectionOutcome.Reachable,
+        )
+        val body = String(
+            partial.lastRequest!!.body, Charsets.UTF_8,
+        )
+        assertTrue(body.contains("\"max_tokens\":16"))
+    }
+
+    @Test
+    fun geminiStructuredErrorIsVerifiedRejection() {
+        val gemini = FakeTransport(
+            response = CloudHttpResponse(
+                400,
+                ("{\"error\":{\"code\":400,\"message\":\"bad\"," +
+                    "\"status\":\"INVALID_ARGUMENT\"}}")
+                    .toByteArray(Charsets.UTF_8),
+            ),
+        )
+        assertTrue(translate(gemini) is AdapterOutcome.Rejected)
+        assertTrue(
+            adapter(gemini).testConnection(
+                endpoint, "test-key".toCharArray(), modelId,
+            ) is TestConnectionOutcome.Rejected,
+        )
+    }
+
+    @Test
+    fun geminiAuthErrorIsRejectedUnknownStaysAmbiguous() {
+        val auth = FakeTransport(
+            response = CloudHttpResponse(
+                403,
+                ("{\"error\":{\"code\":403," +
+                    "\"status\":\"PERMISSION_DENIED\"}}")
+                    .toByteArray(Charsets.UTF_8),
+            ),
+        )
+        assertTrue(translate(auth) is AdapterOutcome.Rejected)
+        val unknown = FakeTransport(
+            response = CloudHttpResponse(
+                400, "not json".toByteArray(Charsets.UTF_8),
+            ),
+        )
+        assertTrue(translate(unknown) is AdapterOutcome.Ambiguous)
+        val malformed = FakeTransport(
+            response = CloudHttpResponse(
+                401,
+                "{\"error\":{\"code\":{\"nested\":true}}}"
+                    .toByteArray(Charsets.UTF_8),
+            ),
+        )
+        assertTrue(translate(malformed) is AdapterOutcome.Ambiguous)
+    }
 }

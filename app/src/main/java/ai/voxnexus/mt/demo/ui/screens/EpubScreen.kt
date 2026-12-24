@@ -17,7 +17,6 @@ import ai.voxnexus.mt.demo.ui.LanguagePair
 import ai.voxnexus.mt.demo.ui.Languages
 import ai.voxnexus.mt.demo.ui.Links
 import ai.voxnexus.mt.demo.ui.Messages
-import ai.voxnexus.mt.demo.ui.components.CloudNotYetAvailable
 import ai.voxnexus.mt.demo.ui.components.ModeSwitcher
 import ai.voxnexus.mt.demo.ui.components.VoxCard
 import ai.voxnexus.mt.demo.ui.components.VoxCompactButton
@@ -104,6 +103,8 @@ fun EpubScreen(
     mode: AppMode = AppMode.LOCAL,
     onModeChange: (AppMode) -> Unit = {},
     onOpenCloudSettings: () -> Unit = {},
+    onCloudRetry: () -> Unit = {},
+    onCloudDiscard: () -> Unit = {},
 ) {
     val c = LocalVox.current
     val ready = model is ModelState.Ready
@@ -122,10 +123,6 @@ fun EpubScreen(
         )
         Spacer(Modifier.height(8.dp))
         ModeSwitcher(mode, onModeChange, onOpenCloudSettings)
-        if (mode == AppMode.CLOUD) {
-            Spacer(Modifier.height(8.dp))
-            CloudNotYetAvailable(Modifier.fillMaxWidth())
-        }
         Spacer(Modifier.height(8.dp))
 
         EpubLanguageCard(
@@ -174,10 +171,47 @@ fun EpubScreen(
                 onSelectMode = onSelectMode,
             )
 
+            epub.cloudPause?.let { pause ->
+                Spacer(Modifier.height(12.dp))
+                VoxCard(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(
+                            when (pause.reason) {
+                                "OUTCOME_UNKNOWN" ->
+                                    R.string.cloud_pause_outcome_unknown
+                                "PARTIAL" -> R.string.cloud_pause_partial
+                                "CONSENT_INVALID" ->
+                                    R.string.cloud_pause_consent
+                                "BASELINE_MISSING" ->
+                                    R.string.cloud_pause_baseline_missing
+                                else -> R.string.cloud_pause_not_dispatched
+                            },
+                        ),
+                        color = c.error,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    VoxSecondaryButton(
+                        text = stringResource(R.string.cloud_pause_retry),
+                        tag = "vnmt.epub.cloudRetry",
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = true,
+                        onClick = onCloudRetry,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    VoxSecondaryButton(
+                        text = stringResource(R.string.cloud_pause_discard),
+                        tag = "vnmt.epub.cloudDiscard",
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = true,
+                        onClick = onCloudDiscard,
+                    )
+                }
+            }
+
             Spacer(Modifier.height(12.dp))
             EpubActionsCard(
                 epub = epub,
-                modelReady = ready,
+                modelReady = ready || mode == AppMode.CLOUD,
                 textBusy = textBusy,
                 onTranslateOrStop = onTranslateOrStop,
                 onPauseTranslation = onPauseTranslation,

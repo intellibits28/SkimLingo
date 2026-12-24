@@ -1,0 +1,160 @@
+package ai.voxnexus.mt.demo.cloud
+
+import ai.voxnexus.mt.demo.document.LanguagePair
+import ai.voxnexus.mt.demo.glossary.GlossaryEntry as BookGlossaryEntry
+import ai.voxnexus.mt.demo.translation.TranslationProvider
+import android.content.Context
+
+/**
+ * WP-06B single construction point for Cloud book dispatch.
+ * Builds stores/coordinator/adapter/transport from app context.
+ * No key material is held, logged, or exposed here: the
+ * coordinator retrieves the credential at dispatch time only,
+ * and Test Connection wipes its copy after the call.
+ */
+class CloudBookDispatchFactory(context: Context) : CloudBookSession {
+
+    private val appContext = context.applicationContext
+    private val configStore = CloudConfigStore(appContext)
+    private val credentialStore = CredentialStore(appContext)
+    private val consentStore = SharedPreferencesConsentStore(appContext)
+    private val modeStore = SharedPreferencesAppModeStore(appContext)
+    private val transport: CloudTransport = HttpUrlConnectionTransport()
+    private val composer = PromptComposer()
+
+    @Volatile
+    private var pendingAttemptOf: String? = null
+
+    @Volatile
+    private var lastProvider: BookCloudTranslationProvider? = null
+
+    private val requestStore: CloudRequestStore by lazy {
+        CloudRequestStore(CloudRequestDatabase.create(appContext))
+    }
+
+    private fun currentConfig(): CloudConfig? =
+        (configStore.load() as? CloudConfigLoad.Loaded)?.config
+
+    private fun baseline(): BaselineAsset? = runCatching {
+        val text = appContext.assets
+            .open(BASELINE_ASSET_PATH)
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
+        BaselineSkillAssets.parseBaseline(text)
+    }.getOrNull()
+
+    private fun coordinator(config: CloudConfig): CloudDispatchCoordinator =
+        CloudDispatchCoordinator(
+            store = requestStore,
+            adapter = OpenAiCompatibleAdapter(transport, config.providerId),
+            transport = transport,
+            credentialProvider = { credentialStore.retrieve() },
+            configProvider = { configStore.load() },
+            markerProvider = { credentialStore.marker() },
+        )
+
+    override fun isCloudMode(): Boolean =
+        modeStore.load() == AppMode.CLOUD
+
+    override fun jobStart(
+        pair: LanguagePair,
+        glossary: List<BookGlossaryEntry>,
+    ): CloudJobStart {
+        val config = currentConfig()
+            ?: return CloudJobStart.Paused(CloudPauseReason.CONSENT_INVALID)
+        if (!consentStore.isConsented(config, credentialStore.marker())) {
+            return CloudJobStart.Paused(CloudPauseReason.CONSENT_INVALID)
+        }
+        val baseline = baseline()
+            ?: return CloudJobStart.Paused(CloudPauseReason.BASELINE_MISSING)
+        // Engine identity depends on prompt composition (incl.
+        // glossary), not payload; a fixed probe payload derives
+        // the same digest every segment of this job will carry.
+        return CloudJobStart.Ready(composer.compose(
+            config = config,
+            baseline = baseline,
+            skill = null,
+            tone = null,
+            genre = null,
+            glossary = glossary
+                .filter { it.sourceTerm.isNotBlank() && it.targetTerm.isNotBlank() }
+                .map { GlossaryEntry(it.sourceTerm, it.targetTerm) }
+                .ifEmpty { null },
+            contextPolicyId = null,
+            contextPolicyVersion = null,
+            contextText = null,
+            sourceLanguage = pair.source,
+            targetLanguage = pair.target,
+            sourcePayload = "job-identity",
+        ).engineIdentity.identityHash)
+    }
+
+    override fun provider(
+        bookSha256: String,
+        jobId: String,
+        glossary: List<BookGlossaryEntry>,
+        onPause: (CloudPause) -> Unit,
+    ): TranslationProvider {
+        val config = currentConfig()
+        val baseline = baseline()
+        check(config != null && baseline != null) {
+            "Cloud provider requested without config/baseline"
+        }
+        return BookCloudTranslationProvider(
+            coordinator = coordinator(config),
+            composer = composer,
+            baseline = baseline,
+            configProvider = { currentConfig() },
+            markerProvider = { credentialStore.marker() },
+            consentStore = consentStore,
+            bookSha256 = bookSha256,
+            jobId = jobId,
+            glossary = glossary,
+            onPause = onPause,
+            attemptOfProvider = { pendingAttemptOf },
+        ).also { lastProvider = it }
+    }
+
+    override fun confirmPersisted() {
+        lastProvider?.confirmPersisted()
+    }
+
+    override fun retry(pause: CloudPause) {
+        // Explicit user action only (I5); the next dispatch of the
+        // same identity abandons the unknown record and links the
+        // new attempt. Nothing is dispatched by this call itself.
+        pendingAttemptOf = pause.requestId
+    }
+
+    override fun discard(pause: CloudPause) {
+        val requestId = pause.requestId ?: return
+        val config = currentConfig() ?: return
+        coordinator(config).discard(requestId)
+        if (pendingAttemptOf == requestId) pendingAttemptOf = null
+    }
+
+    /**
+     * Real Test Connection (I4): explicit user action only.
+     * Returns null when not configured / no key. The secret copy
+     * is wiped after the call and never logged. Result is never
+     * consent and touches no request records.
+     */
+    fun testConnection(): TestConnectionOutcome? {
+        val config = currentConfig() ?: return null
+        val secret = when (val retrieval = credentialStore.retrieve()) {
+            is CredentialRetrieval.Available -> retrieval.secret
+            else -> return null
+        }
+        return try {
+            OpenAiCompatibleAdapter(transport, config.providerId)
+                .testConnection(config.endpoint, secret, config.modelId)
+        } finally {
+            secret.fill('\u0000')
+        }
+    }
+
+    companion object {
+        const val BASELINE_ASSET_PATH =
+            "cloud/baseline/baseline-my-v1.txt"
+    }
+}

@@ -1,9 +1,13 @@
 package ai.voxnexus.mt.demo.cloud
 
 import java.io.IOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 /**
  * WP-04 HTTP transport (Scope Freeze fb1bf897..., C1/C3 ratified
@@ -46,10 +50,61 @@ data class CloudHttpResponse(
         "CloudHttpResponse(statusCode=$statusCode, bodyBytes=${body.size})"
 }
 
+/** Sanitized failure category for diagnostics; never carries secrets. */
+enum class CloudFailureCategory {
+    DNS, CONNECT, TLS, TIMEOUT, CONNECTION_RESET, HTTP_RESPONSE, UNKNOWN,
+}
+
+/**
+ * Sanitized diagnostic detail: category, phase, root exception
+ * class simple name, elapsed time, HTTP status, and allowlisted
+ * provider error code/status only. Never keys, headers, or body text.
+ */
+data class CloudDiagnostic(
+    val category: CloudFailureCategory,
+    val phase: String,
+    val rootCauseClass: String? = null,
+    val elapsedMs: Long? = null,
+    val httpStatus: Int? = null,
+    val providerError: String? = null,
+) {
+    fun summary(): String = buildString {
+        append(category.name)
+        append(" phase=").append(phase)
+        rootCauseClass?.let { append(" cause=").append(it) }
+        elapsedMs?.let { append(" elapsedMs=").append(it) }
+        httpStatus?.let { append(" http=").append(it) }
+        providerError?.let { append(" provider=").append(it) }
+    }
+}
+
+/** Classify a transport throwable; root cause class name only. */
+fun classifyTransportFailure(e: Throwable): CloudFailureCategory {
+    var cur: Throwable? = e
+    while (cur != null) {
+        when (cur) {
+            is UnknownHostException -> return CloudFailureCategory.DNS
+            is SSLException -> return CloudFailureCategory.TLS
+            is SocketTimeoutException -> return CloudFailureCategory.TIMEOUT
+            is ConnectException -> return CloudFailureCategory.CONNECT
+            is SocketException -> return CloudFailureCategory.CONNECTION_RESET
+        }
+        cur = cur.cause
+    }
+    return CloudFailureCategory.UNKNOWN
+}
+
+fun rootCauseClassName(e: Throwable): String {
+    var cur = e
+    while (cur.cause != null && cur.cause !== cur) cur = cur.cause!!
+    return cur.javaClass.simpleName
+}
+
 /** Transport failure classified for G-09 outcome mapping. */
 class CloudTransportException(
     val kind: AmbiguousOutcomeKind,
     cause: Throwable? = null,
+    val diagnostic: CloudDiagnostic? = null,
 ) : Exception("transport failure: $kind", cause)
 
 interface CloudTransport {
@@ -79,6 +134,8 @@ class HttpUrlConnectionTransport : CloudTransport {
         require(request.url.startsWith("https://")) {
             "Cloud transport is HTTPS only"
         }
+        val startedNs = System.nanoTime()
+        var phase = "connect"
         val connection = URL(request.url).openConnection() as HttpURLConnection
         if (requestId != null) activeConnections[requestId] = connection
         try {
@@ -90,7 +147,9 @@ class HttpUrlConnectionTransport : CloudTransport {
             for ((name, value) in request.headers) {
                 connection.setRequestProperty(name, value)
             }
+            phase = "write"
             connection.outputStream.use { it.write(request.body) }
+            phase = "read"
             val status = connection.responseCode
             val stream = if (status in 200..299) {
                 connection.inputStream
@@ -100,11 +159,22 @@ class HttpUrlConnectionTransport : CloudTransport {
             val body = stream?.use { readBounded(it) } ?: ByteArray(0)
             return CloudHttpResponse(status, body)
         } catch (e: SocketTimeoutException) {
-            throw CloudTransportException(AmbiguousOutcomeKind.TIMEOUT, e)
+            throw CloudTransportException(
+                AmbiguousOutcomeKind.TIMEOUT, e,
+                CloudDiagnostic(
+                    CloudFailureCategory.TIMEOUT, phase,
+                    rootCauseClassName(e),
+                    (System.nanoTime() - startedNs) / 1_000_000,
+                ),
+            )
         } catch (e: IOException) {
             throw CloudTransportException(
-                AmbiguousOutcomeKind.CONNECTION_RESET,
-                e,
+                AmbiguousOutcomeKind.CONNECTION_RESET, e,
+                CloudDiagnostic(
+                    classifyTransportFailure(e), phase,
+                    rootCauseClassName(e),
+                    (System.nanoTime() - startedNs) / 1_000_000,
+                ),
             )
         } finally {
             if (requestId != null) activeConnections.remove(requestId)
