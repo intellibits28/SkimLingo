@@ -1,7 +1,12 @@
 package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
+import ai.voxnexus.mt.demo.cloud.CloudFeedbackController
+import ai.voxnexus.mt.demo.cloud.CloudRequestDatabase
+import ai.voxnexus.mt.demo.cloud.CloudRequestStore
 import ai.voxnexus.mt.demo.cloud.CloudSettingsController
+import ai.voxnexus.mt.demo.cloud.CredentialStore
+import ai.voxnexus.mt.demo.cloud.SharedPreferencesConsentStore
 import ai.voxnexus.mt.demo.cloud.CloudSetupState
 import ai.voxnexus.mt.demo.cloud.CredentialOperationResult
 import ai.voxnexus.mt.demo.ui.components.VoxPageHeader
@@ -9,6 +14,7 @@ import ai.voxnexus.mt.demo.ui.components.VoxPrimaryButton
 import ai.voxnexus.mt.demo.ui.components.VoxSecondaryButton
 import ai.voxnexus.mt.demo.ui.theme.LocalVox
 import ai.voxnexus.mt.demo.ui.theme.VoxDimens
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +27,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,9 +42,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 /**
- * WP-08 Cloud Settings (F3/F8): provider/model/endpoint + masked
- * API-key replace/delete via WP-02 stores. No consent, no Test
- * Connection, no network call (WP-09 owns those).
+ * Cloud Settings: provider/model/endpoint + masked API-key
+ * replace/delete via WP-02 stores, plus WP-09 consent, H3a
+ * fail-closed Test Connection state, usage, and recovery. No
+ * dispatch and no network call.
  */
 @Composable
 fun CloudSettingsScreen(
@@ -42,7 +53,16 @@ fun CloudSettingsScreen(
     onBack: () -> Unit,
 ) {
     val c = LocalVox.current
+    val context = LocalContext.current
+    val credentialStore = remember(context) { CredentialStore(context) }
+    val consentStore = remember(context) {
+        SharedPreferencesConsentStore(context)
+    }
     val existing = remember { controller.currentConfig() }
+    var savedConfig by remember { mutableStateOf(existing) }
+    var credentialMarker by remember {
+        mutableStateOf(credentialStore.status().marker)
+    }
     var providerId by remember {
         mutableStateOf(existing?.providerId?.value ?: "")
     }
@@ -118,6 +138,7 @@ fun CloudSettingsScreen(
                     controller.saveSettings(providerId, modelId, endpoint)
                         .isSuccess
                 ) {
+                    savedConfig = controller.currentConfig()
                     setupState = controller.setupState()
                     savedText
                 } else {
@@ -148,6 +169,7 @@ fun CloudSettingsScreen(
             onClick = {
                 val result = controller.replaceKey(apiKey.toCharArray())
                 apiKey = ""
+                credentialMarker = credentialStore.status().marker
                 hasKey = controller.hasKey()
                 setupState = controller.setupState()
                 message = if (result == CredentialOperationResult.SUCCESS) {
@@ -164,6 +186,7 @@ fun CloudSettingsScreen(
                 enabled = true,
                 onClick = {
                     val result = controller.deleteKey()
+                    credentialMarker = credentialStore.status().marker
                     hasKey = controller.hasKey()
                     setupState = controller.setupState()
                     message =
@@ -176,5 +199,60 @@ fun CloudSettingsScreen(
             )
         }
         message?.let { Text(it, color = c.ink) }
+        var testMessage by remember { mutableStateOf<String?>(null) }
+        val testNotEnabledText =
+            stringResource(R.string.cloud_test_not_enabled)
+        VoxSecondaryButton(
+            text = stringResource(R.string.cloud_test_connection),
+            tag = "vnmt.cloudTestConnection",
+            onClick = {
+                // H3a: fail closed until P-10; no network attempt.
+                testMessage = testNotEnabledText
+            },
+        )
+        testMessage?.let { Text(it, color = c.muted) }
+        CloudConsentSection(
+            consentStore = consentStore,
+            config = savedConfig,
+            credentialMarker = credentialMarker,
+        )
+        var feedback by remember {
+            mutableStateOf<CloudFeedbackController?>(null)
+        }
+        LaunchedEffect(Unit) {
+            feedback = withContext(Dispatchers.IO) {
+                val database = CloudRequestDatabaseHolder.get(context)
+                val dao = database.cloudRequestDao()
+                val store = CloudRequestStore(database)
+                // Snapshot loaded off the main thread; Room queries
+                // must never run during composition. Discard is
+                // likewise invoked on IO by the recovery section.
+                val snapshot = dao.terminalNewestFirst() +
+                    dao.nonTerminal()
+                CloudFeedbackController(
+                    initialRecords = snapshot,
+                    abandon = { id -> store.abandon(id) },
+                )
+            }
+        }
+        feedback?.let { CloudUsageRecoverySection(it) }
     }
+}
+
+/**
+ * Process-wide Room instance for the Cloud request database.
+ * Re-entering Cloud Settings reuses it instead of leaking a new
+ * unclosed instance each time. The application context is used so
+ * no Activity is retained.
+ */
+private object CloudRequestDatabaseHolder {
+    @Volatile
+    private var instance: CloudRequestDatabase? = null
+
+    fun get(context: Context): CloudRequestDatabase =
+        instance ?: synchronized(this) {
+            instance ?: CloudRequestDatabase.create(
+                context.applicationContext,
+            ).also { instance = it }
+        }
 }
