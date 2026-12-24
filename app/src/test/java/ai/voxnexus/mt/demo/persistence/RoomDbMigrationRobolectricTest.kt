@@ -76,7 +76,7 @@ class RoomDbMigrationRobolectricTest {
             dbFile.absolutePath,
         )
             .allowMainThreadQueries()
-            .addMigrations(SkimLingoDatabase.MIGRATION_1_2)
+            .addMigrations(SkimLingoDatabase.MIGRATION_1_2, SkimLingoDatabase.MIGRATION_2_3)
             .build()
         try {
             val store = RoomEpubPersistenceStore(db)
@@ -133,6 +133,106 @@ class RoomDbMigrationRobolectricTest {
             store.deleteGlossaryEntry("custom-id")
             assertTrue(store.loadGlossaryEntries("en", "my").isEmpty())
             assertEquals(1, store.loadGlossaryEntries("en", "zh").size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun roomMigration2To3PreservesLegacyGlossaryAndAddsBookGlossary() = runTest {
+        val dbFile = tempFolder.newFile("skimlingo_v2_migrate.db")
+        val sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        try {
+            // v2 schema: v1 tables plus glossary_entries (MIGRATION_1_2).
+            sqlite.execSQL(
+                "CREATE TABLE IF NOT EXISTS `book_jobs` (`jobId` TEXT NOT NULL, `bookSha256` TEXT NOT NULL, " +
+                    "`displayName` TEXT NOT NULL, `bookTitle` TEXT, `sourceLang` TEXT NOT NULL, " +
+                    "`targetLang` TEXT NOT NULL, `outputMode` TEXT NOT NULL, `selectedChaptersSerialized` TEXT NOT NULL, " +
+                    "`totalBlocks` INTEGER NOT NULL, `completedBlocks` INTEGER NOT NULL, `failedBlocks` INTEGER NOT NULL, " +
+                    "`flaggedBlocks` INTEGER NOT NULL, `status` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, " +
+                    "`updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`jobId`))",
+            )
+            sqlite.execSQL(
+                "CREATE TABLE IF NOT EXISTS `segment_states` (`segmentId` TEXT NOT NULL, `jobId` TEXT NOT NULL, " +
+                    "`blockId` TEXT NOT NULL, `spineIndex` INTEGER NOT NULL, `blockOrder` INTEGER NOT NULL, " +
+                    "`chapterPath` TEXT NOT NULL, `blockSourceHash` TEXT NOT NULL, `sourceHash` TEXT NOT NULL, " +
+                    "`sourceText` TEXT NOT NULL, `translation` TEXT, `status` TEXT NOT NULL, `attempts` INTEGER NOT NULL, " +
+                    "`qaFlags` TEXT, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`segmentId`))",
+            )
+            sqlite.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_segment_states_jobId_blockOrder` " +
+                    "ON `segment_states` (`jobId`, `blockOrder`)",
+            )
+            sqlite.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_segment_states_jobId_status` " +
+                    "ON `segment_states` (`jobId`, `status`)",
+            )
+            sqlite.execSQL(
+                "CREATE TABLE IF NOT EXISTS `translation_cache` (`sourceHash` TEXT NOT NULL, `sourceLang` TEXT NOT NULL, " +
+                    "`targetLang` TEXT NOT NULL, `translation` TEXT NOT NULL, `updatedAtMs` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`sourceHash`, `sourceLang`, `targetLang`))",
+            )
+            sqlite.execSQL(
+                "CREATE TABLE IF NOT EXISTS `glossary_entries` (`id` TEXT NOT NULL, `sourceLang` TEXT NOT NULL, " +
+                    "`targetLang` TEXT NOT NULL, `sourceTerm` TEXT NOT NULL, `normalizedSourceTerm` TEXT NOT NULL, " +
+                    "`targetTerm` TEXT NOT NULL, `caseSensitive` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`id`))",
+            )
+            sqlite.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_glossary_entries_sourceLang_targetLang` " +
+                    "ON `glossary_entries` (`sourceLang`, `targetLang`)",
+            )
+            sqlite.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS " +
+                    "`index_glossary_entries_sourceLang_targetLang_normalizedSourceTerm` " +
+                    "ON `glossary_entries` (`sourceLang`, `targetLang`, `normalizedSourceTerm`)",
+            )
+            sqlite.execSQL(
+                "INSERT INTO `glossary_entries` VALUES ('legacy-1', 'en', 'my', 'Geneva', 'geneva', " +
+                    "'legacy-target', 0, 300)",
+            )
+            sqlite.version = 2
+        } finally {
+            sqlite.close()
+        }
+
+        val db = Room.databaseBuilder(
+            RuntimeEnvironment.getApplication(),
+            SkimLingoDatabase::class.java,
+            dbFile.absolutePath,
+        )
+            .allowMainThreadQueries()
+            .addMigrations(SkimLingoDatabase.MIGRATION_1_2, SkimLingoDatabase.MIGRATION_2_3)
+            .build()
+        try {
+            val store = RoomEpubPersistenceStore(db)
+            // Legacy global glossary preserved, never auto-assigned.
+            val legacy = store.loadGlossaryEntries("en", "my")
+            assertEquals(1, legacy.size)
+            assertEquals("legacy-target", legacy.single().targetTerm)
+            assertTrue(store.loadBookGlossaryEntries("book-a", "en", "my").isEmpty())
+
+            fun bookEntry(book: String, target: String) = BookGlossaryEntry(
+                bookSha256 = book,
+                id = "same-id",
+                sourceTerm = "Geneva",
+                targetTerm = target,
+                sourceLang = "en",
+                targetLang = "my",
+                updatedAtMs = 400L,
+            )
+            store.upsertBookGlossaryEntry(bookEntry("book-a", "target-a"))
+            store.upsertBookGlossaryEntry(bookEntry("book-b", "target-b"))
+            assertEquals(
+                "target-a",
+                store.loadBookGlossaryEntries("book-a", "en", "my").single().targetTerm,
+            )
+            assertEquals(
+                "target-b",
+                store.loadBookGlossaryEntries("book-b", "en", "my").single().targetTerm,
+            )
+            // Book entries never write into the legacy table.
+            assertEquals(1, store.loadGlossaryEntries("en", "my").size)
         } finally {
             db.close()
         }

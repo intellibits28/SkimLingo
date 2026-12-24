@@ -227,3 +227,64 @@ data class GlossaryEntryEntity(
         }
     }
 }
+
+/**
+ * WP-06A book-scoped glossary (I6): separate from the legacy global
+ * [GlossaryEntryEntity], which is preserved untouched and never
+ * auto-assigned to a book. Composite primary key because the same
+ * deterministic entry id may exist for different books.
+ */
+@Entity(
+    tableName = "book_glossary_entries",
+    primaryKeys = ["bookSha256", "id"],
+    indices = [
+        Index(
+            name = "index_book_glossary_entries_bookSha256_sourceLang_targetLang",
+            value = ["bookSha256", "sourceLang", "targetLang"],
+        ),
+        Index(
+            name = "index_book_glossary_entries_bookSha256_sourceLang_targetLang_normalizedSourceTerm",
+            value = ["bookSha256", "sourceLang", "targetLang", "normalizedSourceTerm"],
+            unique = true,
+        ),
+    ],
+)
+data class BookGlossaryEntryEntity(
+    val bookSha256: String,
+    val id: String,
+    val sourceLang: String,
+    val targetLang: String,
+    val sourceTerm: String,
+    val normalizedSourceTerm: String,
+    val targetTerm: String,
+    val caseSensitive: Boolean,
+    val updatedAtMs: Long,
+) {
+    fun toEntry(): BookGlossaryEntry = BookGlossaryEntry(
+        bookSha256 = bookSha256,
+        id = id,
+        sourceTerm = sourceTerm,
+        targetTerm = targetTerm,
+        sourceLang = sourceLang,
+        targetLang = targetLang,
+        caseSensitive = caseSensitive,
+        updatedAtMs = updatedAtMs,
+    )
+
+    companion object {
+        fun fromEntry(entry: BookGlossaryEntry): BookGlossaryEntryEntity {
+            val cleanSourceTerm = entry.sourceTerm.trim()
+            return BookGlossaryEntryEntity(
+                bookSha256 = entry.bookSha256.trim(),
+                id = entry.id,
+                sourceLang = entry.sourceLang.trim(),
+                targetLang = entry.targetLang.trim(),
+                sourceTerm = cleanSourceTerm,
+                normalizedSourceTerm = GlossaryKeys.normalizeTerm(cleanSourceTerm, caseSensitive = false),
+                targetTerm = entry.targetTerm.trim(),
+                caseSensitive = entry.caseSensitive,
+                updatedAtMs = entry.updatedAtMs,
+            )
+        }
+    }
+}

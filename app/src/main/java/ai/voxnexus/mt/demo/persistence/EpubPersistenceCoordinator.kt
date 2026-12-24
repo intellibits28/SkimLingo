@@ -36,6 +36,13 @@ class EpubPersistenceCoordinator(
     private val store: EpubPersistenceStore,
     private val chunkingVersion: Int = TranslationCacheKeys.CHUNKING_VERSION,
     private val processingVersion: Int = TranslationCacheKeys.PROCESSING_VERSION,
+    /**
+     * WP-06A (I8): Cloud jobs construct this with false so they
+     * neither read nor write the provider-blind translation_cache;
+     * resume is job-scoped segment state only. Local default true
+     * preserves existing behavior exactly.
+     */
+    private val cacheEnabled: Boolean = true,
 ) {
     fun expectedCacheSourceHash(
         block: ContentBlock,
@@ -63,6 +70,20 @@ class EpubPersistenceCoordinator(
         store.deleteGlossaryEntry(id)
     }
 
+    suspend fun loadBookGlossaryEntries(
+        bookSha256: String,
+        pair: LanguagePair,
+    ): List<BookGlossaryEntry> =
+        store.loadBookGlossaryEntries(bookSha256, pair.source, pair.target)
+
+    suspend fun upsertBookGlossaryEntry(entry: BookGlossaryEntry) {
+        store.upsertBookGlossaryEntry(entry)
+    }
+
+    suspend fun deleteBookGlossaryEntry(bookSha256: String, id: String) {
+        store.deleteBookGlossaryEntry(bookSha256, id)
+    }
+
     suspend fun rehydrateBook(
         book: LoadedEpubBook,
         pair: LanguagePair,
@@ -70,6 +91,7 @@ class EpubPersistenceCoordinator(
         selectedChapterPaths: Set<String>?,
         nowMs: Long,
         glossaryEntries: List<GlossaryEntry> = emptyList(),
+        jobIdOverride: String? = null,
     ): RehydratedBookState = rehydrateLoadedBook(
         book = LoadedBook.fromEpub(book),
         pair = pair,
@@ -77,6 +99,7 @@ class EpubPersistenceCoordinator(
         selectedChapterPaths = selectedChapterPaths,
         nowMs = nowMs,
         glossaryEntries = glossaryEntries,
+        jobIdOverride = jobIdOverride,
     )
 
     suspend fun rehydrateLoadedBook(
@@ -86,8 +109,11 @@ class EpubPersistenceCoordinator(
         selectedChapterPaths: Set<String>?,
         nowMs: Long,
         glossaryEntries: List<GlossaryEntry> = emptyList(),
+        jobIdOverride: String? = null,
     ): RehydratedBookState {
-        val jobId = TranslationCacheKeys.jobId(
+        // WP-06A: Cloud jobs pass TranslationCacheKeys.cloudJobId(...)
+        // so they never share the Local job or its segment states.
+        val jobId = jobIdOverride ?: TranslationCacheKeys.jobId(
             bookSha256 = book.workspace.sourceSha256,
             sourceLang = pair.source,
             targetLang = pair.target,
@@ -210,7 +236,7 @@ class EpubPersistenceCoordinator(
         }
 
         var cacheHitCount = 0
-        if (cacheLookupBlocks.isNotEmpty()) {
+        if (cacheEnabled && cacheLookupBlocks.isNotEmpty()) {
             val hashes = cacheLookupBlocks.map { it.second.sourceHash }.distinct()
             val cachedByHash = store.getCachedTranslations(hashes, pair.source, pair.target)
             for ((block, segment) in cacheLookupBlocks) {
@@ -369,7 +395,7 @@ class EpubPersistenceCoordinator(
         store.upsertSegment(segment)
 
         val translatedText = record.translatedText
-        if (nextStatus == SegmentStatus.DONE && translatedText != null) {
+        if (cacheEnabled && nextStatus == SegmentStatus.DONE && translatedText != null) {
             store.putCachedTranslation(
                 TranslationCacheEntry(
                     sourceHash = cacheHash,
@@ -433,7 +459,7 @@ class EpubPersistenceCoordinator(
             updatedAtMs = nowMs,
         )
         store.upsertSegment(updated)
-        store.putCachedTranslation(
+        if (cacheEnabled) store.putCachedTranslation(
             TranslationCacheEntry(
                 sourceHash = cacheHash,
                 sourceLang = pair.source,
@@ -511,7 +537,7 @@ class EpubPersistenceCoordinator(
             updatedAtMs = nowMs,
         )
         store.upsertSegment(updated)
-        store.putCachedTranslation(
+        if (cacheEnabled) store.putCachedTranslation(
             TranslationCacheEntry(
                 sourceHash = cacheHash,
                 sourceLang = pair.source,
@@ -572,8 +598,10 @@ class EpubPersistenceCoordinator(
         if (updatedSegments.isNotEmpty()) {
             store.upsertSegments(updatedSegments)
         }
-        for (entry in cacheEntries) {
-            store.putCachedTranslation(entry)
+        if (cacheEnabled) {
+            for (entry in cacheEntries) {
+                store.putCachedTranslation(entry)
+            }
         }
         return updatedSegments
     }
