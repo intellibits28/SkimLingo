@@ -300,6 +300,7 @@
     <string name="cloud_pause_partial" tools:ignore="MissingTranslation">Cloud translation paused: the provider returned a partial result. Retry sends a new request and may charge again; discard abandons it.</string>
     <string name="cloud_pause_consent" tools:ignore="MissingTranslation">Cloud translation paused: consent no longer matches the saved provider, model, endpoint, or API key. Review Cloud Settings, then retry.</string>
     <string name="cloud_pause_not_dispatched" tools:ignore="MissingTranslation">Cloud translation paused before dispatch. Nothing was sent. Retry when ready, or discard.</string>
+    <string name="cloud_pause_baseline_missing" tools:ignore="MissingTranslation">Cloud translation paused: the bundled Myanmar baseline is missing. Nothing was sent. Reinstall the app, then retry.</string>
     <string name="cloud_pause_retry" tools:ignore="MissingTranslation">Retry (may charge again)</string>
     <string name="cloud_pause_discard" tools:ignore="MissingTranslation">Discard paused request</string>
     <string name="cloud_consent_title" tools:ignore="MissingTranslation">Cloud consent</string>

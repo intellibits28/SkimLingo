@@ -37,7 +37,7 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
 
     private fun baseline(): BaselineAsset? = runCatching {
         val text = appContext.assets
-            .open("cloud/baseline-my-v1.txt")
+            .open(BASELINE_ASSET_PATH)
             .bufferedReader(Charsets.UTF_8)
             .use { it.readText() }
         BaselineSkillAssets.parseBaseline(text)
@@ -56,19 +56,21 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
     override fun isCloudMode(): Boolean =
         modeStore.load() == AppMode.CLOUD
 
-    override fun jobStartDigest(
+    override fun jobStart(
         pair: LanguagePair,
         glossary: List<BookGlossaryEntry>,
-    ): String? {
-        val config = currentConfig() ?: return null
+    ): CloudJobStart {
+        val config = currentConfig()
+            ?: return CloudJobStart.Paused(CloudPauseReason.CONSENT_INVALID)
         if (!consentStore.isConsented(config, credentialStore.marker())) {
-            return null
+            return CloudJobStart.Paused(CloudPauseReason.CONSENT_INVALID)
         }
-        val baseline = baseline() ?: return null
+        val baseline = baseline()
+            ?: return CloudJobStart.Paused(CloudPauseReason.BASELINE_MISSING)
         // Engine identity depends on prompt composition (incl.
         // glossary), not payload; a fixed probe payload derives
         // the same digest every segment of this job will carry.
-        return composer.compose(
+        return CloudJobStart.Ready(composer.compose(
             config = config,
             baseline = baseline,
             skill = null,
@@ -84,7 +86,7 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
             sourceLanguage = pair.source,
             targetLanguage = pair.target,
             sourcePayload = "job-identity",
-        ).engineIdentity.identityHash
+        ).engineIdentity.identityHash)
     }
 
     override fun provider(
@@ -149,5 +151,10 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
         } finally {
             secret.fill('\u0000')
         }
+    }
+
+    companion object {
+        const val BASELINE_ASSET_PATH =
+            "cloud/baseline/baseline-my-v1.txt"
     }
 }

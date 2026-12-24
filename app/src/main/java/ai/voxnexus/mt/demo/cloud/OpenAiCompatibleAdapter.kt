@@ -92,23 +92,25 @@ class OpenAiCompatibleAdapter(
                     JSONObject().put("role", "user").put("content", "ping"),
                 ),
             )
-            .put("max_tokens", 1)
+            .put("max_tokens", 16)
             .put("stream", false)
         val response = try {
             transport.post(request(endpoint, apiKey, payload))
         } catch (e: CloudTransportException) {
             return TestConnectionOutcome.Ambiguous(e.kind)
         }
+        // Reachability only: any HTTP 2xx means the provider
+        // accepted the test request. It is not proof that a
+        // translation would succeed.
+        if (response.statusCode in 200..299) {
+            return TestConnectionOutcome.Reachable
+        }
         return when (val outcome = mapResponse(response)) {
-            is AdapterOutcome.Success -> TestConnectionOutcome.Reachable
             is AdapterOutcome.Rejected ->
                 TestConnectionOutcome.Rejected(outcome.rejection)
-            is AdapterOutcome.Partial ->
-                TestConnectionOutcome.Ambiguous(
-                    AmbiguousOutcomeKind.INTERRUPTED_RESPONSE,
-                )
-            is AdapterOutcome.Ambiguous ->
-                TestConnectionOutcome.Ambiguous(outcome.kind)
+            else -> TestConnectionOutcome.Ambiguous(
+                AmbiguousOutcomeKind.RESPONSE_LOST,
+            )
         }
     }
 
@@ -182,7 +184,11 @@ class OpenAiCompatibleAdapter(
             return null
         }
         val error = json.optJSONObject("error") ?: return null
+        // OpenAI: string code/type. Gemini: numeric code plus
+        // string status (e.g. 400 / INVALID_ARGUMENT).
         val code = (error.opt("code") as? String)
+            ?: (error.opt("code") as? Number)?.toString()
+            ?: (error.opt("status") as? String)
             ?: (error.opt("type") as? String)
             ?: return null
         // Allowlist: provider text is never stored verbatim.

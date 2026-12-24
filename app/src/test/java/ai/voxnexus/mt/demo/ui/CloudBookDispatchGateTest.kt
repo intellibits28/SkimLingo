@@ -1,6 +1,7 @@
 package ai.voxnexus.mt.demo.ui
 
 import ai.voxnexus.mt.demo.cloud.CloudBookSession
+import ai.voxnexus.mt.demo.cloud.CloudJobStart
 import ai.voxnexus.mt.demo.cloud.CloudPause
 import ai.voxnexus.mt.demo.cloud.CloudPauseReason
 import ai.voxnexus.mt.demo.document.LanguagePair as DocumentLanguagePair
@@ -30,10 +31,11 @@ class CloudBookDispatchGateTest {
 
         override fun isCloudMode(): Boolean = cloudMode
 
-        override fun jobStartDigest(
+        override fun jobStart(
             pair: DocumentLanguagePair,
             glossary: List<GlossaryEntry>,
-        ): String? = digest
+        ): CloudJobStart = digest?.let { CloudJobStart.Ready(it) }
+            ?: CloudJobStart.Paused(CloudPauseReason.CONSENT_INVALID)
 
         override fun provider(
             bookSha256: String,

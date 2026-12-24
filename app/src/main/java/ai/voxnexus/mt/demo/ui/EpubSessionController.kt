@@ -3,6 +3,7 @@ package ai.voxnexus.mt.demo.ui
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.book.BookExtractionResult
 import ai.voxnexus.mt.demo.cloud.CloudBookSession
+import ai.voxnexus.mt.demo.cloud.CloudJobStart
 import ai.voxnexus.mt.demo.cloud.CloudPause
 import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.book.BookIntakeResult
@@ -683,6 +684,7 @@ class EpubSessionController(
                 // cloudJobId identity, cache-disabled persistence,
                 // and the job-start consent gate (I2/I6/I8). Local
                 // run is byte-identical to before.
+                var cloudPauseReason: String? = null
                 val cloudDigest = if (cloudRun) {
                     val bookEntries = withContext(ioDispatcher) {
                         cloudPersistence.loadBookGlossaryEntries(
@@ -690,8 +692,17 @@ class EpubSessionController(
                             docPair,
                         )
                     }.map { it.toGlossaryEntry() }
-                    cloudSession?.jobStartDigest(docPair, bookEntries)
-                        ?.let { it to bookEntries }
+                    when (val start = cloudSession?.jobStart(docPair, bookEntries)) {
+                        is CloudJobStart.Ready -> start.digest to bookEntries
+                        is CloudJobStart.Paused -> {
+                            cloudPauseReason = start.reason.name
+                            null
+                        }
+                        null -> {
+                            cloudPauseReason = "CONSENT_INVALID"
+                            null
+                        }
+                    }
                 } else {
                     null
                 }
@@ -701,7 +712,7 @@ class EpubSessionController(
                             current.copy(
                                 phase = EpubPhase.READY,
                                 cloudPause = CloudPauseUi(
-                                    reason = "CONSENT_INVALID",
+                                    reason = cloudPauseReason ?: "CONSENT_INVALID",
                                     requestId = null,
                                 ),
                             ),

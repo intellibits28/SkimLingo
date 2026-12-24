@@ -14,9 +14,15 @@ import java.util.ArrayDeque
 /** Why a Cloud book job paused fail-closed (I2/I5). */
 enum class CloudPauseReason {
     CONSENT_INVALID,
+    BASELINE_MISSING,
     OUTCOME_UNKNOWN,
     PARTIAL,
     NOT_DISPATCHED,
+}
+
+sealed interface CloudJobStart {
+    data class Ready(val digest: String) : CloudJobStart
+    data class Paused(val reason: CloudPauseReason) : CloudJobStart
 }
 
 data class CloudPause(
@@ -32,11 +38,11 @@ interface CloudBookSession {
     fun isCloudMode(): Boolean
 
     /**
-     * Job-start consent gate (I2): returns the engine identity
-     * digest for cloudJobId composition, or null when config is
-     * missing or consent does not match live config + marker.
+     * Job-start gate (I2): engine identity digest for cloudJobId
+     * composition, or the exact pause reason. A missing baseline
+     * asset is BASELINE_MISSING, never CONSENT_INVALID.
      */
-    fun jobStartDigest(pair: LanguagePair, glossary: List<BookGlossaryEntry>): String?
+    fun jobStart(pair: LanguagePair, glossary: List<BookGlossaryEntry>): CloudJobStart
 
     fun provider(
         bookSha256: String,

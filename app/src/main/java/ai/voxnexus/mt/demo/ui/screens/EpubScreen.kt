@@ -187,6 +187,8 @@ fun EpubScreen(
                                 "PARTIAL" -> R.string.cloud_pause_partial
                                 "CONSENT_INVALID" ->
                                     R.string.cloud_pause_consent
+                                "BASELINE_MISSING" ->
+                                    R.string.cloud_pause_baseline_missing
                                 else -> R.string.cloud_pause_not_dispatched
                             },
                         ),
