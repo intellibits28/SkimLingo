@@ -17,7 +17,6 @@ import ai.voxnexus.mt.demo.ui.LanguagePair
 import ai.voxnexus.mt.demo.ui.Languages
 import ai.voxnexus.mt.demo.ui.Links
 import ai.voxnexus.mt.demo.ui.Messages
-import ai.voxnexus.mt.demo.ui.components.CloudNotYetAvailable
 import ai.voxnexus.mt.demo.ui.components.ModeSwitcher
 import ai.voxnexus.mt.demo.ui.components.VoxCard
 import ai.voxnexus.mt.demo.ui.components.VoxCompactButton
@@ -124,10 +123,6 @@ fun EpubScreen(
         )
         Spacer(Modifier.height(8.dp))
         ModeSwitcher(mode, onModeChange, onOpenCloudSettings)
-        if (mode == AppMode.CLOUD) {
-            Spacer(Modifier.height(8.dp))
-            CloudNotYetAvailable(Modifier.fillMaxWidth())
-        }
         Spacer(Modifier.height(8.dp))
 
         EpubLanguageCard(
