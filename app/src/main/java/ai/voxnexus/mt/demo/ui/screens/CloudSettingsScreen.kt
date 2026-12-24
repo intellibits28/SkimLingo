@@ -1,7 +1,12 @@
 package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
+import ai.voxnexus.mt.demo.cloud.CloudFeedbackController
+import ai.voxnexus.mt.demo.cloud.CloudRequestDatabase
+import ai.voxnexus.mt.demo.cloud.CloudRequestStore
 import ai.voxnexus.mt.demo.cloud.CloudSettingsController
+import ai.voxnexus.mt.demo.cloud.CredentialStore
+import ai.voxnexus.mt.demo.cloud.SharedPreferencesConsentStore
 import ai.voxnexus.mt.demo.cloud.CloudSetupState
 import ai.voxnexus.mt.demo.cloud.CredentialOperationResult
 import ai.voxnexus.mt.demo.ui.components.VoxPageHeader
@@ -21,6 +26,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -176,5 +185,44 @@ fun CloudSettingsScreen(
             )
         }
         message?.let { Text(it, color = c.ink) }
+        val context = LocalContext.current
+        var testMessage by remember { mutableStateOf<String?>(null) }
+        val testNotEnabledText =
+            stringResource(R.string.cloud_test_not_enabled)
+        VoxSecondaryButton(
+            text = stringResource(R.string.cloud_test_connection),
+            tag = "vnmt.cloudTestConnection",
+            onClick = {
+                // H3a: fail closed until P-10; no network attempt.
+                testMessage = testNotEnabledText
+            },
+        )
+        testMessage?.let { Text(it, color = c.muted) }
+        CloudConsentSection(
+            consentStore = remember {
+                SharedPreferencesConsentStore(context)
+            },
+            config = controller.currentConfig(),
+            credentialMarker = remember {
+                CredentialStore(context).status().marker
+            },
+        )
+        var feedback by remember {
+            mutableStateOf<CloudFeedbackController?>(null)
+        }
+        LaunchedEffect(Unit) {
+            feedback = withContext(Dispatchers.IO) {
+                val database = CloudRequestDatabase.create(context)
+                val dao = database.cloudRequestDao()
+                val store = CloudRequestStore(database)
+                CloudFeedbackController(
+                    records = {
+                        dao.terminalNewestFirst() + dao.nonTerminal()
+                    },
+                    abandon = { id -> store.abandon(id) },
+                )
+            }
+        }
+        feedback?.let { CloudUsageRecoverySection(it) }
     }
 }

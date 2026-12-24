@@ -290,4 +290,21 @@
     <string name="cloud_key_deleted" tools:ignore="MissingTranslation">API key deleted.</string>
     <string name="cloud_key_failed" tools:ignore="MissingTranslation">The API key could not be updated.</string>
 
+    <string name="cloud_test_connection" tools:ignore="MissingTranslation">Test connection</string>
+    <string name="cloud_test_not_enabled" tools:ignore="MissingTranslation">Connection testing is not enabled yet.</string>
+    <string name="cloud_consent_title" tools:ignore="MissingTranslation">Cloud consent</string>
+    <string name="cloud_consent_disclosure" tools:ignore="MissingTranslation">Text is sent to the chosen provider. Provider charges may apply to your own account. There is no SkimLingo server, and your key stays on this device.</string>
+    <string name="cloud_consent_needs_setup" tools:ignore="MissingTranslation">Finish Cloud setup before giving consent.</string>
+    <string name="cloud_consent_granted" tools:ignore="MissingTranslation">Consent given for this provider, model, and endpoint.</string>
+    <string name="cloud_consent_grant" tools:ignore="MissingTranslation">I understand, allow Cloud</string>
+    <string name="cloud_consent_revoke" tools:ignore="MissingTranslation">Revoke consent</string>
+    <string name="cloud_usage_title" tools:ignore="MissingTranslation">Cloud usage</string>
+    <string name="cloud_usage_none" tools:ignore="MissingTranslation">No provider-reported usage yet.</string>
+    <string name="cloud_usage_tokens" tools:ignore="MissingTranslation">Reported tokens: %1$d in, %2$d out.</string>
+    <string name="cloud_usage_not_reported" tools:ignore="MissingTranslation">%1$d completed request(s) did not report usage.</string>
+    <string name="cloud_recovery_title" tools:ignore="MissingTranslation">Unknown outcomes</string>
+    <string name="cloud_recovery_warning" tools:ignore="MissingTranslation">These requests may or may not have been charged by your provider. Nothing retries automatically.</string>
+    <string name="cloud_recovery_item" tools:ignore="MissingTranslation">%1$s / %2$s</string>
+    <string name="cloud_recovery_discard" tools:ignore="MissingTranslation">Discard</string>
+
 </resources>
