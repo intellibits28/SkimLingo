@@ -77,7 +77,7 @@ LICENSE_TEXTS = {
 APP_FILES = [
     r"AndroidManifest\.xml", r"classes\d*\.dex", r"resources\.arsc", r"res/.*\.(xml|png|webp)",
     r"lib/arm64-v8a/libvoxnexus_mt_jni\.so", r"assets/licenses/.*",
-    r"assets/dexopt/.*",
+    r"assets/dexopt/.*", r"assets/cloud/.*",
     r"META-INF/.*", r"kotlin/.*\.kotlin_builtins", r"DebugProbesKt\.bin", r"[^/]+\.properties",
     r"kotlin-tooling-metadata\.json",
 ]
