@@ -285,8 +285,8 @@ class OpenAiCompatibleAdapterTest {
         val partial = FakeTransport(
             response = CloudHttpResponse(
                 200,
-                "{\"choices\":[{\"finish_reason\":\"length\"," +
-                    "\"message\":{\"content\":\"\"}}]}"
+                ("{\"choices\":[{\"finish_reason\":\"length\"," +
+                    "\"message\":{\"content\":\"\"}}]}")
                     .toByteArray(Charsets.UTF_8),
             ),
         )
@@ -306,8 +306,8 @@ class OpenAiCompatibleAdapterTest {
         val gemini = FakeTransport(
             response = CloudHttpResponse(
                 400,
-                "{\"error\":{\"code\":400,\"message\":\"bad\"," +
-                    "\"status\":\"INVALID_ARGUMENT\"}}"
+                ("{\"error\":{\"code\":400,\"message\":\"bad\"," +
+                    "\"status\":\"INVALID_ARGUMENT\"}}")
                     .toByteArray(Charsets.UTF_8),
             ),
         )
@@ -324,8 +324,8 @@ class OpenAiCompatibleAdapterTest {
         val auth = FakeTransport(
             response = CloudHttpResponse(
                 403,
-                "{\"error\":{\"code\":403," +
-                    "\"status\":\"PERMISSION_DENIED\"}}"
+                ("{\"error\":{\"code\":403," +
+                    "\"status\":\"PERMISSION_DENIED\"}}")
                     .toByteArray(Charsets.UTF_8),
             ),
         )
