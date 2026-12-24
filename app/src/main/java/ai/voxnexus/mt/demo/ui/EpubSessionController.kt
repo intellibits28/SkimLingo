@@ -1941,15 +1941,11 @@ class EpubSessionController(
     ): DocumentTranslator? {
         val rawProvider = providerFactory?.invoke()
         if (rawProvider != null) {
-            val effectiveProvider = if (glossary.isNotEmpty()) {
-                GlossaryTranslationProvider(
-                    delegate = rawProvider,
-                    entries = glossary,
-                    onGlossaryDropped = onGlossaryDropped,
-                )
-            } else {
-                rawProvider
-            }
+            val effectiveProvider = wrapProviderWithGlossary(
+                provider = rawProvider,
+                glossary = glossary,
+                onGlossaryDropped = onGlossaryDropped,
+            )
             return SequentialDocumentTranslator(effectiveProvider)
         }
         return translatorFactory()
@@ -1981,3 +1977,23 @@ class EpubSessionController(
         )
     }
 }
+
+/**
+ * WP-06A minimal seam (GV-11): glossary wrap/no-wrap routing,
+ * extracted unchanged from resolveTranslator so the routing branch
+ * is directly testable. Behavior is identical to the inline code.
+ */
+internal fun wrapProviderWithGlossary(
+    provider: TranslationProvider,
+    glossary: List<GlossaryEntry>,
+    onGlossaryDropped: (List<String>) -> Unit,
+): TranslationProvider =
+    if (glossary.isNotEmpty()) {
+        GlossaryTranslationProvider(
+            delegate = provider,
+            entries = glossary,
+            onGlossaryDropped = onGlossaryDropped,
+        )
+    } else {
+        provider
+    }

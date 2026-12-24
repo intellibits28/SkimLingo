@@ -84,3 +84,24 @@ interface GlossaryDao {
     @Query("DELETE FROM glossary_entries WHERE id = :id")
     suspend fun deleteById(id: String)
 }
+
+/** WP-06A book-scoped glossary; never touches legacy glossary_entries. */
+@Dao
+interface BookGlossaryDao {
+    @Query(
+        "SELECT * FROM book_glossary_entries WHERE bookSha256 = :bookSha256 " +
+            "AND sourceLang = :sourceLang AND targetLang = :targetLang " +
+            "ORDER BY updatedAtMs DESC, sourceTerm ASC",
+    )
+    suspend fun getByBookAndPair(
+        bookSha256: String,
+        sourceLang: String,
+        targetLang: String,
+    ): List<BookGlossaryEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: BookGlossaryEntryEntity)
+
+    @Query("DELETE FROM book_glossary_entries WHERE bookSha256 = :bookSha256 AND id = :id")
+    suspend fun deleteByBookAndId(bookSha256: String, id: String)
+}

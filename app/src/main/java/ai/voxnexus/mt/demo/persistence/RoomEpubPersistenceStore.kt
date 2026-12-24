@@ -15,6 +15,7 @@ class RoomEpubPersistenceStore(
     private val segmentStateDao = database.segmentStateDao()
     private val translationCacheDao = database.translationCacheDao()
     private val glossaryDao = database.glossaryDao()
+    private val bookGlossaryDao = database.bookGlossaryDao()
 
     override suspend fun loadJob(jobId: String): BookJobRecord? =
         bookJobDao.getById(jobId)?.toRecord()
@@ -108,6 +109,38 @@ class RoomEpubPersistenceStore(
 
     override suspend fun deleteGlossaryEntry(id: String) {
         glossaryDao.deleteById(id)
+    }
+
+    override suspend fun loadBookGlossaryEntries(
+        bookSha256: String,
+        sourceLang: String,
+        targetLang: String,
+    ): List<BookGlossaryEntry> =
+        bookGlossaryDao.getByBookAndPair(
+            bookSha256.trim(),
+            sourceLang.trim(),
+            targetLang.trim(),
+        ).map { it.toEntry() }
+
+    override suspend fun upsertBookGlossaryEntry(entry: BookGlossaryEntry) {
+        val entity = BookGlossaryEntryEntity.fromEntry(entry)
+        database.withTransaction {
+            val existing = bookGlossaryDao.getByBookAndPair(
+                entity.bookSha256,
+                entity.sourceLang,
+                entity.targetLang,
+            ).filter {
+                it.normalizedSourceTerm == entity.normalizedSourceTerm && it.id != entity.id
+            }
+            for (conflict in existing) {
+                bookGlossaryDao.deleteByBookAndId(entity.bookSha256, conflict.id)
+            }
+            bookGlossaryDao.upsert(entity)
+        }
+    }
+
+    override suspend fun deleteBookGlossaryEntry(bookSha256: String, id: String) {
+        bookGlossaryDao.deleteByBookAndId(bookSha256.trim(), id)
     }
 
     private companion object {
