@@ -98,7 +98,55 @@ class CloudDispatchCoordinator(
         return done
     }
 
+    /** WP-06B explicit user discard of a paused request (I5). */
+    fun discard(requestId: String): Boolean =
+        store.abandon(requestId) != null
+
     fun dispatch(request: CloudDispatchRequest): DispatchResult {
+        // WP-06B resume/recovery gate (I5): an existing non-terminal
+        // record for this identity is never silently re-dispatched.
+        val existing = store.nonTerminalByIdentity(request.identity.digest)
+            .firstOrNull()
+        if (existing != null) {
+            val explicitRetry = request.attemptOf != null &&
+                request.attemptOf == existing.requestId
+            when (existing.state) {
+                CloudRequestState.RESPONSE_RECEIVED -> {
+                    val payload = existing.responsePayload
+                    if (payload != null) {
+                        return DispatchResult.Completed(
+                            existing.requestId,
+                            payload,
+                            existing.usageInputTokens,
+                            existing.usageOutputTokens,
+                        )
+                    }
+                    return DispatchResult.Partial(existing.requestId)
+                }
+                CloudRequestState.OUTCOME_UNKNOWN -> {
+                    if (!explicitRetry) {
+                        return DispatchResult.OutcomeUnknown(
+                            existing.requestId,
+                            AmbiguousOutcomeKind.RESPONSE_LOST,
+                        )
+                    }
+                    // Explicit user retry: abandon the unknown record
+                    // (only allowed transition) and dispatch a new
+                    // attempt linked by attemptOf. Duplicate charge
+                    // is possible; UI warns before this point.
+                    store.abandon(existing.requestId)
+                }
+                CloudRequestState.PARTIAL -> {
+                    if (!explicitRetry) {
+                        return DispatchResult.Partial(existing.requestId)
+                    }
+                    store.abandon(existing.requestId)
+                }
+                else -> return DispatchResult.AlreadyInFlight(
+                    existing.requestId,
+                )
+            }
+        }
         val intent = CloudRequestIntent(
             identity = request.identity,
             providerId = request.config.providerId.value,

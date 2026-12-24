@@ -292,6 +292,16 @@
 
     <string name="cloud_test_connection" tools:ignore="MissingTranslation">Test connection</string>
     <string name="cloud_test_not_enabled" tools:ignore="MissingTranslation">Connection testing is not enabled yet.</string>
+    <string name="cloud_test_reachable" tools:ignore="MissingTranslation">Connection OK. The provider accepted the test request; quota or billing may apply to your account.</string>
+    <string name="cloud_test_rejected" tools:ignore="MissingTranslation">The provider rejected the test request. Check the provider, model, endpoint, and API key.</string>
+    <string name="cloud_test_ambiguous" tools:ignore="MissingTranslation">The test result is unclear (network or provider error). No conclusion about your key or model.</string>
+    <string name="cloud_test_not_configured" tools:ignore="MissingTranslation">Save provider, model, and endpoint and add an API key first.</string>
+    <string name="cloud_pause_outcome_unknown" tools:ignore="MissingTranslation">Cloud translation paused: the provider outcome is unknown. The request may already have been charged. Retry sends a new request and may charge again; discard abandons it.</string>
+    <string name="cloud_pause_partial" tools:ignore="MissingTranslation">Cloud translation paused: the provider returned a partial result. Retry sends a new request and may charge again; discard abandons it.</string>
+    <string name="cloud_pause_consent" tools:ignore="MissingTranslation">Cloud translation paused: consent no longer matches the saved provider, model, endpoint, or API key. Review Cloud Settings, then retry.</string>
+    <string name="cloud_pause_not_dispatched" tools:ignore="MissingTranslation">Cloud translation paused before dispatch. Nothing was sent. Retry when ready, or discard.</string>
+    <string name="cloud_pause_retry" tools:ignore="MissingTranslation">Retry (may charge again)</string>
+    <string name="cloud_pause_discard" tools:ignore="MissingTranslation">Discard paused request</string>
     <string name="cloud_consent_title" tools:ignore="MissingTranslation">Cloud consent</string>
     <string name="cloud_consent_disclosure" tools:ignore="MissingTranslation">Text is sent to the chosen provider. Provider charges may apply to your own account. There is no SkimLingo server, and your key stays on this device.</string>
     <string name="cloud_consent_saved_target" tools:ignore="MissingTranslation">Saved consent target: %1$s / %2$s / %3$s</string>

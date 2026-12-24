@@ -180,6 +180,10 @@ class CloudRequestStore(
     fun record(requestId: String): CloudRequestRecord? =
         synchronized(lock) { dao.byId(requestId) }
 
+    /** WP-06B resume lookup by request identity digest. */
+    fun nonTerminalByIdentity(digest: String): List<CloudRequestRecord> =
+        synchronized(lock) { dao.nonTerminalByIdentity(digest) }
+
     /**
      * Atomic compare-and-set transition. Returns the updated record, or
      * null when the record is missing, not in [expected], or the

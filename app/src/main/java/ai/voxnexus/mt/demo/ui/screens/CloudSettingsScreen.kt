@@ -1,7 +1,9 @@
 package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
+import ai.voxnexus.mt.demo.cloud.CloudBookDispatchFactory
 import ai.voxnexus.mt.demo.cloud.CloudFeedbackController
+import ai.voxnexus.mt.demo.cloud.TestConnectionOutcome
 import ai.voxnexus.mt.demo.cloud.CloudRequestDatabase
 import ai.voxnexus.mt.demo.cloud.CloudRequestStore
 import ai.voxnexus.mt.demo.cloud.CloudSettingsController
@@ -28,6 +30,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,9 +47,10 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Cloud Settings: provider/model/endpoint + masked API-key
- * replace/delete via WP-02 stores, plus WP-09 consent, H3a
- * fail-closed Test Connection state, usage, and recovery. No
- * dispatch and no network call.
+ * replace/delete via WP-02 stores, plus WP-09 consent, usage,
+ * recovery, and WP-06B real Test Connection (explicit tap only,
+ * I4; requires the owner/Agy P-10 INTERNET commit to reach the
+ * network). No book dispatch from this screen.
  */
 @Composable
 fun CloudSettingsScreen(
@@ -200,14 +205,40 @@ fun CloudSettingsScreen(
         }
         message?.let { Text(it, color = c.ink) }
         var testMessage by remember { mutableStateOf<String?>(null) }
-        val testNotEnabledText =
-            stringResource(R.string.cloud_test_not_enabled)
+        var testRunning by remember { mutableStateOf(false) }
+        val testScope = rememberCoroutineScope()
+        val testReachableText =
+            stringResource(R.string.cloud_test_reachable)
+        val testRejectedText =
+            stringResource(R.string.cloud_test_rejected)
+        val testAmbiguousText =
+            stringResource(R.string.cloud_test_ambiguous)
+        val testNotConfiguredText =
+            stringResource(R.string.cloud_test_not_configured)
         VoxSecondaryButton(
             text = stringResource(R.string.cloud_test_connection),
             tag = "vnmt.cloudTestConnection",
+            enabled = !testRunning,
             onClick = {
-                // H3a: fail closed until P-10; no network attempt.
-                testMessage = testNotEnabledText
+                // WP-06B (I4): explicit tap only; runs off the main
+                // thread; outcome is success / verified rejection /
+                // ambiguous, with no cost claim.
+                testRunning = true
+                testScope.launch {
+                    val outcome = withContext(Dispatchers.IO) {
+                        CloudBookDispatchFactory(context).testConnection()
+                    }
+                    testMessage = when (outcome) {
+                        is TestConnectionOutcome.Reachable ->
+                            testReachableText
+                        is TestConnectionOutcome.Rejected ->
+                            testRejectedText
+                        is TestConnectionOutcome.Ambiguous ->
+                            testAmbiguousText
+                        null -> testNotConfiguredText
+                    }
+                    testRunning = false
+                }
             },
         )
         testMessage?.let { Text(it, color = c.muted) }

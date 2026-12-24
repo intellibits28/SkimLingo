@@ -1,6 +1,7 @@
 package ai.voxnexus.mt.demo.ui
 
 import ai.voxnexus.mt.demo.book.AndroidBookExporter
+import ai.voxnexus.mt.demo.cloud.CloudBookDispatchFactory
 import ai.voxnexus.mt.demo.book.AndroidBookIntake
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.EpubOutputMode
@@ -60,6 +61,7 @@ class EpubSessionRuntime(
         persistenceStore = persistenceStore,
         serviceHost = serviceHost,
         providerFactory = { (engine.state.value as? ModelState.Ready)?.provider },
+        cloudSession = CloudBookDispatchFactory(app),
         bookWorkspaceCleaner = { bookIntake.deleteWorkspace(it) },
     )
 
@@ -120,6 +122,10 @@ class EpubSessionRuntime(
     fun selectAllChapters(selected: Boolean) = controller.selectAllChapters(selected)
 
     fun translateOrStop() = controller.translateOrStop()
+
+    fun retryCloudPause() = controller.retryCloudPause()
+
+    fun discardCloudPause() = controller.discardCloudPause()
 
     fun pause() = controller.pauseTranslation()
 

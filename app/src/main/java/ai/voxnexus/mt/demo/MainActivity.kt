@@ -302,13 +302,11 @@ class MainActivity : ComponentActivity() {
                     onSelectMode = vm::setEpubOutputMode,
                     onToggleChapter = vm::toggleEpubChapter,
                     onSelectAllChapters = vm::selectAllEpubChapters,
-                    onTranslateOrStop = if (mode == AppMode.CLOUD &&
-                        !epubUi.isTranslatingActive
-                    ) {
-                        ({})
-                    } else {
-                        translateOrStopEpub
-                    },
+                    // WP-06B: EPUB Cloud dispatch enabled; Home
+                    // Cloud intercept above stays (WP-07).
+                    onTranslateOrStop = translateOrStopEpub,
+                    onCloudRetry = { (application as VnmtApp).epubRuntime.retryCloudPause() },
+                    onCloudDiscard = { (application as VnmtApp).epubRuntime.discardCloudPause() },
                     onPauseTranslation = vm::pauseEpub,
                     onResumeTranslation = vm::resumeEpub,
                     onOpenReview = { screen = Screen.EPUB_REVIEW },
