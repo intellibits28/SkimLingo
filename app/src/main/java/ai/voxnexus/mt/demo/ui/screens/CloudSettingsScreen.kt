@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -215,11 +216,17 @@ fun CloudSettingsScreen(
                 val database = CloudRequestDatabase.create(context)
                 val dao = database.cloudRequestDao()
                 val store = CloudRequestStore(database)
+                // Snapshot loaded off the main thread; Room queries
+                // must never run during composition.
+                val snapshot = dao.terminalNewestFirst() +
+                    dao.nonTerminal()
                 CloudFeedbackController(
-                    records = {
-                        dao.terminalNewestFirst() + dao.nonTerminal()
+                    records = { snapshot },
+                    abandon = { id ->
+                        runBlocking(Dispatchers.IO) {
+                            store.abandon(id)
+                        }
                     },
-                    abandon = { id -> store.abandon(id) },
                 )
             }
         }
