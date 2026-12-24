@@ -1,6 +1,9 @@
 package ai.voxnexus.mt.demo
 
 import ai.voxnexus.mt.demo.book.BookFormat
+import ai.voxnexus.mt.demo.cloud.AppMode
+import ai.voxnexus.mt.demo.cloud.CloudSettingsController
+import ai.voxnexus.mt.demo.cloud.SharedPreferencesAppModeStore
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.service.BookTranslationService
 import ai.voxnexus.mt.demo.ui.LanguagePair
@@ -10,6 +13,7 @@ import ai.voxnexus.mt.demo.ui.Messages
 import ai.voxnexus.mt.demo.ui.TranslateViewModel
 import ai.voxnexus.mt.demo.ui.UiText
 import ai.voxnexus.mt.demo.ui.screens.AboutScreen
+import ai.voxnexus.mt.demo.ui.screens.CloudSettingsScreen
 import ai.voxnexus.mt.demo.ui.screens.EpubGlossaryScreen
 import ai.voxnexus.mt.demo.ui.screens.EpubReviewScreen
 import ai.voxnexus.mt.demo.ui.screens.EpubScreen
@@ -42,6 +46,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -71,7 +76,14 @@ class MainActivity : ComponentActivity() {
                 else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
-            VoxTheme(dark = dark) { App(dark) }
+            val modeStore = remember { SharedPreferencesAppModeStore(this) }
+            var mode by rememberSaveable { mutableStateOf(modeStore.load()) }
+            VoxTheme(dark = dark, cloud = mode == AppMode.CLOUD) {
+                App(dark, mode) { next ->
+                    mode = next
+                    modeStore.save(next)
+                }
+            }
         }
     }
 
@@ -99,12 +111,13 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Composable
-    private fun App(dark: Boolean) {
+    private fun App(dark: Boolean, mode: AppMode, onModeChange: (AppMode) -> Unit) {
         val ui by vm.ui.collectAsStateWithLifecycle()
         val epubUi by vm.epubUi.collectAsStateWithLifecycle()
         val model by vm.model.collectAsStateWithLifecycle()
         var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
         var languagePickerReturn by rememberSaveable { mutableStateOf(Screen.HOME) }
+        var cloudSettingsReturn by rememberSaveable { mutableStateOf(Screen.HOME) }
         LaunchedEffect(openEpubRequested) {
             if (openEpubRequested) {
                 screen = Screen.EPUB
@@ -116,6 +129,7 @@ class MainActivity : ComponentActivity() {
                 Screen.LICENSES -> Screen.ABOUT
                 Screen.EPUB_REVIEW, Screen.EPUB_GLOSSARY -> Screen.EPUB
                 Screen.PICK_SOURCE, Screen.PICK_TARGET -> languagePickerReturn
+                Screen.CLOUD_SETTINGS -> cloudSettingsReturn
                 else -> Screen.HOME
             }
         }
@@ -250,12 +264,18 @@ class MainActivity : ComponentActivity() {
                             screen = Screen.PICK_TARGET
                         }
                     },
-                    onTranslate = vm::translateOrStop,
+                    onTranslate = if (mode == AppMode.CLOUD) ({}) else vm::translateOrStop,
                     onToggleTheme = { vm.toggleTheme() },
                     onAbout = { screen = Screen.ABOUT },
                     onImport = pickModel,
                     onRetry = vm::retryModel,
                     onOpenEpub = { screen = Screen.EPUB },
+                    mode = mode,
+                    onModeChange = onModeChange,
+                    onOpenCloudSettings = {
+                        cloudSettingsReturn = Screen.HOME
+                        screen = Screen.CLOUD_SETTINGS
+                    },
                 )
                 Screen.EPUB -> EpubScreen(
                     epub = epubUi,
@@ -282,7 +302,13 @@ class MainActivity : ComponentActivity() {
                     onSelectMode = vm::setEpubOutputMode,
                     onToggleChapter = vm::toggleEpubChapter,
                     onSelectAllChapters = vm::selectAllEpubChapters,
-                    onTranslateOrStop = translateOrStopEpub,
+                    onTranslateOrStop = if (mode == AppMode.CLOUD &&
+                        !epubUi.isTranslatingActive
+                    ) {
+                        ({})
+                    } else {
+                        translateOrStopEpub
+                    },
                     onPauseTranslation = vm::pauseEpub,
                     onResumeTranslation = vm::resumeEpub,
                     onOpenReview = { screen = Screen.EPUB_REVIEW },
@@ -290,6 +316,12 @@ class MainActivity : ComponentActivity() {
                     onExport = exportEpub,
                     onImportModel = pickModel,
                     onRetryModel = vm::retryModel,
+                    mode = mode,
+                    onModeChange = onModeChange,
+                    onOpenCloudSettings = {
+                        cloudSettingsReturn = Screen.EPUB
+                        screen = Screen.CLOUD_SETTINGS
+                    },
                 )
                 Screen.EPUB_REVIEW -> EpubReviewScreen(
                     epub = epubUi,
@@ -323,6 +355,10 @@ class MainActivity : ComponentActivity() {
                         onBack = { screen = languagePickerReturn },
                     )
                 }
+                Screen.CLOUD_SETTINGS -> CloudSettingsScreen(
+                    controller = remember { CloudSettingsController(this@MainActivity) },
+                    onBack = { screen = cloudSettingsReturn },
+                )
                 Screen.ABOUT -> AboutScreen(
                     model = model,
                     onImport = pickModel,
@@ -355,7 +391,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private enum class Screen { HOME, EPUB, EPUB_REVIEW, EPUB_GLOSSARY, PICK_SOURCE, PICK_TARGET, ABOUT, LICENSES }
+    private enum class Screen { HOME, EPUB, EPUB_REVIEW, EPUB_GLOSSARY, PICK_SOURCE, PICK_TARGET, ABOUT, LICENSES, CLOUD_SETTINGS }
 
     companion object {
         const val EXTRA_CASES = "vnmt.cases"

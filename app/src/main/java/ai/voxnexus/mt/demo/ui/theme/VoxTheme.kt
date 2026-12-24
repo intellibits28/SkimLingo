@@ -132,8 +132,19 @@ object VoxType {
 }
 
 @Composable
-fun VoxTheme(dark: Boolean, content: @Composable () -> Unit) {
-    val c = if (dark) DarkVoxColors else LightVoxColors
+fun VoxTheme(dark: Boolean, cloud: Boolean = false, content: @Composable () -> Unit) {
+    val base = if (dark) DarkVoxColors else LightVoxColors
+    // WP-08 Cloud tint (G-10): azurite accent in Cloud Mode; Local
+    // colors are byte-identical when cloud is false.
+    val c = if (cloud) {
+        base.copy(
+            primary = Color(0xFF2E5E8C),
+            primaryText = if (dark) Color(0xFF9CC3E5) else Color(0xFF2E5E8C),
+            soft = if (dark) Color(0xFF22364A) else Color(0xFFE3EDF7),
+        )
+    } else {
+        base
+    }
     val scheme = if (dark) {
         darkColorScheme(primary = c.primary, background = c.paper, surface = c.card, onSurface = c.ink, onBackground = c.ink)
     } else {

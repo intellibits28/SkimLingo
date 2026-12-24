@@ -268,4 +268,26 @@
     <string name="book_export_format" tools:ignore="MissingTranslation">Export %1$s</string>
     <string name="book_exporting_format" tools:ignore="MissingTranslation">Exporting %1$s\u2026</string>
 
+    <string name="mode_local" tools:ignore="MissingTranslation">Local</string>
+    <string name="mode_cloud" tools:ignore="MissingTranslation">Cloud</string>
+    <string name="cloud_settings" tools:ignore="MissingTranslation">Cloud settings</string>
+    <string name="cloud_not_yet_available" tools:ignore="MissingTranslation">Cloud translation is not available yet. Local translation is unchanged.</string>
+    <string name="cloud_setup_ready" tools:ignore="MissingTranslation">Cloud is configured.</string>
+    <string name="cloud_setup_missing_key" tools:ignore="MissingTranslation">Add your API key to finish Cloud setup.</string>
+    <string name="cloud_setup_not_configured" tools:ignore="MissingTranslation">Choose a provider, model, and endpoint to set up Cloud.</string>
+    <string name="cloud_provider" tools:ignore="MissingTranslation">Provider</string>
+    <string name="cloud_model" tools:ignore="MissingTranslation">Model</string>
+    <string name="cloud_endpoint" tools:ignore="MissingTranslation">Endpoint (https)</string>
+    <string name="cloud_save_settings" tools:ignore="MissingTranslation">Save settings</string>
+    <string name="cloud_settings_saved" tools:ignore="MissingTranslation">Settings saved.</string>
+    <string name="cloud_settings_invalid" tools:ignore="MissingTranslation">Check the provider, model, and https endpoint.</string>
+    <string name="cloud_api_key" tools:ignore="MissingTranslation">API key</string>
+    <string name="cloud_key_present" tools:ignore="MissingTranslation">An API key is saved. It is never shown again.</string>
+    <string name="cloud_key_absent" tools:ignore="MissingTranslation">No API key saved yet.</string>
+    <string name="cloud_replace_key" tools:ignore="MissingTranslation">Save API key</string>
+    <string name="cloud_delete_key" tools:ignore="MissingTranslation">Delete API key</string>
+    <string name="cloud_key_saved" tools:ignore="MissingTranslation">API key saved.</string>
+    <string name="cloud_key_deleted" tools:ignore="MissingTranslation">API key deleted.</string>
+    <string name="cloud_key_failed" tools:ignore="MissingTranslation">The API key could not be updated.</string>
+
 </resources>
