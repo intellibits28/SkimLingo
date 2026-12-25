@@ -18,6 +18,13 @@ import android.content.Context
  * glossary, Reliability pacing on explicit retry. FallbackGuard
  * applies only with a configured fallback target (Gap 2: none),
  * so it must not block dispatch here.
+ *
+ * WP-07 Option 2: composition goes through
+ * [PromptComposer.composeSingleText], which binds an explicit
+ * source-to-target direction and a target-aware baseline into the
+ * prompt hash/identity before dispatch. The Myanmar baseline is
+ * required only for a Myanmar target; other targets neither carry
+ * it nor pause for its absence. Book composition is unchanged.
  */
 class SingleTextCloudProvider(
     private val coordinator: CloudDispatchCoordinator,
@@ -64,8 +71,7 @@ class SingleTextCloudProvider(
             onPause(CloudPause(CloudPauseReason.CONSENT_INVALID, null))
             return pauseFailure("cloud-consent-invalid")
         }
-        val base = baseline
-        if (base == null) {
+        if (request.pair.target == "my" && baseline == null) {
             onPause(CloudPause(CloudPauseReason.BASELINE_MISSING, null))
             return pauseFailure("cloud-baseline-missing")
         }
@@ -76,10 +82,8 @@ class SingleTextCloudProvider(
                 retryAttempt = retryAttempt))
             return pauseFailure("cloud-retry-pacing")
         }
-        val composed = composer.compose(
-            config = config, baseline = base, skill = null, tone = null,
-            genre = null, glossary = null, contextPolicyId = null,
-            contextPolicyVersion = null, contextText = null,
+        val composed = composer.composeSingleText(
+            config = config, baseline = baseline,
             sourceLanguage = request.pair.source,
             targetLanguage = request.pair.target,
             sourcePayload = request.text)
