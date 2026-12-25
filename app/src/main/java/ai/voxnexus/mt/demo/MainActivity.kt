@@ -264,7 +264,11 @@ class MainActivity : ComponentActivity() {
                             screen = Screen.PICK_TARGET
                         }
                     },
-                    onTranslate = if (mode == AppMode.CLOUD) ({}) else vm::translateOrStop,
+                    // WP-07: ViewModel branches Local/Cloud by
+                    // AppMode; explicit pause retry/discard only.
+                    onTranslate = vm::translateOrStop,
+                    onCloudRetry = vm::retryCloudPause,
+                    onCloudDiscard = vm::discardCloudPause,
                     onToggleTheme = { vm.toggleTheme() },
                     onAbout = { screen = Screen.ABOUT },
                     onImport = pickModel,
@@ -302,8 +306,8 @@ class MainActivity : ComponentActivity() {
                     onSelectMode = vm::setEpubOutputMode,
                     onToggleChapter = vm::toggleEpubChapter,
                     onSelectAllChapters = vm::selectAllEpubChapters,
-                    // WP-06B: EPUB Cloud dispatch enabled; Home
-                    // Cloud intercept above stays (WP-07).
+                    // WP-06B EPUB Cloud dispatch; WP-07 Home
+                    // Cloud dispatch wired above.
                     onTranslateOrStop = translateOrStopEpub,
                     onCloudRetry = { (application as VnmtApp).epubRuntime.retryCloudPause() },
                     onCloudDiscard = { (application as VnmtApp).epubRuntime.discardCloudPause() },

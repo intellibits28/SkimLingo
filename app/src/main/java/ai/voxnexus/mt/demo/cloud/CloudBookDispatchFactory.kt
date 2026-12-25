@@ -35,9 +35,11 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
     @Volatile
     private var lastProvider: BookCloudTranslationProvider? = null
 
-    private val requestStore: CloudRequestStore by lazy {
-        CloudRequestStore(CloudRequestDatabase.create(appContext))
-    }
+    // WP-07 Gap 3: one process-wide store/database shared by the
+    // book and Home single-text paths (see companion). A duplicate
+    // instance would also split CloudRequestStore's dedupe lock.
+    private val requestStore: CloudRequestStore
+        get() = sharedRequestStore(appContext)
 
     private fun currentConfig(): CloudConfig? =
         (configStore.load() as? CloudConfigLoad.Loaded)?.config
@@ -131,6 +133,39 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
         ).also { lastProvider = it }
     }
 
+    /**
+     * WP-07 Home single-text provider on this factory's shared
+     * coordinator/adapter/transport/request store. No duplicate
+     * CloudRequestDatabase instance; consent/pause invariants live
+     * in SingleTextCloudProvider (isConsented gate, OUTCOME_UNKNOWN
+     * explicit-only, I8 cache bypass, no glossary).
+     */
+    fun singleTextProvider(
+        onPause: (CloudPause) -> Unit,
+    ): SingleTextCloudProvider {
+        val config = currentConfig()
+        return SingleTextCloudProvider(
+            coordinator = CloudDispatchCoordinator(
+                store = requestStore,
+                adapter = OpenAiCompatibleAdapter(
+                    transport, config?.providerId ?: ProviderId("cloud")),
+                transport = transport,
+                credentialProvider = { credentialStore.retrieve() },
+                configProvider = { configStore.load() },
+                markerProvider = { credentialStore.marker() },
+            ),
+            composer = composer,
+            baseline = baseline(),
+            configProvider = { currentConfig() },
+            markerProvider = { credentialStore.marker() },
+            consentStore = consentStore,
+            onPause = onPause,
+            jitterProvider = {
+                kotlin.random.Random.nextDouble(-0.2, 0.2)
+            },
+        )
+    }
+
     override fun confirmPersisted() {
         lastProvider?.confirmPersisted()
     }
@@ -177,5 +212,20 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
     companion object {
         const val BASELINE_ASSET_PATH =
             "cloud/baseline/baseline-my-v1.txt"
+
+        @Volatile
+        private var sharedStore: CloudRequestStore? = null
+
+        /**
+         * The single process-wide Cloud request store/database,
+         * shared by book dispatch and WP-07 Home single-text.
+         */
+        fun sharedRequestStore(context: Context): CloudRequestStore =
+            sharedStore ?: synchronized(this) {
+                sharedStore ?: CloudRequestStore(
+                    CloudRequestDatabase.create(
+                        context.applicationContext),
+                ).also { sharedStore = it }
+            }
     }
 }
