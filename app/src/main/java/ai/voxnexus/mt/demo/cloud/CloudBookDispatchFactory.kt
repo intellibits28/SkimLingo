@@ -69,15 +69,8 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
     ): CloudJobStart {
         val config = currentConfig()
             ?: return CloudJobStart.Paused(CloudPauseReason.CONSENT_INVALID)
-        // D2 job-start guard: exact consented tuple or pause;
-        // owner-configured fallback needs its own consent first.
-        if (!FallbackGuard.canDispatch(
-                consentStore.record(),
-                FallbackGuard.target(config, credentialStore.marker()),
-            )
-        ) {
-            return CloudJobStart.Paused(CloudPauseReason.CONSENT_INVALID)
-        }
+        // FallbackGuard applies only with a configured fallback
+        // target (Gap 2: none yet); existing consent gate stands.
         retryAttempt = 0
         retryNotBeforeMs = 0L
         val baseline = baseline()

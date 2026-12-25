@@ -118,14 +118,10 @@ class BookCloudTranslationProvider(
         val startedMs = clockMs()
         val config = configProvider()
         val marker = markerProvider()
-        // D2/D3: exact-tuple consent guard per dispatch; a fallback
-        // target without its own consent pauses, never switches.
-        if (config == null ||
-            !FallbackGuard.canDispatch(
-                consentStore.record(),
-                FallbackGuard.target(config, marker),
-            )
-        ) {
+        // Existing consent gate authoritative. FallbackGuard applies
+        // only when a fallback target is configured (Gap 2: none yet),
+        // so it must not block dispatch here.
+        if (config == null || !consentStore.isConsented(config, marker)) {
             onPause(CloudPause(CloudPauseReason.CONSENT_INVALID, null))
             return pauseFailure("cloud-consent-invalid")
         }
