@@ -35,6 +35,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -279,8 +281,11 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
         _ui.update { it.copy(running = true, output = "",
             outputLanguage = pair.target, result = null, error = null) }
         try {
-            val result = cloudProvider.translate(
-                TranslationRequest(text, DocPair(pair.source, pair.target)))
+            // Room + network must not run on main thread.
+            val result = withContext(Dispatchers.IO) {
+                cloudProvider.translate(
+                    TranslationRequest(text, DocPair(pair.source, pair.target)))
+            }
             when (result) {
                 is ProviderResult.Completed -> _ui.update {
                     it.copy(output = result.text, running = false,
