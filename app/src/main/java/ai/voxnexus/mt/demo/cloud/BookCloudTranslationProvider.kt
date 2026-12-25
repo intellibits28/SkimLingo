@@ -28,6 +28,11 @@ sealed interface CloudJobStart {
 data class CloudPause(
     val reason: CloudPauseReason,
     val requestId: String?,
+    /** Cloud Reliability D4: paced delay before an explicit user
+     * retry may dispatch; null when retries are exhausted or a
+     * long Retry-After pause needs explicit resume. */
+    val retryDelayMs: Long? = null,
+    val retryAttempt: Int = 0,
 )
 
 /**
@@ -83,6 +88,12 @@ class BookCloudTranslationProvider(
     private val onPause: (CloudPause) -> Unit,
     private val attemptOfProvider: () -> String? = { null },
     private val clockMs: () -> Long = System::currentTimeMillis,
+    /** Explicit-retry pacing state owned by the factory (D1/D4). */
+    private val retryAttemptProvider: () -> Int = { 0 },
+    private val retryNotBeforeMsProvider: () -> Long = { 0L },
+    private val jitterProvider: () -> Double = { 0.0 },
+    /** Retry-After header seam; transport exposes no headers yet. */
+    private val retryAfterHeaderProvider: () -> String? = { null },
 ) : TranslationProvider {
 
     private val pendingComplete = ArrayDeque<String>()
@@ -107,9 +118,30 @@ class BookCloudTranslationProvider(
         val startedMs = clockMs()
         val config = configProvider()
         val marker = markerProvider()
-        if (config == null || !consentStore.isConsented(config, marker)) {
+        // D2/D3: exact-tuple consent guard per dispatch; a fallback
+        // target without its own consent pauses, never switches.
+        if (config == null ||
+            !FallbackGuard.canDispatch(
+                consentStore.record(),
+                FallbackGuard.target(config, marker),
+            )
+        ) {
             onPause(CloudPause(CloudPauseReason.CONSENT_INVALID, null))
             return pauseFailure("cloud-consent-invalid")
+        }
+        // D1/D4 pacing: an explicit retry dispatched before its
+        // paced time pauses again; nothing auto-retries here.
+        val notBeforeMs = retryNotBeforeMsProvider()
+        if (clockMs() < notBeforeMs) {
+            onPause(
+                CloudPause(
+                    CloudPauseReason.NOT_DISPATCHED,
+                    attemptOfProvider(),
+                    retryDelayMs = notBeforeMs - clockMs(),
+                    retryAttempt = retryAttemptProvider(),
+                ),
+            )
+            return pauseFailure("cloud-retry-pacing")
         }
         val composed = composer.compose(
             config = config,
@@ -164,10 +196,26 @@ class BookCloudTranslationProvider(
                 ),
             )
             is DispatchResult.OutcomeUnknown -> {
+                // Includes 429/503 capacity ambiguity (G-09):
+                // explicit user retry only, paced by RetryPolicy;
+                // a long Retry-After pauses for explicit resume.
+                val attempt = retryAttemptProvider()
+                val retryAfter = retryAfterHeaderProvider()
+                val delayMs = if (retryAfter != null) {
+                    when (val parsed = RetryAfterParser.parse(retryAfter)) {
+                        is RetryAfterParser.Result.Wait ->
+                            parsed.seconds * 1_000L
+                        RetryAfterParser.Result.Pause -> null
+                    }
+                } else {
+                    RetryPolicy.delayMsOrNull(attempt, jitterProvider())
+                }
                 onPause(
                     CloudPause(
                         CloudPauseReason.OUTCOME_UNKNOWN,
                         result.requestId,
+                        retryDelayMs = delayMs,
+                        retryAttempt = attempt,
                     ),
                 )
                 pauseFailure("cloud-outcome-unknown")

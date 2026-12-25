@@ -25,6 +25,13 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
     @Volatile
     private var pendingAttemptOf: String? = null
 
+    /** Cloud Reliability D1/D4 explicit-retry pacing state. */
+    @Volatile
+    private var retryAttempt: Int = 0
+
+    @Volatile
+    private var retryNotBeforeMs: Long = 0L
+
     @Volatile
     private var lastProvider: BookCloudTranslationProvider? = null
 
@@ -62,9 +69,17 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
     ): CloudJobStart {
         val config = currentConfig()
             ?: return CloudJobStart.Paused(CloudPauseReason.CONSENT_INVALID)
-        if (!consentStore.isConsented(config, credentialStore.marker())) {
+        // D2 job-start guard: exact consented tuple or pause;
+        // owner-configured fallback needs its own consent first.
+        if (!FallbackGuard.canDispatch(
+                consentStore.record(),
+                FallbackGuard.target(config, credentialStore.marker()),
+            )
+        ) {
             return CloudJobStart.Paused(CloudPauseReason.CONSENT_INVALID)
         }
+        retryAttempt = 0
+        retryNotBeforeMs = 0L
         val baseline = baseline()
             ?: return CloudJobStart.Paused(CloudPauseReason.BASELINE_MISSING)
         // Engine identity depends on prompt composition (incl.
@@ -112,6 +127,14 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
             glossary = glossary,
             onPause = onPause,
             attemptOfProvider = { pendingAttemptOf },
+            retryAttemptProvider = { retryAttempt },
+            retryNotBeforeMsProvider = { retryNotBeforeMs },
+            jitterProvider = {
+                kotlin.random.Random.nextDouble(-0.2, 0.2)
+            },
+            // Transport response carries no headers (zero-change
+            // boundary); Retry-After source needs separate scope.
+            retryAfterHeaderProvider = { null },
         ).also { lastProvider = it }
     }
 
@@ -120,10 +143,15 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
     }
 
     override fun retry(pause: CloudPause) {
-        // Explicit user action only (I5); the next dispatch of the
-        // same identity abandons the unknown record and links the
-        // new attempt. Nothing is dispatched by this call itself.
+        // Explicit user action only (I5/D1); the next dispatch of
+        // the same identity abandons the unknown record and links
+        // the new attempt. Nothing is dispatched by this call
+        // itself, and D4 pacing delays that next dispatch.
         pendingAttemptOf = pause.requestId
+        retryAttempt = (pause.retryAttempt + 1)
+            .coerceAtMost(RetryPolicy.MAX_RETRIES)
+        retryNotBeforeMs = System.currentTimeMillis() +
+            (pause.retryDelayMs ?: 0L)
     }
 
     override fun discard(pause: CloudPause) {

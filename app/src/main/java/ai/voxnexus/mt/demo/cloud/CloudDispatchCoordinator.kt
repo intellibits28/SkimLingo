@@ -177,12 +177,22 @@ class CloudDispatchCoordinator(
         val verified = try {
             val currentConfig =
                 (configProvider() as? CloudConfigLoad.Loaded)?.config
+            // Cloud Reliability D2: exact provider/model/endpoint/
+            // keyMarker tuple must still match the consented
+            // snapshot; any drift blocks dispatch, never switches.
             currentConfig != null &&
-                currentConfig.providerId == request.config.providerId &&
-                currentConfig.modelId == request.config.modelId &&
-                currentConfig.endpoint.identityHash ==
-                request.config.endpoint.identityHash &&
-                markerProvider() == request.consentCredentialMarker
+                FallbackGuard.canDispatch(
+                    ConsentRecord(
+                        providerId = currentConfig.providerId.value,
+                        modelId = currentConfig.modelId.value,
+                        endpointHash = currentConfig.endpoint.identityHash,
+                        credentialMarker = markerProvider(),
+                    ),
+                    FallbackGuard.target(
+                        request.config,
+                        request.consentCredentialMarker,
+                    ),
+                )
         } catch (e: Exception) {
             false
         }

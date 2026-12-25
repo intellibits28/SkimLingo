@@ -189,6 +189,19 @@ fun EpubScreen(
                         ),
                         color = c.error,
                     )
+                    // Cloud Reliability: English copy until
+                    // values-my is scoped; theme colors keep this
+                    // readable in light and dark. Retry is always
+                    // user-triggered and paced; nothing retries
+                    // automatically, and an unknown outcome may
+                    // already have been processed by the provider.
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Cloud paused. Wait a few seconds, " +
+                            "then tap Retry to try again. Retries " +
+                            "are paced and never automatic.",
+                        color = c.muted,
+                    )
                     Spacer(Modifier.height(8.dp))
                     VoxSecondaryButton(
                         text = stringResource(R.string.cloud_pause_retry),
