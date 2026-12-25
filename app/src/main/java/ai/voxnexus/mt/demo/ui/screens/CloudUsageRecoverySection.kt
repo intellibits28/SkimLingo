@@ -80,6 +80,15 @@ fun CloudUsageRecoverySection(
                 stringResource(R.string.cloud_recovery_warning),
                 color = c.muted,
             )
+            // Cloud Reliability: English copy until values-my is
+            // scoped; theme color readable in light and dark.
+            Text(
+                text = "These requests are never retried " +
+                    "automatically. Discard them here, or retry " +
+                    "explicitly from the book screen after a " +
+                    "short paced wait.",
+                color = c.muted,
+            )
             unknown.forEach { record ->
                 Text(
                     stringResource(
