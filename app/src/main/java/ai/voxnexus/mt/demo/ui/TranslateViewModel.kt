@@ -3,6 +3,13 @@ package ai.voxnexus.mt.demo.ui
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.VnmtApp
 import ai.voxnexus.mt.demo.book.BookFormat
+import ai.voxnexus.mt.demo.cloud.AppMode
+import ai.voxnexus.mt.demo.cloud.CloudPause
+import ai.voxnexus.mt.demo.cloud.SharedPreferencesAppModeStore
+import ai.voxnexus.mt.demo.cloud.SingleTextCloudProvider
+import ai.voxnexus.mt.demo.document.LanguagePair as DocPair
+import ai.voxnexus.mt.demo.translation.ProviderResult
+import ai.voxnexus.mt.demo.translation.TranslationRequest
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.document.LanguagePair as DocumentLanguagePair
@@ -49,6 +56,8 @@ data class UiState(
     val running: Boolean = false,
     val result: Translation? = null,
     val error: UiText? = null,
+    /** WP-07 Cloud pause for Home strip; explicit retry/discard only. */
+    val cloudPause: CloudPause? = null,
     /** Dark theme, switched on in the app; the app starts light whatever the system theme is. */
     val dark: Boolean = false,
 ) {
@@ -65,6 +74,12 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
     private val textInputAdapter = TextInputAdapter(textAdapterSessions)
     private val textOutputAdapter = TextOutputAdapter(textAdapterSessions)
     private val textTranslationCoordinator = TextTranslationCoordinator(textInputAdapter, textOutputAdapter)
+    private val modeStore = SharedPreferencesAppModeStore(app)
+    private val cloudProvider: SingleTextCloudProvider by lazy {
+        SingleTextCloudProvider.create(app) { pause ->
+            _ui.update { it.copy(cloudPause = pause) }
+        }
+    }
     private var retainedTextResult: Pair<TranslationDocument, TextTranslationResult>? = null
 
     val model: StateFlow<ModelState> = engine.state
@@ -231,12 +246,53 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
 
     fun stop() {
         translator?.cancel()
+        cloudProvider.cancel()
+    }
+
+    /** WP-07 explicit Cloud retry: paced, never automatic. */
+    fun retryCloudPause() {
+        val pause = _ui.value.cloudPause ?: return
+        cloudProvider.retry(pause)
+        _ui.update { it.copy(cloudPause = null) }
+        translate()
+    }
+
+    fun discardCloudPause() {
+        val pause = _ui.value.cloudPause ?: return
+        cloudProvider.discard(pause)
+        _ui.update { it.copy(cloudPause = null) }
     }
 
     private fun translate() {
         val s = _ui.value
-        if (s.input.isBlank() || translator == null || epubUi.value.busy) return
+        if (s.input.isBlank() || epubUi.value.busy) return
+        if (modeStore.load() == AppMode.CLOUD) {
+            job = viewModelScope.launch { runCloud(s.input, s.pair) }
+            return
+        }
+        if (translator == null) return
         job = viewModelScope.launch { run(s.input, s.pair, cancelAfterMs = null) }
+    }
+
+    /** WP-07 Home Cloud dispatch; Local path untouched. */
+    private suspend fun runCloud(text: String, pair: LanguagePair) {
+        _ui.update { it.copy(running = true, output = "",
+            outputLanguage = pair.target, result = null, error = null) }
+        try {
+            val result = cloudProvider.translate(
+                TranslationRequest(text, DocPair(pair.source, pair.target)))
+            when (result) {
+                is ProviderResult.Completed -> _ui.update {
+                    it.copy(output = result.text, running = false,
+                        cloudPause = null) }
+                is ProviderResult.Failed -> _ui.update {
+                    it.copy(running = false) }
+                is ProviderResult.Cancelled -> _ui.update {
+                    it.copy(running = false) }
+            }
+        } catch (e: CancellationException) {
+            _ui.update { it.copy(running = false) }; throw e
+        }
     }
 
     /** Runs one translation through the same path as the Translate button and shows it. */
@@ -347,3 +403,6 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
         const val MAX_INPUT_CHARS = 5000
     }
 }
+
+/** WP-07 routing decision: Cloud only in explicit Cloud mode. */
+internal fun homeUsesCloud(mode: AppMode): Boolean = mode == AppMode.CLOUD

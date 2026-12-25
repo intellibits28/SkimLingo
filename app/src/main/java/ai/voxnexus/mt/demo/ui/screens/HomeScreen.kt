@@ -2,6 +2,8 @@ package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.cloud.AppMode
+import ai.voxnexus.mt.demo.cloud.CloudPause
+import ai.voxnexus.mt.demo.cloud.CloudPauseReason
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.ui.Languages
 import ai.voxnexus.mt.demo.ui.Links
@@ -9,7 +11,6 @@ import ai.voxnexus.mt.demo.ui.Messages
 import ai.voxnexus.mt.demo.ui.Stats
 import ai.voxnexus.mt.demo.ui.StatsStrings
 import ai.voxnexus.mt.demo.ui.UiState
-import ai.voxnexus.mt.demo.ui.components.CloudNotYetAvailable
 import ai.voxnexus.mt.demo.ui.components.ModeSwitcher
 import ai.voxnexus.mt.demo.ui.components.VoxCard
 import ai.voxnexus.mt.demo.ui.components.VoxCompactButton
@@ -106,6 +107,8 @@ fun HomeScreen(
     mode: AppMode = AppMode.LOCAL,
     onModeChange: (AppMode) -> Unit = {},
     onOpenCloudSettings: () -> Unit = {},
+    onCloudRetry: () -> Unit = {},
+    onCloudDiscard: () -> Unit = {},
 ) {
     val c = LocalVox.current
     val ready = model is ModelState.Ready
@@ -125,9 +128,9 @@ fun HomeScreen(
         ) {
             TopBar(dark, compactTopBar, onToggleTheme, onAbout, onOpenEpub)
             ModeSwitcher(mode, onModeChange, onOpenCloudSettings)
-            if (mode == AppMode.CLOUD) {
+            if (mode == AppMode.CLOUD && ui.cloudPause != null) {
                 Spacer(Modifier.height(8.dp))
-                CloudNotYetAvailable(Modifier.fillMaxWidth())
+                CloudPauseStrip(ui.cloudPause, onCloudRetry, onCloudDiscard)
             }
             if (heading) {
                 Spacer(Modifier.height(4.dp))
@@ -566,6 +569,49 @@ private fun ModelFailed(message: String, onRetry: () -> Unit, onImport: () -> Un
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             VoxSecondaryButton(stringResource(R.string.retry), "vnmt.retry", onClick = onRetry)
             VoxSecondaryButton(stringResource(R.string.import_model), "vnmt.import", onClick = onImport)
+        }
+    }
+}
+
+/** WP-07 compact English pause/retry strip; theme colors, light+dark. */
+@Composable
+private fun CloudPauseStrip(
+    pause: CloudPause,
+    onRetry: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    val c = LocalVox.current
+    val shape = RoundedCornerShape(VoxDimens.cardRadius)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(c.card)
+            .border(VoxDimens.hairline, c.line, shape).padding(12.dp),
+    ) {
+        Text(
+            when (pause.reason) {
+                CloudPauseReason.CONSENT_INVALID ->
+                    "Cloud paused: consent is not valid for this " +
+                        "provider, model, and endpoint. Open Cloud " +
+                        "settings to review."
+                CloudPauseReason.OUTCOME_UNKNOWN ->
+                    "Cloud paused: the provider outcome is unknown " +
+                        "and may already have been charged. Retries " +
+                        "are paced and never automatic."
+                CloudPauseReason.BASELINE_MISSING ->
+                    "Cloud paused: translation baseline is missing."
+                CloudPauseReason.PARTIAL ->
+                    "Cloud paused: partial provider response."
+                CloudPauseReason.NOT_DISPATCHED ->
+                    "Cloud paused. Wait a few seconds, then tap " +
+                        "Retry to try again."
+            },
+            style = VoxType.subtitle, color = c.ink,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            VoxCompactButton("Retry", "vnmt.cloudRetry",
+                onClick = onRetry)
+            VoxCompactButton("Discard", "vnmt.cloudDiscard",
+                onClick = onDiscard)
         }
     }
 }
