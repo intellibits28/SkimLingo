@@ -90,6 +90,11 @@
     <string name="about_languages">Languages</string>
     <string name="about_load_time">Load time</string>
     <string name="about_import">Import another model</string>
+    <string name="about_delete_model" tools:ignore="MissingTranslation">Delete imported model</string>
+    <string name="about_delete_model_title" tools:ignore="MissingTranslation">Delete imported model?</string>
+    <string name="about_delete_model_body" tools:ignore="MissingTranslation">This removes the imported local GGUF model from this device to free storage. Cloud mode and your API keys are not affected. You can import a model again later.</string>
+    <string name="about_delete_model_confirm" tools:ignore="MissingTranslation">Delete</string>
+    <string name="about_delete_model_cancel" tools:ignore="MissingTranslation">Cancel</string>
     <string name="about_privacy">Privacy</string>
     <string name="privacy_summary">Everything stays on this phone. The app has no network access and collects no data. Your texts and translations are not written to storage. Your settings and imported models are kept in the app\u2019s private storage, are not backed up, and are deleted when you uninstall the app.</string>
     <string name="about_model_terms">Model terms</string>

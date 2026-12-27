@@ -85,6 +85,7 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
     private var retainedTextResult: Pair<TranslationDocument, TextTranslationResult>? = null
 
     val model: StateFlow<ModelState> = engine.state
+    val hasImportedModel: StateFlow<Boolean> = engine.hasImportedModel
     val importErrors: SharedFlow<Throwable> = engine.importErrors
     val epubUi: StateFlow<EpubUiState> = epubRuntime.state
 
@@ -108,11 +109,24 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
         // keep the pair supported by whichever model gets loaded
         viewModelScope.launch {
             engine.state.collect { state ->
-                if (state is ModelState.Ready) {
-                    val supported = _ui.value.pair.supportedBy(state.info.languages)
-                    _ui.update { it.copy(pair = supported) }
-                    savePair()
-                    epubRuntime.syncLanguagePair(supported, notifyIfChanged = true)
+                when (state) {
+                    is ModelState.Ready -> {
+                        val supported = _ui.value.pair.supportedBy(state.info.languages)
+                        _ui.update { current ->
+                            current.copy(
+                                pair = supported,
+                                error = if (modeStore.load() == AppMode.LOCAL) null else current.error,
+                            )
+                        }
+                        savePair()
+                        epubRuntime.syncLanguagePair(supported, notifyIfChanged = true)
+                    }
+                    ModelState.NoModel -> {
+                        if (modeStore.load() == AppMode.LOCAL) {
+                            _ui.update { it.copy(error = null) }
+                        }
+                    }
+                    else -> Unit
                 }
             }
         }
@@ -171,6 +185,13 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
         if (_ui.value.running) translator?.cancel()
         cancelEpub()
         engine.import(uri)
+    }
+
+    fun deleteImportedModel() {
+        if (_ui.value.busy || epubUi.value.busy) return
+        if (_ui.value.running) translator?.cancel()
+        cancelEpub()
+        engine.deleteImportedModel()
     }
 
     fun importEpub(uri: Uri) {

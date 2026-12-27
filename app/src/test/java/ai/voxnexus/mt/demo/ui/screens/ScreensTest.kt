@@ -268,6 +268,65 @@ class AboutScreenTest {
         assertEquals(1, licenses)
     }
 
+    @Test
+    fun deleteImportedModelRequiresConfirmationAndCancelHasNoSideEffect() {
+        var deletes = 0
+        compose.setContent {
+            VoxTheme(dark = false) {
+                AboutScreen(
+                    model = READY,
+                    onImport = {},
+                    onLicenses = {},
+                    onBack = {},
+                    canDeleteModel = true,
+                    onDeleteModel = { deletes++ },
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.aboutDeleteModel").performScrollTo().performClick()
+        compose.onNodeWithTag("vnmt.aboutDeleteModelDialog").assertIsDisplayed()
+        compose.onNodeWithTag("vnmt.aboutDeleteModelCancel").performClick()
+        assertEquals(0, deletes)
+
+        compose.onNodeWithTag("vnmt.aboutDeleteModel").performScrollTo().performClick()
+        compose.onNodeWithTag("vnmt.aboutDeleteModelConfirm").performClick()
+        assertEquals(1, deletes)
+    }
+
+    @Test
+    fun hidesDeleteActionWhenNoImportedModelPresent() {
+        compose.setContent {
+            VoxTheme(dark = false) {
+                AboutScreen(
+                    model = READY,
+                    onImport = {},
+                    onLicenses = {},
+                    onBack = {},
+                    canDeleteModel = false,
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.aboutDeleteModel").assertDoesNotExist()
+    }
+
+    @Test
+    fun showsLiveImportingAndLoadingStatusInsteadOfNoModel() {
+        compose.setContent {
+            VoxTheme(dark = false) {
+                AboutScreen(
+                    model = ModelState.Importing(0.42f),
+                    onImport = {},
+                    onLicenses = {},
+                    onBack = {},
+                    modelActionBusy = true,
+                )
+            }
+        }
+        compose.onNodeWithText("Importing model 42%").assertIsDisplayed()
+        compose.onNodeWithText("No model").assertDoesNotExist()
+        compose.onNodeWithTag("vnmt.aboutImport").assertIsNotEnabled()
+    }
+
 }
 
 @RunWith(RobolectricTestRunner::class)
