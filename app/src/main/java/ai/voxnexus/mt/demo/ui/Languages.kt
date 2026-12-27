@@ -5,6 +5,14 @@ import java.util.Locale
 
 /** Display names for the model's language codes (BCP 47, e.g. "zh-Hans", "fil"). */
 object Languages {
+    /** VoxNexus-MT 33 languages/scripts; fallback when no local model is loaded (Cloud). */
+    val FALLBACK_CODES = listOf(
+        "ar", "bn", "cs", "de", "en", "es", "fa", "fr", "gu", "he", "hi",
+        "id", "it", "ja", "km", "ko", "mr", "ms", "my", "nl", "pl", "pt",
+        "ru", "ta", "te", "th", "tl", "tr", "uk", "ur", "vi",
+        "zh-Hans", "zh-Hant",
+    )
+
     /** The language's name in itself (endonym), e.g. "Nihongo" for ja, written in its own script. */
     fun nativeName(code: String): String {
         CHINESE[code]?.let { return it.native }
