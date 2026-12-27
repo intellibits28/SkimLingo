@@ -196,7 +196,7 @@ fun HomeScreen(
             )
             Spacer(Modifier.height(12.dp))
             ResultCard(
-                ui, model, onCopy, onImport, onRetry,
+                ui, model, mode, onCopy, onImport, onRetry,
                 if (scrolling) Modifier.fillMaxWidth().height(232.dp) else Modifier.fillMaxWidth().weight(0.58f).heightIn(min = 152.dp),
             )
         }
@@ -426,6 +426,7 @@ private fun InputCard(
 private fun ResultCard(
     ui: UiState,
     model: ModelState,
+    mode: AppMode,
     onCopy: () -> Unit,
     onImport: () -> Unit,
     onRetry: () -> Unit,
@@ -462,8 +463,8 @@ private fun ResultCard(
                 .padding(horizontal = VoxDimens.cardPadding, vertical = 12.dp),
         ) {
             when {
-                model is ModelState.NoModel -> NoModel(onImport)
-                model is ModelState.Failed -> ModelFailed(Messages.model(model.error).resolve(), onRetry, onImport)
+                mode != AppMode.CLOUD && model is ModelState.NoModel -> NoModel(onImport)
+                mode != AppMode.CLOUD && model is ModelState.Failed -> ModelFailed(Messages.model(model.error).resolve(), onRetry, onImport)
                 else -> {
                     if (ui.output.isNotEmpty()) {
                         SelectionContainer {

@@ -30,9 +30,9 @@ data class CloudHttpRequest(
     override fun hashCode(): Int =
         31 * (31 * url.hashCode() + headers.hashCode()) + body.contentHashCode()
 
-    /** Never render headers or body: they may carry credentials/content. */
+    /** Never render headers, body, or raw query params: they may carry credentials/content. */
     override fun toString(): String =
-        "CloudHttpRequest(url=$url, bodyBytes=${body.size})"
+        "CloudHttpRequest(url=${SecretScrubber.scrubUrl(url)}, bodyBytes=${body.size})"
 }
 
 data class CloudHttpResponse(
@@ -106,7 +106,7 @@ class CloudTransportException(
     val kind: AmbiguousOutcomeKind,
     cause: Throwable? = null,
     val diagnostic: CloudDiagnostic? = null,
-) : Exception("transport failure: $kind", cause)
+) : Exception(SecretScrubber.scrub("transport failure: $kind"), cause)
 
 interface CloudTransport {
     /**
@@ -119,6 +119,14 @@ interface CloudTransport {
         request: CloudHttpRequest,
         requestId: String? = null,
     ): CloudHttpResponse
+
+    /** Performs one GET (e.g., `/models` discovery). */
+    fun get(
+        url: String,
+        headers: Map<String, String>,
+    ): CloudHttpResponse = throw CloudTransportException(
+        AmbiguousOutcomeKind.CONNECTION_RESET,
+    )
 
     /** Best-effort disconnect of one in-flight call, if supported. */
     fun disconnect(requestId: String) {}
@@ -179,6 +187,60 @@ class HttpUrlConnectionTransport : CloudTransport {
             )
         } finally {
             if (requestId != null) activeConnections.remove(requestId)
+            connection.disconnect()
+        }
+    }
+
+    override fun get(
+        url: String,
+        headers: Map<String, String>,
+    ): CloudHttpResponse {
+        require(url.startsWith("https://")) {
+            "Cloud transport is HTTPS only"
+        }
+        val startedNs = System.nanoTime()
+        var phase = "connect"
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
+            connection.instanceFollowRedirects = false
+            for ((name, value) in headers) {
+                connection.setRequestProperty(name, value)
+            }
+            phase = "read"
+            val status = connection.responseCode
+            val stream = if (status in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+            val body = stream?.use { readBounded(it) } ?: ByteArray(0)
+            return CloudHttpResponse(status, body, connection.getHeaderField("Retry-After"))
+        } catch (e: SocketTimeoutException) {
+            throw CloudTransportException(
+                AmbiguousOutcomeKind.TIMEOUT,
+                e,
+                CloudDiagnostic(
+                    CloudFailureCategory.TIMEOUT,
+                    phase,
+                    rootCauseClassName(e),
+                    (System.nanoTime() - startedNs) / 1_000_000,
+                ),
+            )
+        } catch (e: IOException) {
+            throw CloudTransportException(
+                AmbiguousOutcomeKind.CONNECTION_RESET,
+                e,
+                CloudDiagnostic(
+                    classifyTransportFailure(e),
+                    phase,
+                    rootCauseClassName(e),
+                    (System.nanoTime() - startedNs) / 1_000_000,
+                ),
+            )
+        } finally {
             connection.disconnect()
         }
     }
