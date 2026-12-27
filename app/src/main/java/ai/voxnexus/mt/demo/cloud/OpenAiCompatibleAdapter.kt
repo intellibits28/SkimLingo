@@ -85,49 +85,31 @@ class OpenAiCompatibleAdapter(
      * duty (WP-09); the result is never consent and touches no
      * request records.
      */
-    /** I9: list model ids from GET {endpoint}/models; empty on failure. */
-    fun listModels(endpoint: NormalizedEndpoint, apiKey: CharArray): List<String> {
-        val url = endpoint.value.trimEnd('/') + "/models"
-        val response = try {
-            transport.get(url, mapOf("Authorization" to "Bearer " + String(apiKey)))
-        } catch (e: Exception) {
-            return emptyList()
-        }
-        if (response.statusCode !in 200..299) return emptyList()
-        return try {
-            val data = JSONObject(String(response.body, Charsets.UTF_8)).optJSONArray("data")
-                ?: return emptyList()
-            (0 until data.length()).mapNotNull {
-                data.optJSONObject(it)?.optString("id")?.takeIf { id -> id.isNotBlank() }
-            }.filter { id ->
-                val lower = id.lowercase()
-                listOf("embedding", "aqa", "image", "audio", "tts", "whisper",
-                    "dall-e", "moderation", "rerank", "veo", "imagen", "lyria")
-                    .none { lower.contains(it) }
-            }.sorted()
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
-
     fun testConnection(
         endpoint: NormalizedEndpoint,
         apiKey: CharArray,
         modelId: ModelId,
     ): TestConnectionOutcome {
-        val payload = JSONObject()
-            .put("model", modelId.value)
-            .put(
-                "messages",
-                JSONArray().put(
-                    JSONObject().put("role", "user").put("content", "ping"),
-                ),
+        val payloadJson = runCatching {
+            JSONObject()
+                .put("model", modelId.value)
+                .put(
+                    "messages",
+                    JSONArray().put(
+                        JSONObject().put("role", "user").put("content", "ping"),
+                    ),
+                )
+                .put("max_tokens", 16)
+                .put("stream", false)
+                ?.toString()
+        }.getOrNull() ?: (
+            "{\"model\":\"${escapeJsonString(modelId.value)}\"," +
+                "\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]," +
+                "\"max_tokens\":16,\"stream\":false}"
             )
-            .put("max_tokens", 16)
-            .put("stream", false)
         val startedNs = System.nanoTime()
         val response = try {
-            transport.post(request(endpoint, apiKey, payload))
+            transport.post(requestRaw(endpoint, apiKey, payloadJson))
         } catch (e: CloudTransportException) {
             return TestConnectionOutcome.Ambiguous(e.kind, e.diagnostic)
         }
@@ -154,18 +136,149 @@ class OpenAiCompatibleAdapter(
         }
     }
 
+    /**
+     * Explicit Ping / Test Connection returning [ConnectionCheckResult]
+     * with latency and sanitized error text.
+     */
+    fun ping(
+        endpoint: NormalizedEndpoint,
+        apiKey: CharArray,
+        modelId: ModelId,
+    ): ConnectionCheckResult {
+        val startedNs = System.nanoTime()
+        return when (val outcome = testConnection(endpoint, apiKey, modelId)) {
+            is TestConnectionOutcome.Reachable -> {
+                val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L)
+                    .coerceAtLeast(0L)
+                ConnectionCheckResult.Success(latencyMs = elapsedMs)
+            }
+            is TestConnectionOutcome.Rejected -> ConnectionCheckResult.Rejected(
+                code = outcome.rejection.rejectionCode,
+                message = SecretScrubber.scrub(
+                    "Provider rejected the request (${outcome.rejection.rejectionCode}).",
+                ),
+            )
+            is TestConnectionOutcome.Ambiguous -> ConnectionCheckResult.Failure(
+                message = SecretScrubber.scrub(
+                    "Connection check failed (${outcome.kind}).",
+                ),
+                diagnosticSummary = outcome.diagnostic?.summary()?.let {
+                    SecretScrubber.scrub(it)
+                },
+            )
+        }
+    }
+
+    /**
+     * Fetch chat/text model IDs from `GET {endpoint}/models`. Any error
+     * message is sanitized via [SecretScrubber] and never exposes raw secrets
+     * or query strings.
+     */
+    fun listModels(
+        endpoint: NormalizedEndpoint,
+        apiKey: CharArray,
+    ): ModelFetchResult {
+        val url = endpoint.value.trimEnd('/') + "/models"
+        val secretCopy = String(apiKey)
+        val response = try {
+            transport.get(
+                url = url,
+                headers = mapOf("Authorization" to "Bearer $secretCopy"),
+            )
+        } catch (e: CloudTransportException) {
+            val detail = e.diagnostic?.summary()
+                ?: e.message
+                ?: "Network error while fetching models."
+            return ModelFetchResult.Failure(
+                message = SecretScrubber.scrub(detail, listOf(secretCopy)),
+            )
+        } catch (e: Exception) {
+            val detail = e.message ?: "Failed to fetch models."
+            return ModelFetchResult.Failure(
+                message = SecretScrubber.scrub(detail, listOf(secretCopy)),
+            )
+        }
+        if (response.statusCode !in 200..299) {
+            val code = parseErrorCode(response.body)
+            val msg = if (code != null) {
+                "Provider returned HTTP ${response.statusCode} ($code)."
+            } else {
+                "Provider returned HTTP ${response.statusCode}."
+            }
+            return ModelFetchResult.Failure(
+                message = SecretScrubber.scrub(msg, listOf(secretCopy)),
+                httpStatus = response.statusCode,
+            )
+        }
+        val bodyText = String(response.body, Charsets.UTF_8)
+        val ids = parseModelIds(bodyText)
+            ?: return ModelFetchResult.Failure("Provider returned an unreadable models list.")
+        val filtered = ids
+            .asSequence()
+            .filter { id ->
+                val lower = id.lowercase()
+                NON_CHAT_MODEL_KEYWORDS.none { lower.contains(it) }
+            }
+            .distinct()
+            .sorted()
+            .toList()
+        return ModelFetchResult.Success(filtered)
+    }
+
+    private fun parseModelIds(bodyText: String): List<String>? {
+        val jsonIds = runCatching {
+            val data = JSONObject(bodyText).optJSONArray("data") ?: return@runCatching null
+            (0 until data.length()).mapNotNull { idx ->
+                data.optJSONObject(idx)?.optString("id")?.takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+        if (!jsonIds.isNullOrEmpty()) return jsonIds
+        if (!bodyText.contains("\"data\"")) return null
+        // Pure-JVM fallback when org.json stubs return null in unit tests.
+        val matches = MODEL_ID_JSON_REGEX.findAll(bodyText)
+            .map { it.groupValues[1] }
+            .filter { it.isNotBlank() }
+            .toList()
+        return matches.ifEmpty {
+            if (Regex(""""data"\s*:\s*\[\s*]""").containsMatchIn(bodyText)) {
+                emptyList()
+            } else {
+                null
+            }
+        }
+    }
+
     private fun request(
         endpoint: NormalizedEndpoint,
         apiKey: CharArray,
         payload: JSONObject,
+    ): CloudHttpRequest = requestRaw(endpoint, apiKey, payload.toString())
+
+    private fun requestRaw(
+        endpoint: NormalizedEndpoint,
+        apiKey: CharArray,
+        rawJsonBody: String,
     ): CloudHttpRequest = CloudHttpRequest(
         url = endpoint.value.trimEnd('/') + "/chat/completions",
         headers = mapOf(
             "Content-Type" to "application/json",
             "Authorization" to "Bearer " + String(apiKey),
         ),
-        body = payload.toString().toByteArray(Charsets.UTF_8),
+        body = rawJsonBody.toByteArray(Charsets.UTF_8),
     )
+
+    private fun escapeJsonString(raw: String): String = buildString(raw.length) {
+        for (ch in raw) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
+        }
+    }
 
     private fun mapResponse(response: CloudHttpResponse): AdapterOutcome {
         if (response.statusCode in 200..299) {
@@ -255,5 +368,11 @@ class OpenAiCompatibleAdapter(
             setOf(400, 401, 403, 404, 422)
         private val REJECTION_CODE_REGEX =
             Regex("[A-Za-z0-9_.\\-]{1,64}")
+        private val MODEL_ID_JSON_REGEX =
+            Regex(""""id"\s*:\s*"([^"\\]+)"""")
+        private val NON_CHAT_MODEL_KEYWORDS = listOf(
+            "embedding", "aqa", "image", "audio", "tts", "whisper",
+            "dall-e", "moderation", "rerank", "veo", "imagen", "lyria",
+        )
     }
 }

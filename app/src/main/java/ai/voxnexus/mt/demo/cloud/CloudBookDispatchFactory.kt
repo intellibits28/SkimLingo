@@ -6,20 +6,42 @@ import ai.voxnexus.mt.demo.translation.TranslationProvider
 import android.content.Context
 
 /**
- * WP-06B single construction point for Cloud book dispatch.
- * Builds stores/coordinator/adapter/transport from app context.
- * No key material is held, logged, or exposed here: the
- * coordinator retrieves the credential at dispatch time only,
- * and Test Connection wipes its copy after the call.
+ * Single construction & execution point for Cloud book dispatch, single-text
+ * translation, explicit Ping, and model listing.
+ *
+ * Raw API keys are resolved via [SecretKeyStore.readForExecution] only inside
+ * this network/execution layer and wiped from memory after each call.
  */
-class CloudBookDispatchFactory(context: Context) : CloudBookSession {
+class CloudBookDispatchFactory internal constructor(
+    private val configProvider: () -> CloudConfigLoad,
+    private val secretKeyStore: SecretKeyStore,
+    private val legacyCredentialStore: CredentialStore?,
+    private val consentStore: ConsentStore,
+    private val modeStore: AppModeStore,
+    private val transport: CloudTransport,
+    private val requestStoreProvider: () -> CloudRequestStore,
+    private val baselineProvider: () -> BaselineAsset?,
+) : CloudBookSession {
 
-    private val appContext = context.applicationContext
-    private val configStore = CloudConfigStore(appContext)
-    private val credentialStore = CredentialStore(appContext)
-    private val consentStore = SharedPreferencesConsentStore(appContext)
-    private val modeStore = SharedPreferencesAppModeStore(appContext)
-    private val transport: CloudTransport = HttpUrlConnectionTransport()
+    constructor(context: Context) : this(
+        configProvider = CloudConfigStore(context.applicationContext)::load,
+        secretKeyStore = AndroidSecretKeyStore(context.applicationContext),
+        legacyCredentialStore = CredentialStore(context.applicationContext),
+        consentStore = SharedPreferencesConsentStore(context.applicationContext),
+        modeStore = SharedPreferencesAppModeStore(context.applicationContext),
+        transport = HttpUrlConnectionTransport(),
+        requestStoreProvider = { sharedRequestStore(context.applicationContext) },
+        baselineProvider = {
+            runCatching {
+                val text = context.applicationContext.assets
+                    .open(BASELINE_ASSET_PATH)
+                    .bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }
+                BaselineSkillAssets.parseBaseline(text)
+            }.getOrNull()
+        },
+    )
+
     private val composer = PromptComposer()
 
     @Volatile
@@ -35,31 +57,51 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
     @Volatile
     private var lastProvider: BookCloudTranslationProvider? = null
 
-    // WP-07 Gap 3: one process-wide store/database shared by the
-    // book and Home single-text paths (see companion). A duplicate
-    // instance would also split CloudRequestStore's dedupe lock.
     private val requestStore: CloudRequestStore
-        get() = sharedRequestStore(appContext)
+        get() = requestStoreProvider()
 
     private fun currentConfig(): CloudConfig? =
-        (configStore.load() as? CloudConfigLoad.Loaded)?.config
+        (configProvider() as? CloudConfigLoad.Loaded)?.config
 
-    private fun baseline(): BaselineAsset? = runCatching {
-        val text = appContext.assets
-            .open(BASELINE_ASSET_PATH)
-            .bufferedReader(Charsets.UTF_8)
-            .use { it.readText() }
-        BaselineSkillAssets.parseBaseline(text)
+    private fun baseline(): BaselineAsset? = baselineProvider()
+
+    private fun resolveActiveSecret(providerId: String): CharArray? = runCatching {
+        val legacy = legacyCredentialStore
+        val store = secretKeyStore
+        if (legacy != null && store is AndroidSecretKeyStore) {
+            store.migrateLegacyIfNeeded(providerId, legacy)
+        }
+        store.readForExecution(providerId)
     }.getOrNull()
+
+    private fun resolveActiveMarker(providerId: String): Long = runCatching {
+        val legacy = legacyCredentialStore
+        val store = secretKeyStore
+        if (legacy != null && store is AndroidSecretKeyStore) {
+            store.migrateLegacyIfNeeded(providerId, legacy)
+        }
+        store.marker(providerId)
+    }.getOrDefault(0L)
 
     private fun coordinator(config: CloudConfig): CloudDispatchCoordinator =
         CloudDispatchCoordinator(
             store = requestStore,
             adapter = OpenAiCompatibleAdapter(transport, config.providerId),
             transport = transport,
-            credentialProvider = { credentialStore.retrieve() },
-            configProvider = { configStore.load() },
-            markerProvider = { credentialStore.marker() },
+            credentialProvider = {
+                val activeId = currentConfig()?.providerId?.value ?: config.providerId.value
+                val secret = resolveActiveSecret(activeId)
+                if (secret != null) {
+                    CredentialRetrieval.Available(secret)
+                } else {
+                    CredentialRetrieval.NoCredential
+                }
+            },
+            configProvider = configProvider,
+            markerProvider = {
+                val activeId = currentConfig()?.providerId?.value ?: config.providerId.value
+                resolveActiveMarker(activeId)
+            },
         )
 
     override fun isCloudMode(): Boolean =
@@ -71,32 +113,29 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
     ): CloudJobStart {
         val config = currentConfig()
             ?: return CloudJobStart.Paused(CloudPauseReason.CONSENT_INVALID)
-        // FallbackGuard applies only with a configured fallback
-        // target (Gap 2: none yet); existing consent gate stands.
         retryAttempt = 0
         retryNotBeforeMs = 0L
         val baseline = baseline()
             ?: return CloudJobStart.Paused(CloudPauseReason.BASELINE_MISSING)
-        // Engine identity depends on prompt composition (incl.
-        // glossary), not payload; a fixed probe payload derives
-        // the same digest every segment of this job will carry.
-        return CloudJobStart.Ready(composer.compose(
-            config = config,
-            baseline = baseline,
-            skill = null,
-            tone = null,
-            genre = null,
-            glossary = glossary
-                .filter { it.sourceTerm.isNotBlank() && it.targetTerm.isNotBlank() }
-                .map { GlossaryEntry(it.sourceTerm, it.targetTerm) }
-                .ifEmpty { null },
-            contextPolicyId = null,
-            contextPolicyVersion = null,
-            contextText = null,
-            sourceLanguage = pair.source,
-            targetLanguage = pair.target,
-            sourcePayload = "job-identity",
-        ).engineIdentity.identityHash)
+        return CloudJobStart.Ready(
+            composer.compose(
+                config = config,
+                baseline = baseline,
+                skill = null,
+                tone = null,
+                genre = null,
+                glossary = glossary
+                    .filter { it.sourceTerm.isNotBlank() && it.targetTerm.isNotBlank() }
+                    .map { GlossaryEntry(it.sourceTerm, it.targetTerm) }
+                    .ifEmpty { null },
+                contextPolicyId = null,
+                contextPolicyVersion = null,
+                contextText = null,
+                sourceLanguage = pair.source,
+                targetLanguage = pair.target,
+                sourcePayload = "job-identity",
+            ).engineIdentity.identityHash,
+        )
     }
 
     override fun provider(
@@ -115,7 +154,9 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
             composer = composer,
             baseline = baseline,
             configProvider = { currentConfig() },
-            markerProvider = { credentialStore.marker() },
+            markerProvider = {
+                currentConfig()?.providerId?.value?.let(::resolveActiveMarker) ?: 0L
+            },
             consentStore = consentStore,
             bookSha256 = bookSha256,
             jobId = jobId,
@@ -127,37 +168,45 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
             jitterProvider = {
                 kotlin.random.Random.nextDouble(-0.2, 0.2)
             },
-            // Transport response carries no headers (zero-change
-            // boundary); Retry-After source needs separate scope.
             retryAfterHeaderProvider = { null },
         ).also { lastProvider = it }
     }
 
     /**
      * WP-07 Home single-text provider on this factory's shared
-     * coordinator/adapter/transport/request store. No duplicate
-     * CloudRequestDatabase instance; consent/pause invariants live
-     * in SingleTextCloudProvider (isConsented gate, OUTCOME_UNKNOWN
-     * explicit-only, I8 cache bypass, no glossary).
+     * coordinator/adapter/transport/request store.
      */
     fun singleTextProvider(
         onPause: (CloudPause) -> Unit,
     ): SingleTextCloudProvider {
         val config = currentConfig()
+        val fallbackId = config?.providerId ?: ProviderId("cloud")
         return SingleTextCloudProvider(
             coordinator = CloudDispatchCoordinator(
                 store = requestStore,
-                adapter = OpenAiCompatibleAdapter(
-                    transport, config?.providerId ?: ProviderId("cloud")),
+                adapter = OpenAiCompatibleAdapter(transport, fallbackId),
                 transport = transport,
-                credentialProvider = { credentialStore.retrieve() },
-                configProvider = { configStore.load() },
-                markerProvider = { credentialStore.marker() },
+                credentialProvider = {
+                    val activeId = currentConfig()?.providerId?.value
+                        ?: return@CloudDispatchCoordinator CredentialRetrieval.NoCredential
+                    val secret = resolveActiveSecret(activeId)
+                    if (secret != null) {
+                        CredentialRetrieval.Available(secret)
+                    } else {
+                        CredentialRetrieval.NoCredential
+                    }
+                },
+                configProvider = configProvider,
+                markerProvider = {
+                    currentConfig()?.providerId?.value?.let(::resolveActiveMarker) ?: 0L
+                },
             ),
             composer = composer,
             baseline = baseline(),
             configProvider = { currentConfig() },
-            markerProvider = { credentialStore.marker() },
+            markerProvider = {
+                currentConfig()?.providerId?.value?.let(::resolveActiveMarker) ?: 0L
+            },
             consentStore = consentStore,
             onPause = onPause,
             jitterProvider = {
@@ -171,10 +220,6 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
     }
 
     override fun retry(pause: CloudPause) {
-        // Explicit user action only (I5/D1); the next dispatch of
-        // the same identity abandons the unknown record and links
-        // the new attempt. Nothing is dispatched by this call
-        // itself, and D4 pacing delays that next dispatch.
         pendingAttemptOf = pause.requestId
         retryAttempt = (pause.retryAttempt + 1)
             .coerceAtMost(RetryPolicy.MAX_RETRIES)
@@ -191,16 +236,12 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
 
     /**
      * Real Test Connection (I4): explicit user action only.
-     * Returns null when not configured / no key. The secret copy
-     * is wiped after the call and never logged. Result is never
-     * consent and touches no request records.
+     * Resolves key via [SecretKeyStore.readForExecution] inside this
+     * network/IO layer and wipes it immediately afterwards.
      */
     fun testConnection(): TestConnectionOutcome? {
         val config = currentConfig() ?: return null
-        val secret = when (val retrieval = credentialStore.retrieve()) {
-            is CredentialRetrieval.Available -> retrieval.secret
-            else -> return null
-        }
+        val secret = resolveActiveSecret(config.providerId.value) ?: return null
         return try {
             OpenAiCompatibleAdapter(transport, config.providerId)
                 .testConnection(config.endpoint, secret, config.modelId)
@@ -209,18 +250,117 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
         }
     }
 
-    /** I9: fetch /models for saved config; empty on failure. */
-    fun fetchModels(): List<String> {
-        val config = currentConfig() ?: return emptyList()
-        val secret = when (val retrieval = credentialStore.retrieve()) {
-            is CredentialRetrieval.Available -> retrieval.secret
-            else -> return emptyList()
-        }
-        return try {
-            OpenAiCompatibleAdapter(transport, config.providerId)
-                .listModels(config.endpoint, secret)
+    /**
+     * Explicit Ping returning [ConnectionCheckResult].
+     * When [transientDraftKey] is non-blank, uses that transient draft
+     * key without persisting it; otherwise resolves the saved key for the
+     * profile via [SecretKeyStore.readForExecution].
+     */
+    fun ping(
+        profile: CloudProviderProfile? = null,
+        transientDraftKey: CharArray? = null,
+        clearKeyRequested: Boolean = false,
+    ): ConnectionCheckResult {
+        var resolvedSecret: CharArray? = null
+        var draftRawForScrub: String? = null
+        try {
+            val config = if (profile != null) {
+                profile.toCloudConfig().getOrElse { err ->
+                    return ConnectionCheckResult.Failure(
+                        message = SecretScrubber.scrub(
+                            err.message ?: "Invalid provider configuration.",
+                        ),
+                    )
+                }
+            } else {
+                currentConfig() ?: return ConnectionCheckResult.NotConfigured
+            }
+            val draftNonBlank = transientDraftKey?.takeIf { key ->
+                key.any { !it.isWhitespace() }
+            }
+            resolvedSecret = when {
+                draftNonBlank != null -> {
+                    val trimmed = String(draftNonBlank).trim()
+                    draftRawForScrub = trimmed
+                    trimmed.toCharArray()
+                }
+                clearKeyRequested -> return ConnectionCheckResult.NotConfigured
+                else -> resolveActiveSecret(config.providerId.value)
+                    ?: return ConnectionCheckResult.NotConfigured
+            }
+            val secretCopyForScrub = draftRawForScrub ?: String(resolvedSecret)
+            val result = OpenAiCompatibleAdapter(transport, config.providerId)
+                .ping(config.endpoint, resolvedSecret, config.modelId)
+            return when (result) {
+                is ConnectionCheckResult.Success -> result
+                is ConnectionCheckResult.Rejected -> ConnectionCheckResult.Rejected(
+                    code = result.code,
+                    message = SecretScrubber.scrub(result.message, listOf(secretCopyForScrub)),
+                )
+                is ConnectionCheckResult.Failure -> ConnectionCheckResult.Failure(
+                    message = SecretScrubber.scrub(result.message, listOf(secretCopyForScrub)),
+                    diagnosticSummary = result.diagnosticSummary?.let {
+                        SecretScrubber.scrub(it, listOf(secretCopyForScrub))
+                    },
+                )
+                ConnectionCheckResult.NotConfigured -> ConnectionCheckResult.NotConfigured
+            }
         } finally {
-            secret.fill('\u0000')
+            resolvedSecret?.fill('\u0000')
+            transientDraftKey?.fill('\u0000')
+        }
+    }
+
+    /**
+     * Fetches text-generation models for the given [endpoint].
+     * Uses [transientDraftKey] without persisting when non-blank; otherwise
+     * resolves the saved key for [providerId] via [SecretKeyStore.readForExecution].
+     */
+    fun fetchModels(
+        providerId: String,
+        endpoint: String,
+        transientDraftKey: CharArray? = null,
+        clearKeyRequested: Boolean = false,
+    ): ModelFetchResult {
+        var resolvedSecret: CharArray? = null
+        var draftRawForScrub: String? = null
+        try {
+            val normalizedEndpoint = NormalizedEndpoint.normalize(endpoint.trim()).getOrElse { err ->
+                return ModelFetchResult.Failure(
+                    message = SecretScrubber.scrub(err.message ?: "Invalid https endpoint."),
+                )
+            }
+            val pid = runCatching { ProviderId(providerId.trim()) }
+                .getOrElse { ProviderId("custom") }
+            val draftNonBlank = transientDraftKey?.takeIf { key ->
+                key.any { !it.isWhitespace() }
+            }
+            resolvedSecret = when {
+                draftNonBlank != null -> {
+                    val trimmed = String(draftNonBlank).trim()
+                    draftRawForScrub = trimmed
+                    trimmed.toCharArray()
+                }
+                clearKeyRequested -> return ModelFetchResult.MissingCredentials
+                else -> {
+                    val cleanId = providerId.trim()
+                    if (cleanId.isEmpty()) return ModelFetchResult.MissingCredentials
+                    resolveActiveSecret(cleanId) ?: return ModelFetchResult.MissingCredentials
+                }
+            }
+            val secretCopyForScrub = draftRawForScrub ?: String(resolvedSecret)
+            return when (val res = OpenAiCompatibleAdapter(transport, pid)
+                .listModels(normalizedEndpoint, resolvedSecret)) {
+                is ModelFetchResult.Success -> res
+                is ModelFetchResult.Failure -> ModelFetchResult.Failure(
+                    message = SecretScrubber.scrub(res.message, listOf(secretCopyForScrub)),
+                    httpStatus = res.httpStatus,
+                )
+                ModelFetchResult.MissingCredentials -> ModelFetchResult.MissingCredentials
+            }
+        } finally {
+            resolvedSecret?.fill('\u0000')
+            transientDraftKey?.fill('\u0000')
         }
     }
 
@@ -239,7 +379,8 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
             sharedStore ?: synchronized(this) {
                 sharedStore ?: CloudRequestStore(
                     CloudRequestDatabase.create(
-                        context.applicationContext),
+                        context.applicationContext,
+                    ),
                 ).also { sharedStore = it }
             }
     }

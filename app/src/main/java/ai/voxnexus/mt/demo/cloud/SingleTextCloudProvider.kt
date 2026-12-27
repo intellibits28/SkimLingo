@@ -138,7 +138,12 @@ class SingleTextCloudProvider(
     override fun cancel() { /* coordinator resolves ambiguity */ }
 
     private fun pauseFailure(detail: String) = ProviderResult.Failed(
-        TranslationFailure(TranslationFailureKind.CANCELLED, false, detail))
+        TranslationFailure(
+            TranslationFailureKind.CANCELLED,
+            false,
+            SecretScrubber.scrub(detail),
+        ),
+    )
 
     companion object {
         /**
