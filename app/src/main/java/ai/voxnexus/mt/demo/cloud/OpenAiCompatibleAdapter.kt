@@ -99,6 +99,11 @@ class OpenAiCompatibleAdapter(
                 ?: return emptyList()
             (0 until data.length()).mapNotNull {
                 data.optJSONObject(it)?.optString("id")?.takeIf { id -> id.isNotBlank() }
+            }.filter { id ->
+                val lower = id.lowercase()
+                listOf("embedding", "aqa", "image", "audio", "tts", "whisper",
+                    "dall-e", "moderation", "rerank", "veo", "imagen", "lyria")
+                    .none { lower.contains(it) }
             }.sorted()
         } catch (e: Exception) {
             emptyList()
