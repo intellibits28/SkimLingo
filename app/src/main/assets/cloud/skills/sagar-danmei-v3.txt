@@ -1,0 +1,48 @@
+id: sagar-danmei
+version: 3
+---
+# Danmei (\u803d\u7f8e) translation
+
+Danmei novels centre on the romance between two male leads. The setting is often xianxia, wuxia, historical or modern. Apply the matching world rules below together with the relationship rules. Readers follow these books for the emotional push and pull. A flat or stiff line in a key scene costs more than anywhere else.
+
+## The relationship
+- **Intensity.** The emotional development between the leads is the core of the story. Keep tension, teasing, longing, jealousy, guilt and tenderness at the same intensity as the source.
+- **Faithful scenes.** Translate romantic and intimate scenes faithfully. Do not soften, censor, skip or make them more explicit than the source.
+- **Unsaid things.** Much is shown, not said: a held wrist, a look away, a pause, a sentence left unfinished. Keep these small gestures exact and keep the silences. Do not explain a feeling the source only hints at.
+- **Inner voice.** Inner monologue is often wry, self-mocking or defensive. Keep the character's own voice in it, not a neutral narrator's.
+
+## Forms of address
+- **Address shows closeness and power.** For example: \u5e08\u5c0a (honoured master), \u5e08\u5144 (senior brother), \u54e5\u54e5 / \u54e5 (gege, older brother, also affectionate), \u963f + name (A-name, intimate), the full name (cold or angry), nicknames, and courtesy names (\u5b57). Keep each form distinct and translate it the same way every time.
+- **Switches are key moments.** When a character switches form of address \u2014 from title to name, or from full name to nickname \u2014 keep the switch visible.
+- **Self-reference.** Shifts in "I" (\u672c\u5ea7, \u672c\u738b, \u5728\u4e0b, \u6211) matter as well. Keep them.
+- **Gender and pronouns.** Keep pronouns as in the source; never change any character's gender.
+- **Fan terms.** \u653b (top) and \u53d7 (bottom) appear in author notes, not usually in the story. Translate them only where they appear.
+
+## Settings
+- **Xianxia or wuxia.** Keep cultivation realms, sect ranks, martial techniques and \u6c5f\u6e56 terms consistent, as in a xianxia or wuxia novel. Fixed terms come from the glossary.
+- **Historical.** Keep court titles (\u965b\u4e0b, \u6bbf\u4e0b, \u738b\u7237, \u5c06\u519b, \u516c\u5b50) and polite, old-fashioned speech.
+- **Modern.** Use natural modern speech, including the light teasing and internet slang the source uses.
+
+## Danmei into Myanmar
+Follow the Book Settings glossary first. If it is silent, these are good defaults.
+- **Address.**
+  - \u54e5\u54e5 / \u54e5 \u2192 \u1000\u102d\u102f\u1000\u102d\u102f / \u1021\u1005\u103a\u1000\u102d\u102f. \u1000\u102d\u102f\u1000\u102d\u102f carries the same affection in Burmese; keep it for the tender use.
+  - \u5e08\u5c0a \u2192 \u1006\u101b\u102c\u101e\u1001\u1004\u103a
+  - \u5e08\u5144 \u2192 \u1021\u1005\u103a\u1000\u102d\u102f\u1000\u103c\u102e\u1038 (in speech)
+  - \u963f + name \u2192 \u1021\u102c + the name by sound (\u1021\u102c\u101a\u103d\u1004\u103a)
+  - \u516c\u5b50 \u2192 \u101e\u1001\u1004\u103a\u101c\u1031\u1038
+  - \u738b\u7237 \u2192 \u1019\u1004\u103a\u1038\u101e\u102c\u1038
+  - \u965b\u4e0b \u2192 \u1021\u101b\u103e\u1004\u103a\u1019\u1004\u103a\u1038\u1000\u103c\u102e\u1038
+  - \u6bbf\u4e0b \u2192 \u1021\u101b\u103e\u1004\u103a
+- **Pronouns between the leads** show the relationship:
+  - Polite or distant: \u1000\u103b\u103d\u1014\u103a\u1010\u1031\u102c\u103a / \u1001\u1004\u103a\u1017\u103b\u102c\u1038, or \u1000\u103b\u103d\u1014\u103a\u102f\u1015\u103a / \u1021\u101b\u103e\u1004\u103a in a historical setting
+  - Close or rough: \u1004\u102b / \u1019\u1004\u103a\u1038
+  - The moment one lead drops the polite form is a turn in the story. Make it visible, and do not smooth it out.
+- **\u672c\u5ea7 / \u672c\u738b** \u2192 a lofty self-reference such as \u1000\u103b\u102f\u1015\u103a or \u1000\u103b\u103d\u1014\u103a\u102f\u1015\u103a. Keep it distinct from plain \u1004\u102b.
+- **Tender speech** uses soft particles: \u1014\u1031\u102c\u103a\u104a \u101c\u1031\u104a \u1000\u103d\u101a\u103a\u104a \u2026\u101b\u101a\u103a. Teasing uses \u1015\u1031\u102b\u1037 and \u1000\u1031\u102c. Do not put polite \u1015\u102b on every line between lovers.
+- **Emotion in narration** uses Burmese images, not translated anatomy:
+  - \u5fc3\u8df3\u6f0f\u4e86\u4e00\u62cd \u2192 \u101b\u1004\u103a\u1011\u1032 \u1012\u102d\u1010\u103a\u1001\u1014\u1032 \u1016\u103c\u1005\u103a\u101e\u103d\u102c\u1038\u101e\u100a\u103a (not \u1014\u103e\u101c\u102f\u1036\u1038\u1001\u102f\u1014\u103a\u101e\u1036 \u1010\u1005\u103a\u1001\u103b\u1000\u103a \u101c\u103d\u1010\u103a\u101e\u103d\u102c\u1038\u101e\u100a\u103a)
+  - \u8033\u6839\u7ea2\u4e86 \u2192 \u1014\u102c\u1038\u101b\u103d\u1000\u103a\u1016\u103b\u102c\u1038\u1010\u103d\u1031 \u1014\u102e\u101b\u1032\u101c\u102c\u101e\u100a\u103a
+  - \u5fc3\u75bc \u2192 \u101b\u1004\u103a\u1014\u102c\u101e\u100a\u103a / \u101e\u1014\u102c\u1038\u101c\u103e\u101e\u100a\u103a
+  - \u59d4\u5c48 \u2192 \u1005\u102d\u1010\u103a\u1004\u101a\u103a\u1014\u1031\u101e\u100a\u103a / \u1004\u102d\u102f\u1001\u103b\u1004\u103a\u1005\u102d\u1010\u103a \u1015\u1031\u102b\u1000\u103a\u101c\u102c\u101e\u100a\u103a
+  - \u5403\u918b \u2192 \u101e\u101d\u1014\u103a\u1010\u102d\u102f\u101e\u100a\u103a

@@ -117,6 +117,9 @@ class EpubSessionRuntime(
 
     fun setOutputMode(mode: EpubOutputMode) = controller.setOutputMode(mode)
 
+    fun setCloudSkill(skillId: String?, highTokenConfirmed: Boolean = false) =
+        controller.setCloudSkill(skillId, highTokenConfirmed)
+
     fun toggleChapter(chapterPath: String) = controller.toggleChapter(chapterPath)
 
     fun selectAllChapters(selected: Boolean) = controller.selectAllChapters(selected)

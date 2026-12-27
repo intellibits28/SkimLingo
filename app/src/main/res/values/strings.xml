@@ -324,5 +324,16 @@
     <string name="cloud_recovery_item" tools:ignore="MissingTranslation">%1$s / %2$s</string>
     <string name="cloud_recovery_discard" tools:ignore="MissingTranslation">Discard</string>
     <string name="cloud_recovery_discard_failed" tools:ignore="MissingTranslation">That request could not be discarded. It is still listed.</string>
+    <string name="cloud_skill_bar" tools:ignore="MissingTranslation">Cloud skill: %1$s</string>
+    <string name="cloud_skill_none" tools:ignore="MissingTranslation">None (default)</string>
+    <string name="cloud_skill_choose" tools:ignore="MissingTranslation">Choose</string>
+    <string name="cloud_skill_picker_title" tools:ignore="MissingTranslation">Cloud book skill</string>
+    <string name="cloud_skill_picker_hint" tools:ignore="MissingTranslation">Optional style or genre guide sent with Cloud book prompts. Default is None.</string>
+    <string name="cloud_skill_close" tools:ignore="MissingTranslation">Close</string>
+    <string name="cloud_skill_mtt_note" tools:ignore="MissingTranslation">Myanmar literary fiction only (~10.5K extra input tokens per block)</string>
+    <string name="cloud_skill_mtt_confirm_title" tools:ignore="MissingTranslation">Enable Mya Than Tint literary style?</string>
+    <string name="cloud_skill_mtt_confirm_body" tools:ignore="MissingTranslation">This literary-fiction persona prompt adds about 10,500 input tokens per block and increases provider token usage. Use only for Myanmar literary fiction. Cancel keeps your current selection.</string>
+    <string name="cloud_skill_mtt_confirm_enable" tools:ignore="MissingTranslation">Enable</string>
+    <string name="cloud_skill_mtt_confirm_cancel" tools:ignore="MissingTranslation">Cancel</string>
 
 </resources>

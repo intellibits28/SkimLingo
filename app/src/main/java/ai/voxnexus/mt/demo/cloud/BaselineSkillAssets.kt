@@ -5,7 +5,9 @@ package ai.voxnexus.mt.demo.cloud
  * Assets are versioned UTF-8 text with an explicit id/version header;
  * content is separately owner-approved. Loading fails closed on any
  * malformed asset -- never silently skipped, defaulted, or replaced.
- * No Sagar-derived text (no LICENSE); no user-imported Skills (P-05a).
+ * Stage 2 skill texts follow OD-S4 using Saturngod's 2026-12-20
+ * permission for SKILL.md texts only; zero Sagar application code
+ * and zero user-imported Skills (P-05a).
  */
 data class BaselineAsset(
     val id: String,

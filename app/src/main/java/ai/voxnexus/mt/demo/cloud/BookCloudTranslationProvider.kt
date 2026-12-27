@@ -49,12 +49,28 @@ interface CloudBookSession {
      */
     fun jobStart(pair: LanguagePair, glossary: List<BookGlossaryEntry>): CloudJobStart
 
+    fun jobStart(
+        pair: LanguagePair,
+        glossary: List<BookGlossaryEntry>,
+        skillId: String?,
+        highTokenSkillConfirmed: Boolean = false,
+    ): CloudJobStart = jobStart(pair, glossary)
+
     fun provider(
         bookSha256: String,
         jobId: String,
         glossary: List<BookGlossaryEntry>,
         onPause: (CloudPause) -> Unit,
     ): TranslationProvider
+
+    fun provider(
+        bookSha256: String,
+        jobId: String,
+        glossary: List<BookGlossaryEntry>,
+        onPause: (CloudPause) -> Unit,
+        skillId: String?,
+        highTokenSkillConfirmed: Boolean = false,
+    ): TranslationProvider = provider(bookSha256, jobId, glossary, onPause)
 
     /** Caller persisted the segment output; clear stored payload. */
     fun confirmPersisted()
@@ -94,6 +110,8 @@ class BookCloudTranslationProvider(
     private val jitterProvider: () -> Double = { 0.0 },
     /** Retry-After header seam; transport exposes no headers yet. */
     private val retryAfterHeaderProvider: () -> String? = { null },
+    private val skill: SkillAsset? = null,
+    private val skillResolver: ((String) -> CloudSkillResolution)? = null,
 ) : TranslationProvider {
 
     private val pendingComplete = ArrayDeque<String>()
@@ -139,10 +157,22 @@ class BookCloudTranslationProvider(
             )
             return pauseFailure("cloud-retry-pacing")
         }
+        val resolvedSkill = if (skillResolver != null) {
+            when (val resolution = skillResolver.invoke(request.pair.target)) {
+                CloudSkillResolution.None -> null
+                is CloudSkillResolution.Resolved -> resolution.asset
+                is CloudSkillResolution.Rejected -> {
+                    onPause(CloudPause(CloudPauseReason.NOT_DISPATCHED, attemptOfProvider()))
+                    return pauseFailure("cloud-skill-rejected")
+                }
+            }
+        } else {
+            skill
+        }
         val composed = composer.compose(
             config = config,
             baseline = baseline,
-            skill = null,
+            skill = resolvedSkill,
             tone = null,
             genre = null,
             glossary = glossary
