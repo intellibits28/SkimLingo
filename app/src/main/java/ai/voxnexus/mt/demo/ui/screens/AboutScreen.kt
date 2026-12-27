@@ -6,6 +6,7 @@ import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.model.PreparedModel
 import ai.voxnexus.mt.demo.ui.Languages
 import ai.voxnexus.mt.demo.ui.Links
+import ai.voxnexus.mt.demo.ui.Messages
 import ai.voxnexus.mt.demo.ui.components.VoxCard
 import ai.voxnexus.mt.demo.ui.components.VoxDivider
 import ai.voxnexus.mt.demo.ui.components.VoxLinkText
@@ -29,9 +30,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
@@ -49,8 +57,15 @@ fun AboutScreen(
     onImport: () -> Unit,
     onLicenses: () -> Unit,
     onBack: () -> Unit,
+    canDeleteModel: Boolean = false,
+    modelActionBusy: Boolean = false,
+    onDeleteModel: () -> Unit = {},
 ) {
     val c = LocalVox.current
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    LaunchedEffect(canDeleteModel, modelActionBusy) {
+        if (!canDeleteModel || modelActionBusy) showDeleteConfirm = false
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -75,25 +90,46 @@ fun AboutScreen(
             VoxCard(Modifier.fillMaxWidth(), padding = 0.dp) {
                 val rows = buildList {
                     add(stringResource(R.string.about_app_version) to BuildConfig.VERSION_NAME)
-                    if (model is ModelState.Ready) {
-                        val i = model.info
-                        add(stringResource(R.string.about_engine_version) to "voxnexus-mt ${i.engineVersion}")
-                        add(stringResource(R.string.about_model) to i.modelName)
-                        add(stringResource(R.string.about_model_size) to stringResource(R.string.unit_mb, (i.modelBytes shr 20).toInt()))
-                        add(
-                            stringResource(R.string.about_model_source) to stringResource(
-                                when (i.modelSource) {
-                                    PreparedModel.Source.BUNDLED -> R.string.about_source_bundled
-                                    PreparedModel.Source.IMPORTED -> R.string.about_source_imported
-                                    PreparedModel.Source.PUSHED -> R.string.about_source_pushed
-                                }
+                    when (model) {
+                        is ModelState.Ready -> {
+                            val i = model.info
+                            add(stringResource(R.string.about_engine_version) to "voxnexus-mt ${i.engineVersion}")
+                            add(stringResource(R.string.about_model) to i.modelName)
+                            add(stringResource(R.string.about_model_size) to stringResource(R.string.unit_mb, (i.modelBytes shr 20).toInt()))
+                            add(
+                                stringResource(R.string.about_model_source) to stringResource(
+                                    when (i.modelSource) {
+                                        PreparedModel.Source.BUNDLED -> R.string.about_source_bundled
+                                        PreparedModel.Source.IMPORTED -> R.string.about_source_imported
+                                        PreparedModel.Source.PUSHED -> R.string.about_source_pushed
+                                    }
+                                )
                             )
+                            add(stringResource(R.string.about_cpu) to i.cpuVariant)
+                            add(stringResource(R.string.about_languages) to i.languages.size.toString())
+                            add(stringResource(R.string.about_load_time) to stringResource(R.string.unit_ms, (i.copyMs + i.initMs).toInt()))
+                        }
+                        is ModelState.Preparing -> add(
+                            stringResource(R.string.about_model) to stringResource(
+                                R.string.status_preparing,
+                                (model.progress * 100).toInt(),
+                            ),
                         )
-                        add(stringResource(R.string.about_cpu) to i.cpuVariant)
-                        add(stringResource(R.string.about_languages) to i.languages.size.toString())
-                        add(stringResource(R.string.about_load_time) to stringResource(R.string.unit_ms, (i.copyMs + i.initMs).toInt()))
-                    } else {
-                        add(stringResource(R.string.about_model) to stringResource(R.string.status_no_model))
+                        is ModelState.Importing -> add(
+                            stringResource(R.string.about_model) to stringResource(
+                                R.string.status_importing,
+                                (model.progress * 100).toInt(),
+                            ),
+                        )
+                        ModelState.Loading -> add(
+                            stringResource(R.string.about_model) to stringResource(R.string.status_loading),
+                        )
+                        is ModelState.Failed -> add(
+                            stringResource(R.string.about_model) to Messages.model(model.error).resolve(),
+                        )
+                        ModelState.NoModel -> add(
+                            stringResource(R.string.about_model) to stringResource(R.string.status_no_model),
+                        )
                     }
                 }
                 rows.forEachIndexed { idx, (k, v) ->
@@ -104,7 +140,22 @@ fun AboutScreen(
 
             Spacer(Modifier.height(VoxDimens.gap))
             VoxCard(Modifier.fillMaxWidth(), padding = 0.dp) {
-                ActionRow(stringResource(R.string.about_import), "vnmt.aboutImport", onImport)
+                ActionRow(
+                    text = stringResource(R.string.about_import),
+                    tag = "vnmt.aboutImport",
+                    enabled = !modelActionBusy,
+                    onClick = onImport,
+                )
+                if (canDeleteModel) {
+                    VoxDivider(Modifier.padding(horizontal = VoxDimens.cardPadding))
+                    ActionRow(
+                        text = stringResource(R.string.about_delete_model),
+                        tag = "vnmt.aboutDeleteModel",
+                        enabled = !modelActionBusy,
+                        destructive = true,
+                        onClick = { showDeleteConfirm = true },
+                    )
+                }
                 VoxDivider(Modifier.padding(horizontal = VoxDimens.cardPadding))
                 VoxLinkText(
                     stringResource(R.string.model_download_reference, Links.MODEL_URL),
@@ -170,6 +221,52 @@ fun AboutScreen(
             )
         }
     }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            modifier = Modifier.testTag("vnmt.aboutDeleteModelDialog"),
+            title = {
+                Text(
+                    stringResource(R.string.about_delete_model_title),
+                    style = VoxType.header,
+                    color = c.ink,
+                )
+            },
+            text = {
+                Text(
+                    stringResource(R.string.about_delete_model_body),
+                    style = VoxType.body,
+                    color = c.ink,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteModel()
+                    },
+                    modifier = Modifier.testTag("vnmt.aboutDeleteModelConfirm"),
+                ) {
+                    Text(
+                        stringResource(R.string.about_delete_model_confirm),
+                        color = c.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDeleteConfirm = false },
+                    modifier = Modifier.testTag("vnmt.aboutDeleteModelCancel"),
+                ) {
+                    Text(
+                        stringResource(R.string.about_delete_model_cancel),
+                        color = c.muted,
+                    )
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -222,18 +319,29 @@ private fun InfoRow(key: String, value: String) {
 }
 
 @Composable
-private fun ActionRow(text: String, tag: String, onClick: () -> Unit) {
+private fun ActionRow(
+    text: String,
+    tag: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+) {
     val c = LocalVox.current
+    val textColor = when {
+        !enabled -> c.muted
+        destructive -> c.error
+        else -> c.primaryText
+    }
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = VoxDimens.cardPadding, vertical = 10.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, Modifier.weight(1f), style = VoxType.body, color = c.primaryText)
+        Text(text, Modifier.weight(1f), style = VoxType.body, color = textColor)
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.muted)
     }
 }

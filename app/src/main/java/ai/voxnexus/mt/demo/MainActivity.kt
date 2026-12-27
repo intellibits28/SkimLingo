@@ -115,6 +115,10 @@ class MainActivity : ComponentActivity() {
         val ui by vm.ui.collectAsStateWithLifecycle()
         val epubUi by vm.epubUi.collectAsStateWithLifecycle()
         val model by vm.model.collectAsStateWithLifecycle()
+        val hasImportedModel by vm.hasImportedModel.collectAsStateWithLifecycle()
+        val modelTransitioning = model is ModelState.Preparing ||
+            model is ModelState.Importing ||
+            model is ModelState.Loading
         var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
         var languagePickerReturn by rememberSaveable { mutableStateOf(Screen.HOME) }
         var cloudSettingsReturn by rememberSaveable { mutableStateOf(Screen.HOME) }
@@ -366,6 +370,9 @@ class MainActivity : ComponentActivity() {
                     onImport = pickModel,
                     onLicenses = { screen = Screen.LICENSES },
                     onBack = { screen = Screen.HOME },
+                    canDeleteModel = hasImportedModel,
+                    modelActionBusy = modelTransitioning || ui.busy || epubUi.busy,
+                    onDeleteModel = vm::deleteImportedModel,
                 )
                 Screen.LICENSES -> LicensesScreen(onBack = { screen = Screen.ABOUT })
             }

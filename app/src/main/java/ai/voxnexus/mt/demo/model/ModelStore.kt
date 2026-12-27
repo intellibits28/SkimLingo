@@ -34,6 +34,47 @@ class ModelException(val kind: Kind, val bytes: Long = 0, cause: Throwable? = nu
     enum class Kind { NO_MODEL, NOT_ENOUGH_SPACE, NOT_GGUF, DAMAGED, IO }
 }
 
+internal object ImportedModelFiles {
+    const val IMPORTED = "imported.gguf"
+    const val IMPORTED_INFO = "imported.json"
+    const val IMPORTED_TMP = "$IMPORTED.tmp"
+    const val IMPORTED_INFO_TMP = "$IMPORTED_INFO.tmp"
+
+    fun hasImported(dir: File): Boolean =
+        File(dir, IMPORTED).isFile || File(dir, IMPORTED_INFO).isFile
+
+    /** Deletes only the imported GGUF artifacts in [dir], leaving bundled or pushed models untouched. */
+    fun deleteImported(dir: File): Boolean {
+        val gguf = File(dir, IMPORTED)
+        val info = File(dir, IMPORTED_INFO)
+        val ggufTmp = File(dir, IMPORTED_TMP)
+        val infoTmp = File(dir, IMPORTED_INFO_TMP)
+        listOf(gguf, info, ggufTmp, infoTmp).forEach { file ->
+            if (file.exists()) file.delete()
+        }
+        return !gguf.exists() && !info.exists()
+    }
+
+    /** Writes [jsonText] to [IMPORTED_INFO] via a temp file so failed writes never clear old metadata. */
+    fun writeImportedInfoAtomically(dir: File, jsonText: String) {
+        dir.mkdirs()
+        val tmp = File(dir, IMPORTED_INFO_TMP)
+        val target = File(dir, IMPORTED_INFO)
+        try {
+            tmp.outputStream().use { output ->
+                output.write(jsonText.toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            if (!tmp.renameTo(target)) {
+                target.writeText(jsonText, Charsets.UTF_8)
+                tmp.delete()
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
+        }
+    }
+}
+
 /**
  * Finds the model to load, in this order:
  * 1. debug builds only: `model.gguf` pushed to the app's external files dir, to try another model without
@@ -50,6 +91,12 @@ class ModelStore(private val context: Context) {
         pushedModel()?.let { return@withContext it }
         importedModel()?.let { return@withContext it }
         bundledModel(onProgress)
+    }
+
+    fun hasImportedModel(): Boolean = ImportedModelFiles.hasImported(dir)
+
+    suspend fun deleteImported(): Boolean = withContext(Dispatchers.IO) {
+        ImportedModelFiles.deleteImported(dir)
     }
 
     /** Copies a GGUF chosen by the user into private storage; it replaces any earlier import. */
@@ -81,7 +128,6 @@ class ModelStore(private val context: Context) {
             val t0 = SystemClock.elapsedRealtime()
             dir.mkdirs()
             val target = File(dir, IMPORTED)
-            File(dir, IMPORTED_INFO).delete()
             val stats = copyTo(
                 head = sequenceOf<Any>(magic, stream),
                 target = target,
@@ -89,7 +135,8 @@ class ModelStore(private val context: Context) {
                 sha256 = cleanExpectedSha,
                 onProgress = onProgress,
             )
-            File(dir, IMPORTED_INFO).writeText(
+            ImportedModelFiles.writeImportedInfoAtomically(
+                dir,
                 JSONObject()
                     .put("name", name)
                     .put("size", stats.bytesWritten)
@@ -248,8 +295,8 @@ class ModelStore(private val context: Context) {
 
     private companion object {
         const val ASSET_DIR = "models"
-        const val IMPORTED = "imported.gguf"
-        const val IMPORTED_INFO = "imported.json"
+        const val IMPORTED = ImportedModelFiles.IMPORTED
+        const val IMPORTED_INFO = ImportedModelFiles.IMPORTED_INFO
         const val SPACE_MARGIN = 64L shl 20
     }
 }
