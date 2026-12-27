@@ -196,7 +196,7 @@ fun CloudSettingsScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        VoxPrimaryButton(text = "Next: API key", tag = "vnmt.cloudStepNext1", enabled = providerId.isNotBlank() && endpoint.isNotBlank(), onClick = { controller.saveSettings(providerId, modelId.ifBlank { "default" }, endpoint); savedConfig = controller.currentConfig(); step = 1 })
+        VoxPrimaryButton(text = "Next: API key", tag = "vnmt.cloudStepNext1", enabled = providerId.isNotBlank() && endpoint.isNotBlank(), onClick = { controller.saveSettings(providerId, modelId.ifBlank { "default" }, endpoint); savedConfig = controller.currentConfig(); step = if (hasKey) 2 else 1 })
         }
         if (step == 2) {
         VoxPrimaryButton(
