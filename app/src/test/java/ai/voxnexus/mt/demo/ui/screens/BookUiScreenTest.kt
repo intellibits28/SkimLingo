@@ -443,10 +443,13 @@ class BookUiScreenTest {
     }
 
     @Test
-    fun cloudSkillSelectorHiddenInLocalModeAndShownInCloudMode() {
+    fun cloudSkillSelectorHiddenInLocalMode() {
         render(EpubUiState(), mode = AppMode.LOCAL)
         compose.onNodeWithTag("vnmt.epub.cloudSkill").assertDoesNotExist()
+    }
 
+    @Test
+    fun cloudSkillSelectorShownInCloudModeWithDefaultNone() {
         render(EpubUiState(), mode = AppMode.CLOUD)
         compose.onNodeWithTag("vnmt.epub.cloudSkill")
             .assertTextContains("None (default)", substring = true)
