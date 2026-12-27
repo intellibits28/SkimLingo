@@ -81,6 +81,10 @@ fun CloudSettingsScreen(
     var hasKey by remember { mutableStateOf(controller.hasKey()) }
     var setupState by remember { mutableStateOf(controller.setupState()) }
     var message by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf(existing == null) }
+    var step by remember { mutableStateOf(0) }
+    var modelSearch by remember { mutableStateOf("") }
+    var modelsExpanded by remember { mutableStateOf(false) }
     val savedText = stringResource(R.string.cloud_settings_saved)
     val invalidText = stringResource(R.string.cloud_settings_invalid)
     val keySavedText = stringResource(R.string.cloud_key_saved)
@@ -103,6 +107,30 @@ fun CloudSettingsScreen(
             backDescription = stringResource(R.string.back),
             onBack = onBack,
         )
+        if (!editing && savedConfig != null && hasKey) {
+            Text("Connected", color = c.ink)
+            Text(savedConfig!!.providerId.value + " / " + savedConfig!!.modelId.value, color = c.muted)
+            VoxPrimaryButton(text = "Edit provider", tag = "vnmt.cloudEdit", enabled = true,
+                onClick = { editing = true; step = 0 })
+            VoxSecondaryButton(text = "Delete API key", tag = "vnmt.cloudDeleteKeyCard", enabled = true,
+                onClick = {
+                    controller.deleteKey()
+                    credentialMarker = credentialStore.status().marker
+                    hasKey = controller.hasKey()
+                    setupState = controller.setupState()
+                    editing = true; step = 0
+                })
+            CloudConsentSection(consentStore = consentStore, config = savedConfig, credentialMarker = credentialMarker)
+            return@Column
+        }
+        Text(
+            text = when (step) {
+                0 -> "Step 1 of 3: Select provider"
+                1 -> "Step 2 of 3: Insert API key"
+                else -> "Step 3 of 3: Choose model and save"
+            },
+            color = c.ink,
+        )
         Text(
             text = stringResource(
                 when (setupState) {
@@ -115,6 +143,7 @@ fun CloudSettingsScreen(
             ),
             color = c.muted,
         )
+        if (step == 0) {
         // I9 provider presets (Ronin pattern): known providers
         // auto-fill endpoint; Custom keeps manual entry.
         val presets = listOf(
@@ -167,6 +196,9 @@ fun CloudSettingsScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
+        VoxPrimaryButton(text = "Next: API key", tag = "vnmt.cloudStepNext1", enabled = providerId.isNotBlank() && endpoint.isNotBlank(), onClick = { controller.saveSettings(providerId, modelId.ifBlank { "default" }, endpoint); savedConfig = controller.currentConfig(); step = 1 })
+        }
+        if (step == 2) {
         VoxPrimaryButton(
             text = stringResource(R.string.cloud_save_settings),
             tag = "vnmt.cloudSaveSettings",
@@ -178,12 +210,15 @@ fun CloudSettingsScreen(
                 ) {
                     savedConfig = controller.currentConfig()
                     setupState = controller.setupState()
+                    editing = false
                     savedText
                 } else {
                     invalidText
                 }
             },
         )
+        }
+        if (step == 1) {
         Spacer(Modifier.height(4.dp))
         Text(
             text = stringResource(
@@ -236,7 +271,11 @@ fun CloudSettingsScreen(
                 },
             )
         }
+        VoxPrimaryButton(text = "Next: Choose model", tag = "vnmt.cloudStepNext2", enabled = hasKey, onClick = { step = 2 })
+        VoxSecondaryButton(text = "Back", tag = "vnmt.cloudStepBack1", enabled = true, onClick = { step = 0 })
+        }
         message?.let { Text(it, color = c.ink) }
+        if (step == 2) {
         var testMessage by remember { mutableStateOf<String?>(null) }
         var testRunning by remember { mutableStateOf(false) }
         val testScope = rememberCoroutineScope()
@@ -297,13 +336,21 @@ fun CloudSettingsScreen(
                 }
             },
         )
-        modelOptions.take(50).forEach { option ->
+        OutlinedTextField(value = modelSearch, onValueChange = { modelSearch = it; modelsExpanded = true },
+            label = { Text("Search models") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (modelOptions.isNotEmpty()) {
+            VoxSecondaryButton(text = if (modelsExpanded) "Hide models" else "Show models (" + modelOptions.size + ")",
+                tag = "vnmt.cloudModelsToggle", enabled = true, onClick = { modelsExpanded = !modelsExpanded })
+        }
+        if (modelsExpanded) modelOptions.filter { it.contains(modelSearch, ignoreCase = true) }.forEach { option ->
             VoxSecondaryButton(
                 text = if (modelId == option) "\u2713 " + option else option,
                 tag = "vnmt.cloudModel." + option,
                 enabled = true,
                 onClick = { modelId = option },
             )
+        }
+        VoxSecondaryButton(text = "Back", tag = "vnmt.cloudStepBack2", enabled = true, onClick = { step = 1 })
         }
         CloudConsentSection(
             consentStore = consentStore,
