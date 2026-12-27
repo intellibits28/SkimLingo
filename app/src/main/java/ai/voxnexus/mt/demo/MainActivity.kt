@@ -253,13 +253,13 @@ class MainActivity : ComponentActivity() {
                     onCopy = { copy(ui.output) },
                     onSwap = vm::swap,
                     onPickSource = {
-                        if (model is ModelState.Ready && !ui.busy && !epubUi.busy) {
+                        if ((model is ModelState.Ready || mode == AppMode.CLOUD) && !ui.busy && !epubUi.busy) {
                             languagePickerReturn = Screen.HOME
                             screen = Screen.PICK_SOURCE
                         }
                     },
                     onPickTarget = {
-                        if (model is ModelState.Ready && !ui.busy && !epubUi.busy) {
+                        if ((model is ModelState.Ready || mode == AppMode.CLOUD) && !ui.busy && !epubUi.busy) {
                             languagePickerReturn = Screen.HOME
                             screen = Screen.PICK_TARGET
                         }
@@ -288,13 +288,13 @@ class MainActivity : ComponentActivity() {
                     textBusy = ui.busy,
                     onBack = { screen = Screen.HOME },
                     onPickSource = {
-                        if (model is ModelState.Ready && !ui.busy && !epubUi.busy) {
+                        if ((model is ModelState.Ready || mode == AppMode.CLOUD) && !ui.busy && !epubUi.busy) {
                             languagePickerReturn = Screen.EPUB
                             screen = Screen.PICK_SOURCE
                         }
                     },
                     onPickTarget = {
-                        if (model is ModelState.Ready && !ui.busy && !epubUi.busy) {
+                        if ((model is ModelState.Ready || mode == AppMode.CLOUD) && !ui.busy && !epubUi.busy) {
                             languagePickerReturn = Screen.EPUB
                             screen = Screen.PICK_TARGET
                         }
@@ -350,7 +350,7 @@ class MainActivity : ComponentActivity() {
                     val side = if (screen == Screen.PICK_SOURCE) Side.SOURCE else Side.TARGET
                     LanguagePickerScreen(
                         side = side,
-                        languages = LanguagePair.choices(side, (model as? ModelState.Ready)?.info?.languages.orEmpty()),
+                        languages = LanguagePair.choices(side, (model as? ModelState.Ready)?.info?.languages?.takeIf { it.isNotEmpty() } ?: ai.voxnexus.mt.demo.ui.Languages.FALLBACK_CODES),
                         selected = if (side == Side.SOURCE) ui.pair.source else ui.pair.target,
                         other = if (side == Side.SOURCE) ui.pair.target else ui.pair.source,
                         onPick = { vm.pick(side, it); screen = languagePickerReturn },

@@ -108,7 +108,7 @@ fun EpubScreen(
 ) {
     val c = LocalVox.current
     val ready = model is ModelState.Ready
-    val pairLocked = !ready || epub.busy || textBusy
+    val pairLocked = (!ready && mode != AppMode.CLOUD) || epub.busy || textBusy
 
     Column(
         Modifier

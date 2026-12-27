@@ -55,9 +55,15 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -111,7 +117,41 @@ fun HomeScreen(
     onCloudDiscard: () -> Unit = {},
 ) {
     val c = LocalVox.current
-    val ready = model is ModelState.Ready
+    val localReady = model is ModelState.Ready
+    // Cloud Home without local model: explicit opt-in consent.
+    var cloudConsentGiven by remember { mutableStateOf(false) }
+    var showCloudConsent by remember { mutableStateOf(false) }
+    LaunchedEffect(mode) {
+        if (mode != AppMode.CLOUD) cloudConsentGiven = false
+    }
+    val canInteract = localReady || mode == AppMode.CLOUD
+    val ready = localReady || (mode == AppMode.CLOUD && cloudConsentGiven)
+    val translateAction: () -> Unit = {
+        if (mode == AppMode.CLOUD && !localReady && !cloudConsentGiven) {
+            showCloudConsent = true
+        } else {
+            onTranslate()
+        }
+    }
+    if (showCloudConsent) {
+        AlertDialog(
+            onDismissRequest = { showCloudConsent = false },
+            title = { Text("No local model available") },
+            text = { Text("Use your configured Cloud provider for this translation? Text will be sent to that provider.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    cloudConsentGiven = true
+                    showCloudConsent = false
+                    onTranslate()
+                }) { Text("Use Cloud") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloudConsent = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
     val imeVisible = WindowInsets.isImeVisible
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val scrolling = maxHeight < SCROLLING_BELOW
@@ -143,15 +183,15 @@ fun HomeScreen(
             LanguageCard(
                 ui.pair.source,
                 ui.pair.target,
-                enabled = ready && !ui.busy,
-                swapEnabled = ready && !ui.busy && ui.pair.canSwap,
+                enabled = canInteract && !ui.busy,
+                swapEnabled = canInteract && !ui.busy && ui.pair.canSwap,
                 onPickSource,
                 onSwap,
                 onPickTarget,
             )
             Spacer(Modifier.height(12.dp))
             InputCard(
-                ui, ready, onInput, onClear, onPaste, onTranslate,
+                ui, canInteract, onInput, onClear, onPaste, translateAction,
                 if (scrolling) Modifier.fillMaxWidth().height(184.dp) else Modifier.fillMaxWidth().weight(0.42f).heightIn(min = 136.dp),
             )
             Spacer(Modifier.height(12.dp))
