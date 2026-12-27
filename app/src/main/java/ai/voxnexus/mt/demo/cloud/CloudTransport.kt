@@ -38,6 +38,7 @@ data class CloudHttpRequest(
 data class CloudHttpResponse(
     val statusCode: Int,
     val body: ByteArray,
+    val retryAfterHeader: String? = null,
 ) {
     override fun equals(other: Any?): Boolean =
         other is CloudHttpResponse && statusCode == other.statusCode &&
@@ -157,7 +158,7 @@ class HttpUrlConnectionTransport : CloudTransport {
                 connection.errorStream
             }
             val body = stream?.use { readBounded(it) } ?: ByteArray(0)
-            return CloudHttpResponse(status, body)
+            return CloudHttpResponse(status, body, connection.getHeaderField("Retry-After"))
         } catch (e: SocketTimeoutException) {
             throw CloudTransportException(
                 AmbiguousOutcomeKind.TIMEOUT, e,

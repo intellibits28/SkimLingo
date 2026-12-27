@@ -24,7 +24,11 @@ sealed class AdapterOutcome {
 
     data class Rejected(val rejection: VerifiedRejection) : AdapterOutcome()
 
-    data class Ambiguous(val kind: AmbiguousOutcomeKind) : AdapterOutcome()
+    data class Ambiguous(
+        val kind: AmbiguousOutcomeKind,
+        val httpStatus: Int? = null,
+        val retryAfter: RetryAfterParser.Result? = null,
+    ) : AdapterOutcome()
 }
 
 sealed class TestConnectionOutcome {
@@ -156,7 +160,15 @@ class OpenAiCompatibleAdapter(
         }
         // 429/5xx/other statuses and unparseable error bodies are
         // ambiguous: acceptance before rejection cannot be ruled out.
-        return AdapterOutcome.Ambiguous(AmbiguousOutcomeKind.RESPONSE_LOST)
+        return AdapterOutcome.Ambiguous(
+            AmbiguousOutcomeKind.RESPONSE_LOST,
+            httpStatus = response.statusCode,
+            retryAfter = if (RetryPolicy.isCapacityStatus(response.statusCode)) {
+                RetryAfterParser.parse(response.retryAfterHeader)
+            } else {
+                null
+            },
+        )
     }
 
     private fun parseSuccess(body: ByteArray): AdapterOutcome {

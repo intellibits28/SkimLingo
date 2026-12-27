@@ -143,6 +143,20 @@ class OpenAiCompatibleAdapterTest {
     }
 
     @Test
+    fun capacityStatusCarriesRetryAfter() {
+        val transport = FakeTransport(
+            response = CloudHttpResponse(
+                429,
+                "{\"error\":{\"code\":\"rate\"}}".toByteArray(Charsets.UTF_8),
+                retryAfterHeader = "30",
+            ),
+        )
+        val outcome = translate(transport) as AdapterOutcome.Ambiguous
+        assertEquals(429, outcome.httpStatus)
+        assertEquals(RetryAfterParser.Result.Wait(30), outcome.retryAfter)
+    }
+
+    @Test
     fun transportFailuresAreAmbiguousWithKind() {
         val timeout = FakeTransport(
             failure = CloudTransportException(AmbiguousOutcomeKind.TIMEOUT),
