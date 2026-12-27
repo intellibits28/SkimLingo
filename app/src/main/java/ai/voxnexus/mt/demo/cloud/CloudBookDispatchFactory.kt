@@ -209,6 +209,21 @@ class CloudBookDispatchFactory(context: Context) : CloudBookSession {
         }
     }
 
+    /** I9: fetch /models for saved config; empty on failure. */
+    fun fetchModels(): List<String> {
+        val config = currentConfig() ?: return emptyList()
+        val secret = when (val retrieval = credentialStore.retrieve()) {
+            is CredentialRetrieval.Available -> retrieval.secret
+            else -> return emptyList()
+        }
+        return try {
+            OpenAiCompatibleAdapter(transport, config.providerId)
+                .listModels(config.endpoint, secret)
+        } finally {
+            secret.fill('\u0000')
+        }
+    }
+
     companion object {
         const val BASELINE_ASSET_PATH =
             "cloud/baseline/baseline-my-v1.txt"

@@ -19,6 +19,8 @@ import ai.voxnexus.mt.demo.ui.theme.VoxDimens
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -113,6 +115,37 @@ fun CloudSettingsScreen(
             ),
             color = c.muted,
         )
+        // I9 provider presets (Ronin pattern): known providers
+        // auto-fill endpoint; Custom keeps manual entry.
+        val presets = listOf(
+            Triple("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/"),
+            Triple("openai", "OpenAI", "https://api.openai.com/v1/"),
+            Triple("openrouter", "OpenRouter", "https://openrouter.ai/api/v1/"),
+            Triple("custom", "Custom", ""),
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            presets.forEach { (id, label, presetEndpoint) ->
+                VoxSecondaryButton(
+                    text = if (providerId == id) "\u2713 " + label else label,
+                    tag = "vnmt.cloudProvider." + id,
+                    enabled = true,
+                    onClick = {
+                        providerId = id
+                        if (presetEndpoint.isNotEmpty()) endpoint = presetEndpoint
+                    },
+                )
+            }
+        }
+        if (savedConfig != null && hasKey) {
+            Text(
+                text = "Connected: " + savedConfig!!.providerId.value +
+                    " / " + savedConfig!!.modelId.value,
+                color = c.ink,
+            )
+        }
         OutlinedTextField(
             value = providerId,
             onValueChange = { providerId = it },
@@ -245,6 +278,33 @@ fun CloudSettingsScreen(
             },
         )
         testMessage?.let { Text(it, color = c.muted) }
+        var modelOptions by remember { mutableStateOf<List<String>>(emptyList()) }
+        var modelsRunning by remember { mutableStateOf(false) }
+        VoxSecondaryButton(
+            text = "Models",
+            tag = "vnmt.cloudModels",
+            enabled = !modelsRunning,
+            onClick = {
+                modelsRunning = true
+                testScope.launch {
+                    modelOptions = withContext(Dispatchers.IO) {
+                        CloudBookDispatchFactory(context).fetchModels()
+                    }
+                    modelsRunning = false
+                    if (modelOptions.isEmpty()) {
+                        testMessage = "No models returned; enter model manually."
+                    }
+                }
+            },
+        )
+        modelOptions.take(50).forEach { option ->
+            VoxSecondaryButton(
+                text = if (modelId == option) "\u2713 " + option else option,
+                tag = "vnmt.cloudModel." + option,
+                enabled = true,
+                onClick = { modelId = option },
+            )
+        }
         CloudConsentSection(
             consentStore = consentStore,
             config = savedConfig,

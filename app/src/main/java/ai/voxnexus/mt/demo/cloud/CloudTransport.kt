@@ -120,6 +120,10 @@ interface CloudTransport {
         requestId: String? = null,
     ): CloudHttpResponse
 
+    /** GET for /models listing (I9); default unsupported. */
+    fun get(url: String, headers: Map<String, String>): CloudHttpResponse =
+        throw CloudTransportException(AmbiguousOutcomeKind.CONNECTION_RESET)
+
     /** Best-effort disconnect of one in-flight call, if supported. */
     fun disconnect(requestId: String) {}
 }
@@ -179,6 +183,26 @@ class HttpUrlConnectionTransport : CloudTransport {
             )
         } finally {
             if (requestId != null) activeConnections.remove(requestId)
+            connection.disconnect()
+        }
+    }
+
+    override fun get(url: String, headers: Map<String, String>): CloudHttpResponse {
+        require(url.startsWith("https://")) { "Cloud transport is HTTPS only" }
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 15000
+            connection.readTimeout = 30000
+            connection.instanceFollowRedirects = false
+            for ((name, value) in headers) connection.setRequestProperty(name, value)
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.use { readBounded(it) } ?: ByteArray(0)
+            return CloudHttpResponse(status, body, connection.getHeaderField("Retry-After"))
+        } catch (e: IOException) {
+            throw CloudTransportException(AmbiguousOutcomeKind.CONNECTION_RESET, e)
+        } finally {
             connection.disconnect()
         }
     }

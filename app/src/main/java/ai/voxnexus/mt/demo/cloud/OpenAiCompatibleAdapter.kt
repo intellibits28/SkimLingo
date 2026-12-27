@@ -85,6 +85,26 @@ class OpenAiCompatibleAdapter(
      * duty (WP-09); the result is never consent and touches no
      * request records.
      */
+    /** I9: list model ids from GET {endpoint}/models; empty on failure. */
+    fun listModels(endpoint: NormalizedEndpoint, apiKey: CharArray): List<String> {
+        val url = endpoint.value.trimEnd('/') + "/models"
+        val response = try {
+            transport.get(url, mapOf("Authorization" to "Bearer " + String(apiKey)))
+        } catch (e: Exception) {
+            return emptyList()
+        }
+        if (response.statusCode !in 200..299) return emptyList()
+        return try {
+            val data = JSONObject(String(response.body, Charsets.UTF_8)).optJSONArray("data")
+                ?: return emptyList()
+            (0 until data.length()).mapNotNull {
+                data.optJSONObject(it)?.optString("id")?.takeIf { id -> id.isNotBlank() }
+            }.sorted()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     fun testConnection(
         endpoint: NormalizedEndpoint,
         apiKey: CharArray,
