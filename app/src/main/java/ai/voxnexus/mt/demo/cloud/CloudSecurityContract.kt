@@ -147,6 +147,8 @@ data class ProviderCardUiState(
     val connectionStatus: ConnectionStatus = ConnectionStatus.IDLE,
     val statusMessage: String? = null,
     val isActive: Boolean = true,
+    val lastPingLatencyMs: Long? = null,
+    val lastPingCheckedAtEpochMs: Long? = null,
 ) {
     val apiKeyStatusLabel: String
         get() = if (secretMeta.isConfigured && !secretMeta.maskedPreview.isNullOrBlank()) {

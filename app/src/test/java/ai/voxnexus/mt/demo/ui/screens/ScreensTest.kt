@@ -1,7 +1,24 @@
 package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
+import ai.voxnexus.mt.demo.cloud.ApiKeyEditAction
 import ai.voxnexus.mt.demo.cloud.AppMode
+import ai.voxnexus.mt.demo.cloud.CloudConfigPersistence
+import ai.voxnexus.mt.demo.cloud.CloudConfigStore
+import ai.voxnexus.mt.demo.cloud.CloudPingStatusStore
+import ai.voxnexus.mt.demo.cloud.CloudProfileStore
+import ai.voxnexus.mt.demo.cloud.CloudProviderProfile
+import ai.voxnexus.mt.demo.cloud.CloudProviderType
+import ai.voxnexus.mt.demo.cloud.CloudSettingsController
+import ai.voxnexus.mt.demo.cloud.ConnectionCheckResult
+import ai.voxnexus.mt.demo.cloud.ConsentRecord
+import ai.voxnexus.mt.demo.cloud.ConsentStore
+import ai.voxnexus.mt.demo.cloud.PersistedCloudConfig
+import ai.voxnexus.mt.demo.cloud.PingStorageBackend
+import ai.voxnexus.mt.demo.cloud.ProfileStorageBackend
+import ai.voxnexus.mt.demo.cloud.SecretKeyStore
+import ai.voxnexus.mt.demo.cloud.StoredSecretMeta
+import ai.voxnexus.mt.demo.cloud.maskApiKey
 import ai.voxnexus.mt.demo.engine.EngineInfo
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.engine.NativeResult
@@ -401,5 +418,181 @@ class LicensesScreenTest {
         compose.setContent { VoxTheme(dark = false) { LicensesScreen(onBack = {}) } }
         compose.onNodeWithText(OSS_COMPONENTS[1].name).performClick()
         compose.onNodeWithText("Permission is hereby granted", substring = true).assertExists()
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w411dp-h891dp")
+class CloudSettingsScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private class FakePingBackend : PingStorageBackend {
+        val data = linkedMapOf<String, String>()
+        override fun getString(key: String): String? = data[key]
+        override fun commit(puts: Map<String, String?>): Boolean {
+            for ((k, v) in puts) {
+                if (v == null) data.remove(k) else data[k] = v
+            }
+            return true
+        }
+    }
+
+    private class FakeProfileBackend : ProfileStorageBackend {
+        val data = linkedMapOf<String, String>()
+        override fun getString(key: String): String? = data[key]
+        override fun commit(puts: Map<String, String?>): Boolean {
+            for ((k, v) in puts) {
+                if (v == null) data.remove(k) else data[k] = v
+            }
+            return true
+        }
+    }
+
+    private class FakeSecretKeyStore : SecretKeyStore {
+        private val keys = linkedMapOf<String, String>()
+        private val markers = linkedMapOf<String, Long>()
+        private var nextMarker = 1L
+
+        override fun put(providerId: String, rawKey: String): StoredSecretMeta {
+            val trimmed = rawKey.trim()
+            keys[providerId] = trimmed
+            markers[providerId] = nextMarker++
+            return StoredSecretMeta(
+                isConfigured = true,
+                maskedPreview = maskApiKey(trimmed),
+                updatedAtEpochMs = 10_000L,
+            )
+        }
+
+        override fun delete(providerId: String) {
+            keys.remove(providerId)
+            markers[providerId] = nextMarker++
+        }
+
+        override fun getMeta(providerId: String): StoredSecretMeta {
+            val raw = keys[providerId] ?: return StoredSecretMeta.unconfigured()
+            return StoredSecretMeta(
+                isConfigured = true,
+                maskedPreview = maskApiKey(raw),
+                updatedAtEpochMs = 10_000L,
+            )
+        }
+
+        override fun readForExecution(providerId: String): CharArray? =
+            keys[providerId]?.toCharArray()
+
+        override fun marker(providerId: String): Long = markers[providerId] ?: 0L
+    }
+
+    private class FakeConfigPersistence : CloudConfigPersistence {
+        var durable: PersistedCloudConfig? = null
+        override fun read(): PersistedCloudConfig =
+            durable ?: PersistedCloudConfig(null, null, null, null)
+
+        override fun commit(next: PersistedCloudConfig?): Boolean {
+            durable = next
+            return true
+        }
+    }
+
+    private class FakeConsentStore : ConsentStore {
+        var current: ConsentRecord? = null
+        override fun record(): ConsentRecord? = current
+        override fun grant(record: ConsentRecord) {
+            current = record
+        }
+
+        override fun revoke() {
+            current = null
+        }
+    }
+
+    private fun configuredController(
+        initialLatencyMs: Long? = null,
+    ): CloudSettingsController {
+        val controller = CloudSettingsController(
+            configStore = CloudConfigStore(FakeConfigPersistence()),
+            profileStore = CloudProfileStore(FakeProfileBackend()),
+            secretKeyStore = FakeSecretKeyStore(),
+            consentStore = FakeConsentStore(),
+            legacyCredentialStore = null,
+            pingStatusStore = CloudPingStatusStore(FakePingBackend()) { 1_700_000_000_000L },
+        )
+        val profile = CloudProviderProfile(
+            id = "gemini",
+            displayName = "Gemini",
+            type = CloudProviderType.GEMINI,
+            endpoint = CloudProviderType.GEMINI.defaultEndpoint,
+            modelId = "gemma-4-26b-a4b-it",
+        )
+        controller.saveProfile(
+            profile = profile,
+            apiKeyAction = ApiKeyEditAction.Replace("AIzaSyUiTestSecret12345"),
+            makeActive = true,
+            verifiedPingLatencyMs = initialLatencyMs,
+        ).getOrThrow()
+        return controller
+    }
+
+    @Test
+    fun showsPersistedLastPingLatencyWithoutAutoPing() {
+        val controller = configuredController(initialLatencyMs = 1107L)
+        var pingCalls = 0
+        compose.setContent {
+            VoxTheme(dark = false) {
+                CloudSettingsScreen(
+                    controller = controller,
+                    onBack = {},
+                    onPing = { _, _, _ ->
+                        pingCalls++
+                        ConnectionCheckResult.Success(latencyMs = 999L)
+                    },
+                    loadUsageSection = false,
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.cloudLastPing").assertIsDisplayed()
+        compose.onNodeWithTag("vnmt.cloudLastPing").assertTextContains("Last ping: 1107 ms")
+        assertEquals(0, pingCalls)
+    }
+
+    @Test
+    fun omitsLastPingLatencyWhenUntested() {
+        val controller = configuredController(initialLatencyMs = null)
+        compose.setContent {
+            VoxTheme(dark = false) {
+                CloudSettingsScreen(
+                    controller = controller,
+                    onBack = {},
+                    onPing = { _, _, _ -> ConnectionCheckResult.Success(latencyMs = 450L) },
+                    loadUsageSection = false,
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.cloudProviderCard").assertIsDisplayed()
+        compose.onNodeWithTag("vnmt.cloudLastPing").assertDoesNotExist()
+    }
+
+    @Test
+    fun clearsLastPingLatencyWhenTestConnectionFails() {
+        val controller = configuredController(initialLatencyMs = 1107L)
+        compose.setContent {
+            VoxTheme(dark = false) {
+                CloudSettingsScreen(
+                    controller = controller,
+                    onBack = {},
+                    onPing = { _, _, _ ->
+                        ConnectionCheckResult.Failure("Connection timed out.")
+                    },
+                    loadUsageSection = false,
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.cloudLastPing").assertIsDisplayed()
+        compose.onNodeWithTag("vnmt.cloudTestConnection").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("vnmt.cloudLastPing").assertDoesNotExist()
+        compose.onNodeWithTag("vnmt.cloudConnectionStatus").assertTextContains("Connection timed out.")
     }
 }
