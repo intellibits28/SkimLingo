@@ -35,7 +35,7 @@ data class LanguagePair(val source: String, val target: String) {
     }
 
     companion object {
-        val DEFAULT = LanguagePair("zh-Hans", "en")
+        val DEFAULT = LanguagePair("en", "my")
         val TARGET_LANGUAGES = setOf("my", "en")
 
         /** Only model-supported Myanmar and English choices may be targets. */

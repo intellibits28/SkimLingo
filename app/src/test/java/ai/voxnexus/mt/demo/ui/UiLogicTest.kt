@@ -25,10 +25,19 @@ class LanguagePairTest {
     }
 
     @Test
+    fun defaultPairIsEnglishToMyanmarAndSwappable() {
+        assertEquals(LanguagePair("en", "my"), LanguagePair.DEFAULT)
+        assertTrue(LanguagePair.DEFAULT.canSwap)
+        assertEquals(LanguagePair("my", "en"), LanguagePair.DEFAULT.swapped())
+    }
+
+    @Test
     fun fallsBackToASupportedPair() {
         assertEquals(pair, pair.supportedBy(listOf("en", "zh-Hans", "ja")))
-        assertEquals(LanguagePair.DEFAULT, LanguagePair("xx", "en").supportedBy(listOf("en", "zh-Hans")))
+        assertEquals(LanguagePair.DEFAULT, LanguagePair("xx", "yy").supportedBy(listOf("en", "my", "zh-Hans")))
+        assertEquals(LanguagePair("zh-Hans", "en"), LanguagePair("xx", "en").supportedBy(listOf("en", "zh-Hans")))
         assertEquals(LanguagePair("de", "en"), LanguagePair("xx", "yy").supportedBy(listOf("de", "fr", "en")))
+        assertEquals(LanguagePair("ja", "my"), LanguagePair("xx", "yy").supportedBy(listOf("ja", "my")))
         assertEquals(LanguagePair("xx", "yy"), LanguagePair("xx", "yy").supportedBy(emptyList()))
     }
 

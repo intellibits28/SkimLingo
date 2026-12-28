@@ -63,14 +63,25 @@ def load_face(spec):
     return TTFont(path)
 
 
+def is_myanmar_script(ch):
+    """True for Unicode Myanmar script blocks, which use the Android system font instead of song_serif.otf."""
+    cp = ord(ch)
+    return (0x1000 <= cp <= 0x109F) or (0xA9E0 <= cp <= 0xA9FF) or (0xAA60 <= cp <= 0xAA7F)
+
+
 def ui_characters(res):
     chars = set(chr(c) for c in range(0x20, 0x7F)) | set(EXTRA)
     for f in sorted(res.glob("values*/strings.xml")):
         root = ET.parse(f).getroot()
+        is_my = f.parent.name == "values-my"
         for el in list(root.iter("string")) + list(root.iter("item")):
             text = "".join(el.itertext())
             text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), text)
-            chars |= set(text.replace("\\'", "'").replace('\\"', '"').replace("\\n", "\n"))
+            el_chars = set(text.replace("\\'", "'").replace('\\"', '"').replace("\\n", "\n"))
+            if is_my:
+                # song_serif.otf is a Noto Serif CJK SC subset with zero Myanmar glyphs; Burmese falls back to system font.
+                el_chars = {c for c in el_chars if not is_myanmar_script(c)}
+            chars |= el_chars
     return {c for c in chars if not c.isspace() or c == " "}
 
 
