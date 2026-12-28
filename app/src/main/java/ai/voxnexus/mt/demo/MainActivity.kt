@@ -340,6 +340,9 @@ class MainActivity : ComponentActivity() {
                     onKeepOriginal = vm::keepOriginalEpubSegment,
                     onRetranslateSegment = vm::retranslateEpubSegment,
                     onAcceptAllByFlag = vm::acceptAllEpubFlaggedByReason,
+                    mode = mode,
+                    onCloudRetry = { (application as VnmtApp).epubRuntime.retryCloudPause() },
+                    onCloudDiscard = { (application as VnmtApp).epubRuntime.discardCloudPause() },
                 )
                 Screen.EPUB_GLOSSARY -> EpubGlossaryScreen(
                     epub = epubUi,

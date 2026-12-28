@@ -124,6 +124,8 @@ class EpubSessionController(
     private var activeStopSignal: MutableStateFlow<Boolean>? = null
     private var activeUserPausedSignal: MutableStateFlow<Boolean>? = null
     private var activeTranslator: DocumentTranslator? = null
+    @Volatile
+    private var pausedRetranslateBlockId: BlockId? = null
 
     fun observeDeviceHealth(): Job = scope.launch(defaultDispatcher) {
         deviceMonitor.state.collect { snapshot ->
@@ -151,6 +153,7 @@ class EpubSessionController(
         runIntake: suspend (onProgress: (Float) -> Unit, isCancelled: () -> Boolean) -> BookIntakeResult,
     ) {
         if (_state.value.busy) return
+        pausedRetranslateBlockId = null
         val previousWorkspace = currentBook?.workspace
         currentBook = null
         synchronized(recordsLock) {
@@ -638,6 +641,7 @@ class EpubSessionController(
             .map { it.path }
             .toSet()
         if (selectedChapters.isEmpty()) return
+        pausedRetranslateBlockId = null
 
         val cloudRun = cloudSession?.isCloudMode() == true
         val hasTranslatorBackend = cloudRun ||
@@ -1280,6 +1284,8 @@ class EpubSessionController(
     /** WP-06B explicit Cloud retry (I5); user action only. */
     fun retryCloudPause() {
         val pause = _state.value.cloudPause ?: return
+        val retryBlockId = pausedRetranslateBlockId
+        pausedRetranslateBlockId = null
         cloudSession?.retry(
             CloudPause(
                 reason = runCatching {
@@ -1293,12 +1299,17 @@ class EpubSessionController(
             ),
         )
         _state.update { it.copy(cloudPause = null) }
-        translateOrStop()
+        if (retryBlockId != null) {
+            retranslateSegment(retryBlockId)
+        } else {
+            translateOrStop()
+        }
     }
 
     /** WP-06B explicit Cloud discard (I5); user action only. */
     fun discardCloudPause() {
         val pause = _state.value.cloudPause ?: return
+        pausedRetranslateBlockId = null
         scope.launch(ioDispatcher) {
             cloudSession?.discard(
                 CloudPause(
@@ -1337,6 +1348,7 @@ class EpubSessionController(
 
     fun clearBook() {
         cancelCurrentOperation()
+        pausedRetranslateBlockId = null
         val workspace = currentBook?.workspace
         currentBook = null
         synchronized(recordsLock) {
@@ -1569,31 +1581,117 @@ class EpubSessionController(
     }
 
     fun retranslateSegment(blockId: BlockId) {
-        // WP-06B: single-segment Cloud retranslate is not wired;
-        // never fall back to the Local provider in Cloud mode.
-        if (cloudSession?.isCloudMode() == true) return
+        val cloudRun = cloudSession?.isCloudMode() == true
         if (_state.value.busy) return
         val book = currentBook ?: return
         val block = book.document.blocks.firstOrNull { it.id == blockId } ?: return
-        val hasTranslatorBackend = providerFactory?.invoke() != null || translatorFactory() != null
+        val hasTranslatorBackend = cloudRun ||
+            providerFactory?.invoke() != null || translatorFactory() != null
         if (!hasTranslatorBackend) return
         val uiPair = pairProvider()
         val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
         val mode = _state.value.outputMode
         val selectedChapters = _state.value.chapters.filter { it.selected && it.blockCount > 0 }.map { it.path }
+        val selectedSkillId = _state.value.selectedCloudSkillId
+        val highTokenSkillConfirmed = _state.value.highTokenCloudSkillConfirmed
 
-        _state.update { it.copy(retryingBlockId = blockId, error = null) }
+        pausedRetranslateBlockId = null
+        _state.update { it.copy(retryingBlockId = blockId, error = null, cloudPause = null) }
 
         activeJob = scope.launch(defaultDispatcher) {
             var nextError: UiText? = null
+            var nextCloudPause: CloudPauseUi? = null
             try {
-                val glossarySnapshot = withContext(ioDispatcher) { persistence.loadGlossaryEntries(docPair) }
-                val jobId = ensureActiveJobId(book, docPair, mode, selectedChapters, glossarySnapshot)
                 val droppedLock = Any()
                 val droppedTerms = mutableListOf<String>()
-                val docTranslator = resolveTranslator(glossarySnapshot) { dropped ->
-                    synchronized(droppedLock) { droppedTerms.addAll(dropped) }
-                } ?: return@launch
+                val glossarySnapshot: List<GlossaryEntry>
+                val jobId: String
+                val docTranslator: DocumentTranslator
+                if (cloudRun) {
+                    val bookEntries = withContext(ioDispatcher) {
+                        cloudPersistence.loadBookGlossaryEntries(
+                            book.workspace.sourceSha256,
+                            docPair,
+                        )
+                    }.map { it.toGlossaryEntry() }
+                    val startDigest = when (
+                        val start = requireNotNull(cloudSession).jobStart(
+                            pair = docPair,
+                            glossary = bookEntries,
+                            skillId = selectedSkillId,
+                            highTokenSkillConfirmed = highTokenSkillConfirmed,
+                        )
+                    ) {
+                        is CloudJobStart.Ready -> start.digest
+                        is CloudJobStart.Paused -> {
+                            pausedRetranslateBlockId = blockId
+                            nextCloudPause = CloudPauseUi(
+                                reason = start.reason.name,
+                                requestId = null,
+                            )
+                            return@launch
+                        }
+                    }
+                    val targetCloudJobId = TranslationCacheKeys.cloudJobId(
+                        bookSha256 = book.workspace.sourceSha256,
+                        sourceLang = docPair.source,
+                        targetLang = docPair.target,
+                        engineIdentityDigest = startDigest,
+                    )
+                    val needsCloudRehydrate = synchronized(recordsLock) {
+                        recordsPair != docPair || currentJobId != targetCloudJobId
+                    }
+                    if (needsCloudRehydrate) {
+                        val rehydrated = withContext(ioDispatcher) {
+                            cloudPersistence.rehydrateLoadedBook(
+                                book = book,
+                                pair = docPair,
+                                mode = mode,
+                                selectedChapterPaths = selectedChapters.toSet(),
+                                nowMs = clockMs(),
+                                glossaryEntries = bookEntries,
+                                jobIdOverride = targetCloudJobId,
+                            )
+                        }
+                        synchronized(recordsLock) {
+                            currentJobId = rehydrated.jobId
+                            recordsPair = docPair
+                            activeGlossary = bookEntries
+                            for ((segBlockId, seg) in rehydrated.segmentsByBlock) {
+                                if (segBlockId !in segmentStates) {
+                                    segmentStates[segBlockId] = seg
+                                }
+                            }
+                            for ((segBlockId, count) in rehydrated.segmentAttempts) {
+                                if (segBlockId !in segmentAttempts) {
+                                    segmentAttempts[segBlockId] = count
+                                }
+                            }
+                        }
+                    }
+                    glossarySnapshot = bookEntries
+                    jobId = targetCloudJobId
+                    docTranslator = requireNotNull(cloudSession).provider(
+                        bookSha256 = book.workspace.sourceSha256,
+                        jobId = jobId,
+                        glossary = glossarySnapshot,
+                        onPause = { pause ->
+                            pausedRetranslateBlockId = blockId
+                            nextCloudPause = CloudPauseUi(
+                                reason = pause.reason.name,
+                                requestId = pause.requestId,
+                            )
+                        },
+                        skillId = selectedSkillId,
+                        highTokenSkillConfirmed = highTokenSkillConfirmed,
+                    ).let { SequentialDocumentTranslator(it) }
+                } else {
+                    glossarySnapshot = withContext(ioDispatcher) { persistence.loadGlossaryEntries(docPair) }
+                    jobId = ensureActiveJobId(book, docPair, mode, selectedChapters, glossarySnapshot)
+                    docTranslator = resolveTranslator(glossarySnapshot) { dropped ->
+                        synchronized(droppedLock) { droppedTerms.addAll(dropped) }
+                    } ?: return@launch
+                }
                 val glossaryKeepTerms = glossarySnapshot.mapNotNull {
                     it.targetTerm.trim().takeIf(String::isNotEmpty)
                 }.toSet()
@@ -1604,15 +1702,16 @@ class EpubSessionController(
                     pair = docPair,
                 )
                 val record = result.records.firstOrNull { it.blockId == blockId }
-                if (record != null) {
+                val cancelledOrPaused = nextCloudPause != null ||
+                    record?.status == BlockStatus.CANCELLED ||
+                    record?.failure?.kind == ai.voxnexus.mt.demo.document.TranslationFailureKind.CANCELLED
+                if (record != null && !cancelledOrPaused) {
                     val blockDroppedTerms = synchronized(droppedLock) {
                         droppedTerms.toList().also { droppedTerms.clear() }
                     }
                     val prevAttempts = synchronized(recordsLock) {
-                        if (record.status != BlockStatus.CANCELLED) {
-                            recordsPair = docPair
-                            records[blockId] = record
-                        }
+                        recordsPair = docPair
+                        records[blockId] = record
                         segmentAttempts[blockId] ?: 0
                     }
                     val qaFlags = if (record.status == BlockStatus.COMPLETED) {
@@ -1631,8 +1730,9 @@ class EpubSessionController(
                     } else {
                         null
                     }
+                    val activePersistence = if (cloudRun) cloudPersistence else persistence
                     val savedSegment = withContext(NonCancellable + ioDispatcher) {
-                        persistence.persistLoadedBlockOutcome(
+                        activePersistence.persistLoadedBlockOutcome(
                             jobId = jobId,
                             book = book,
                             record = record,
@@ -1646,6 +1746,11 @@ class EpubSessionController(
                         synchronized(recordsLock) {
                             segmentAttempts[blockId] = savedSegment.attempts
                             segmentStates[blockId] = savedSegment
+                        }
+                    }
+                    if (cloudRun && record.status == BlockStatus.COMPLETED) {
+                        withContext(NonCancellable + ioDispatcher) {
+                            cloudSession.confirmPersisted()
                         }
                     }
                     if (record.status == BlockStatus.FAILED) {
@@ -1669,6 +1774,7 @@ class EpubSessionController(
                             phase = if (completedNow > 0) EpubPhase.TRANSLATED else current.phase,
                             retryingBlockId = null,
                             error = nextError,
+                            cloudPause = nextCloudPause ?: current.cloudPause,
                         ),
                     )
                 }
@@ -1737,7 +1843,7 @@ class EpubSessionController(
             else -> BookJobStatus.READY
         }
         withContext(NonCancellable + ioDispatcher) {
-            persistence.saveLoadedJobProgress(
+            persistenceForCurrentJob().saveLoadedJobProgress(
                 jobId = jobId,
                 book = book,
                 pair = docPair,
