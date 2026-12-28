@@ -327,8 +327,11 @@ class OpenAiCompatibleAdapter(
             return AdapterOutcome.Partial
         }
         // Strict string check: JSON null must never become "null".
-        val content = (message.opt("content") as? String)
+        val rawContent = (message.opt("content") as? String)
             ?.takeIf { it.isNotEmpty() }
+            ?: return AdapterOutcome.Partial
+        val content = CloudOutputSanitizer.sanitize(rawContent)
+            .takeIf { it.isNotBlank() }
             ?: return AdapterOutcome.Partial
         val usage = json.optJSONObject("usage")
         return AdapterOutcome.Success(

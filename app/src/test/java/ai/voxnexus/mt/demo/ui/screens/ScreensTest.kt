@@ -1,6 +1,7 @@
 package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
+import ai.voxnexus.mt.demo.cloud.AppMode
 import ai.voxnexus.mt.demo.engine.EngineInfo
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.engine.NativeResult
@@ -71,8 +72,12 @@ class HomeScreenTest {
 
     private val calls = mutableListOf<String>()
 
-    private fun home(ui: UiState, model: ModelState = READY) = compose.setContent {
-        VoxTheme(dark = false) {
+    private fun home(
+        ui: UiState,
+        model: ModelState = READY,
+        mode: AppMode = AppMode.LOCAL,
+    ) = compose.setContent {
+        VoxTheme(dark = false, cloud = mode == AppMode.CLOUD) {
             HomeScreen(
                 ui = ui,
                 model = model,
@@ -89,6 +94,7 @@ class HomeScreenTest {
                 onAbout = { calls += "about" },
                 onImport = { calls += "import" },
                 onRetry = { calls += "retry" },
+                mode = mode,
             )
         }
     }
@@ -217,6 +223,41 @@ class HomeScreenTest {
         compose.onNodeWithTag("vnmt.epub").assertIsDisplayed()
         compose.onNodeWithTag("vnmt.theme").assertIsDisplayed()
         compose.onNodeWithTag("vnmt.about").assertIsDisplayed()
+    }
+
+    @Test
+    fun cloudModeShowsCloudHeaderAndEmptyStateWithoutOfflineWording() {
+        home(UiState(pair), model = ModelState.NoModel, mode = AppMode.CLOUD)
+        compose.onNodeWithTag("vnmt.homeTitle").assertTextContains("Translate with Cloud.")
+        compose.onNodeWithTag("vnmt.homeSubtitle").assertTextContains("configured provider", substring = true)
+        compose.onNodeWithText("On your phone. Nothing leaves it.").assertDoesNotExist()
+        compose.onNodeWithTag("vnmt.emptySubtitle").assertTextContains("configured Cloud provider", substring = true)
+        compose.onNodeWithText("Your words, understood, without a connection.").assertDoesNotExist()
+        compose.onNodeWithTag("vnmt.status").assertTextContains("Cloud")
+        compose.onNodeWithTag("vnmt.noModelCard").assertDoesNotExist()
+    }
+
+    @Test
+    fun localModeKeepsOfflineHeaderAndEmptyStateCopy() {
+        home(UiState(pair), model = READY, mode = AppMode.LOCAL)
+        compose.onNodeWithTag("vnmt.homeTitle").assertTextContains("Translate offline.")
+        compose.onNodeWithTag("vnmt.homeSubtitle").assertTextContains("On your phone. Nothing leaves it.")
+        compose.onNodeWithTag("vnmt.emptySubtitle").assertTextContains("Your words, understood, without a connection.")
+    }
+
+    @Test
+    fun localNoModelAfterDeleteShowsFullGuidanceCardWithoutStaleOutputOrStats() {
+        val stale = Translation("old", false, false, 4, 5, 10.0, 12.0, 15.0, 40.0)
+        home(
+            UiState(pair, input = "Hi", output = "old", outputLanguage = "en", result = stale),
+            model = ModelState.NoModel,
+            mode = AppMode.LOCAL,
+        )
+        compose.onNodeWithTag("vnmt.noModelCard").assertIsDisplayed()
+        compose.onNodeWithTag("vnmt.import").assertIsDisplayed()
+        compose.onNodeWithTag("vnmt.copy").assertDoesNotExist()
+        compose.onNodeWithTag("vnmt.output").assertDoesNotExist()
+        compose.onNodeWithTag("vnmt.stats").assertDoesNotExist()
     }
 }
 
