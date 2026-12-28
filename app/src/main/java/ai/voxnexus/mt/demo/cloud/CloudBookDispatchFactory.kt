@@ -41,7 +41,10 @@ class CloudBookDispatchFactory internal constructor(
                 BaselineSkillAssets.parseBaseline(text)
             }.getOrNull()
         },
-        skillRouter = CloudSkillRouter(CloudSkillLoader.fromAssets(context.applicationContext)),
+        skillRouter = CloudSkillRouter(
+            loader = CloudSkillLoader.fromAssets(context.applicationContext),
+            userSkillProvider = AndroidUserCloudSkillStore(context.applicationContext),
+        ),
     )
 
     private val composer = PromptComposer()
