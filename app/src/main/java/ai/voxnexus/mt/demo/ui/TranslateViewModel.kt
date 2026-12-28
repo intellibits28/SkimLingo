@@ -122,8 +122,18 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
                         epubRuntime.syncLanguagePair(supported, notifyIfChanged = true)
                     }
                     ModelState.NoModel -> {
-                        if (modeStore.load() == AppMode.LOCAL) {
-                            _ui.update { it.copy(error = null) }
+                        discardRetainedTextResult()
+                        _ui.update { current ->
+                            if (modeStore.load() == AppMode.LOCAL || current.result != null) {
+                                current.copy(
+                                    output = "",
+                                    outputLanguage = null,
+                                    result = null,
+                                    error = null,
+                                )
+                            } else {
+                                current
+                            }
                         }
                     }
                     else -> Unit

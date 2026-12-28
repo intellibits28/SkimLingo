@@ -174,8 +174,19 @@ fun HomeScreen(
             }
             if (heading) {
                 Spacer(Modifier.height(4.dp))
-                Text(stringResource(R.string.home_title), style = VoxType.title, color = c.ink)
-                Text(stringResource(R.string.home_subtitle), Modifier.padding(bottom = 16.dp), style = VoxType.subtitle, color = c.muted)
+                val isCloud = mode == AppMode.CLOUD
+                Text(
+                    text = stringResource(if (isCloud) R.string.home_title_cloud else R.string.home_title),
+                    modifier = Modifier.testTag("vnmt.homeTitle"),
+                    style = VoxType.title,
+                    color = c.ink,
+                )
+                Text(
+                    text = stringResource(if (isCloud) R.string.home_subtitle_cloud else R.string.home_subtitle),
+                    modifier = Modifier.padding(bottom = 16.dp).testTag("vnmt.homeSubtitle"),
+                    style = VoxType.subtitle,
+                    color = c.muted,
+                )
             } else {
                 Spacer(Modifier.height(4.dp))
             }
@@ -433,6 +444,8 @@ private fun ResultCard(
     modifier: Modifier,
 ) {
     val c = LocalVox.current
+    val localModelUnavailable = mode != AppMode.CLOUD &&
+        (model is ModelState.NoModel || model is ModelState.Failed)
     VoxCard(modifier, padding = 0.dp) {
         Row(
             Modifier
@@ -443,8 +456,8 @@ private fun ResultCard(
         ) {
             val lang = ui.outputLanguage ?: ui.pair.target
             VoxLabel(stringResource(R.string.translation_label, Languages.localName(lang)), Modifier.weight(1f))
-            StatusIndicator(ui, model)
-            if (ui.output.isNotEmpty() && !ui.running) {
+            StatusIndicator(ui, model, mode)
+            if (!localModelUnavailable && ui.output.isNotEmpty() && !ui.running) {
                 Spacer(Modifier.width(2.dp))
                 VoxIconButton(painterResource(R.drawable.ic_content_copy), stringResource(R.string.copy), "vnmt.copy", tint = c.primaryText, iconSize = 18.dp, onClick = onCopy)
             } else {
@@ -454,6 +467,9 @@ private fun ResultCard(
         VoxDivider(Modifier.padding(horizontal = VoxDimens.cardPadding))
 
         val scroll = rememberScrollState()
+        LaunchedEffect(model, mode) {
+            if (localModelUnavailable) scroll.scrollTo(0)
+        }
         LaunchedEffect(ui.output) { scroll.scrollTo(scroll.maxValue) }
         Column(
             Modifier
@@ -482,37 +498,41 @@ private fun ResultCard(
                             color = c.error,
                         )
                     }
-                    if (ui.output.isEmpty() && ui.error == null) EmptyState()
+                    if (ui.output.isEmpty() && ui.error == null) EmptyState(mode)
                 }
             }
         }
-        ui.result?.takeIf { !ui.running }?.let { r ->
-            val strings = StatsStrings(
-                stopped = stringResource(R.string.stats_stopped),
-                truncated = stringResource(R.string.stats_truncated),
-                encode = stringResource(R.string.stats_encode),
-                firstToken = stringResource(R.string.stats_first_token),
-                speed = stringResource(R.string.stats_speed),
-                total = stringResource(R.string.stats_total),
-                separator = stringResource(R.string.stats_separator),
-            )
-            Text(
-                Stats.format(r, strings),
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = VoxDimens.cardPadding, end = VoxDimens.cardPadding, bottom = 12.dp)
-                    .testTag("vnmt.stats"),
-                style = VoxType.caption,
-                color = c.muted,
-            )
+        if (!localModelUnavailable) {
+            ui.result?.takeIf { !ui.running }?.let { r ->
+                val strings = StatsStrings(
+                    stopped = stringResource(R.string.stats_stopped),
+                    truncated = stringResource(R.string.stats_truncated),
+                    encode = stringResource(R.string.stats_encode),
+                    firstToken = stringResource(R.string.stats_first_token),
+                    speed = stringResource(R.string.stats_speed),
+                    total = stringResource(R.string.stats_total),
+                    separator = stringResource(R.string.stats_separator),
+                )
+                Text(
+                    Stats.format(r, strings),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = VoxDimens.cardPadding, end = VoxDimens.cardPadding, bottom = 12.dp)
+                        .testTag("vnmt.stats"),
+                    style = VoxType.caption,
+                    color = c.muted,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun StatusIndicator(ui: UiState, model: ModelState) {
+private fun StatusIndicator(ui: UiState, model: ModelState, mode: AppMode) {
     val c = LocalVox.current
     val (text, ready) = when {
+        mode == AppMode.CLOUD && ui.running -> stringResource(R.string.status_translating) to false
+        mode == AppMode.CLOUD -> stringResource(R.string.status_cloud) to true
         model is ModelState.Preparing -> stringResource(R.string.status_preparing, (model.progress * 100).toInt()) to false
         model is ModelState.Importing -> stringResource(R.string.status_importing, (model.progress * 100).toInt()) to false
         model is ModelState.Loading -> stringResource(R.string.status_loading) to false
@@ -539,7 +559,7 @@ private fun StatusIndicator(ui: UiState, model: ModelState) {
 }
 
 @Composable
-private fun ColumnScope.EmptyState() {
+private fun ColumnScope.EmptyState(mode: AppMode) {
     val c = LocalVox.current
     Column(
         Modifier
@@ -550,7 +570,13 @@ private fun ColumnScope.EmptyState() {
         Image(painterResource(R.drawable.skimlingo_icon), null, Modifier.size(56.dp))
         Spacer(Modifier.height(16.dp))
         Text(stringResource(R.string.empty_title), style = VoxType.emptyTitle, color = c.ink, textAlign = TextAlign.Center)
-        Text(stringResource(R.string.empty_subtitle), style = VoxType.subtitle, color = c.muted, textAlign = TextAlign.Center)
+        Text(
+            text = stringResource(if (mode == AppMode.CLOUD) R.string.empty_subtitle_cloud else R.string.empty_subtitle),
+            modifier = Modifier.testTag("vnmt.emptySubtitle"),
+            style = VoxType.subtitle,
+            color = c.muted,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -560,7 +586,13 @@ private const val HUGGING_FACE = "Hugging Face"
 private fun NoModel(onImport: () -> Unit) {
     val c = LocalVox.current
     // no logo here: the top bar shows it, and the import button must stay visible on short screens
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .testTag("vnmt.noModelCard"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Text(stringResource(R.string.no_model_title), style = VoxType.emptyTitle, color = c.ink, textAlign = TextAlign.Center)
         // short enough that the title, the hint and the button fit in the card on common phones
         VoxLinkText(
@@ -581,7 +613,7 @@ private fun NoModel(onImport: () -> Unit) {
             textAlign = TextAlign.Center,
             url = Links.MODEL_URL,
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         VoxSecondaryButton(stringResource(R.string.import_model), "vnmt.import", onClick = onImport)
     }
 }
