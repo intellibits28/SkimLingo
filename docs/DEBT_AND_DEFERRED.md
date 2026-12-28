@@ -1,14 +1,15 @@
 # Technical Debt and Deferred Backlog
 
 - **Last Updated:** `2026-12-28`
-- **Aligned With `main`:** `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` (PRs `#16` - `#23` merged)
+- **Aligned With `main`:** `7aec3c23c5cbd12711f03a9afd55e8289b20c155` (PRs `#16` - `#25` merged)
 
 ---
 
-## 1. Resolved Items (PRs `#17` - `#23`)
+## 1. Resolved Items (PRs `#17` - `#25`)
 
 | Item | Status | Resolved In | Implementation Notes |
 | :--- | :--- | :--- | :--- |
+| `Review segments` `XCODE1X` placeholder display polish | `RESOLVED` | PR `#25` (`7aec3c2`) | Added pure-Kotlin `ReviewPlaceholderDisplay.kt` mapping allowlisted `X<TYPE>[END]<N>X` tokens to readable badges (`[code N]`, `[bold N]`/`[/bold N]`, etc.), updated `EpubReviewScreen.kt` read-only `SOURCE`/`TRANSLATION` rendering (`reviewAnnotatedText`) while preserving raw sentinel tokens + `epub_review_placeholder_edit_hint` in `Edit`, and added `ReviewPlaceholderDisplayTest.kt` + Robolectric `BookUiScreenTest.kt` tests with zero changes to QA, export, or `TranslationCacheKeys`. |
 | Cloud segment-level `Re-translate` in `Review segments` | `RESOLVED` | PR `#23` (`61ecb32`) | Enabled `AppMode.CLOUD` in `EpubSessionController.retranslateSegment` (`cloudPersistence` `cacheEnabled = false`, `selectedCloudSkillId` / opt-in gate, `confirmPersisted()`, `pausedRetranslateBlockId` single-segment retry routing, `CloudPause`/`CANCELLED` guard so `FLAGGED`/`FAILED`/`EDITED` are never overwritten to `PENDING`, live `recomputeProgress` summary refresh) and wired inline `CloudPause`/error UI in `EpubReviewScreen.kt` + `MainActivity.kt` (`CloudSegmentRetranslateTest.kt`, `BookUiScreenTest.kt`). |
 | `Ping` latency & stale-check persistence on connected card | `RESOLVED` | PR `#22` (`558dea6`) | Added non-secret `CloudPingStatusStore.kt` keyed by `profile.id` with target-fingerprint validation `(providerId, endpointHash, modelId, credentialMarker)`, `ProviderCardUiState.lastPingLatencyMs`, `CloudSettingsController` invalidation/cleanup, `vnmt.cloudLastPing` card line, and dialog draft reset/carry-over (`CloudPingStatusStoreTest.kt`, `CloudSettingsScreenTest`). |
 | Reasoning / `</thought>` output leakage (`gemma-4-26b-a4b-it`) | `RESOLVED` | PR `#20` (`c23c9f9`) | Added pure-Kotlin `CloudOutputSanitizer.kt` and wired into `OpenAiCompatibleAdapter.kt` (`parseSuccess`) for both single-text and book Cloud paths, preserving fenced code, inline code, Markdown, and placeholders (`CloudOutputSanitizerTest.kt`). |
@@ -23,6 +24,5 @@
 
 | ID / Area | Priority | Summary & Scope Notes |
 | :--- | :--- | :--- |
-| `Review segments` `XCODE1X` placeholder display polish | Low (Non-blocking) | During PR `#23` device testing, `Review segments` source/translation previews display raw protection tokens such as `XCODE1X` verbatim instead of a friendlier preview/annotation. Functional protection and fail-closed QA remain intact; any display-only improvement must keep stored/cached tokens and `TranslationCacheKeys` untouched. |
-| `values-my` localization | Medium | Translate the newly added Cloud settings, Delete Model confirmation, Cloud book skill picker, and Cloud Home strings (currently using `tools:ignore="MissingTranslation"` in `app/src/main/res/values/strings.xml`) into `app/src/main/res/values-my/strings.xml` (exempt from CI ASCII check, must pass `make_brand.py --check` / `song_serif.otf` coverage). |
+| `values-my` localization | Medium | Translate the newly added Cloud settings, Delete Model confirmation, Cloud book skill picker, Cloud Home, and review placeholder edit hint strings (currently using `tools:ignore="MissingTranslation"` in `app/src/main/res/values/strings.xml`) into `app/src/main/res/values-my/strings.xml` (exempt from CI ASCII check, must pass `make_brand.py --check` / `song_serif.otf` coverage). |
 | `P-05a` user-imported custom skills | Low / Guarded | Currently intentionally blocked: `CloudSkillCatalog.kt` allows only the 7 bundled Sagar skill slugs with `sagar-style-mya-than-tint` strictly gated. Any future user-imported skill support requires prompt-injection boundary design, size/token caps, schema validation, and explicit consent UX. |

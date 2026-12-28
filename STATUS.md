@@ -2,12 +2,12 @@
 
 - **Repository:** `intellibits28/SkimLingo`
 - **Date:** `2026-12-28`
-- **Main Branch HEAD:** `61ecb32eedc6157793bc6b95ac442c4a45a41f4b`
-- **Release Train State:** PRs `#16` through `#23` are all `MERGED` into `main`.
+- **Main Branch HEAD:** `7aec3c23c5cbd12711f03a9afd55e8289b20c155`
+- **Release Train State:** PRs `#16` through `#25` are all `MERGED` into `main`.
 
 ---
 
-## 1. Merged Pull Requests (`#16` - `#23`)
+## 1. Merged Pull Requests (`#16` - `#25`)
 
 | PR | Branch | Head SHA | Merge Commit (`main`) | Merged At (UTC) | Status | Summary |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -19,6 +19,8 @@
 | `#21` | `docs-handoff-pr16-pr20` | `19f2491b57297b565182595427ba992bae8a407f` | `0fc3e1114a6d7aa6692e34419ebc68a9edc86acf` | `2026-12-28T05:43:44Z` | `MERGED` | Docs-only handoff sync adding `STATUS.md`, `HANDOFF.md`, and `docs/DEBT_AND_DEFERRED.md` after PRs `#16`-`#20`. |
 | `#22` | `polish-ping-latency` | `4d3f1954a58d57c52847539c7504365327c38f3d` | `558dea62a0c00fffbd0e2bd07ebb7e95834d6751` | `2026-12-28T06:42:07Z` | `MERGED` | Non-secret `CloudPingStatusStore`, target-fingerprint invalidation, persisted `Last ping: %1$d ms` card display, and CloudSettings UI/unit tests. |
 | `#23` | `polish-segment-retranslate` | `70d8abb338949a034e372ed0bd2f401207e33e61` | `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` | `2026-12-28T08:44:42Z` | `MERGED` | Cloud mode single-segment `Re-translate` in `EpubSessionController`/`EpubReviewScreen`, CloudPause state guard, single-segment retry routing, and `CloudSegmentRetranslateTest`/`BookUiScreenTest` coverage. |
+| `#24` | `docs-handoff-pr22-pr23` | `3141565f948df60174d58ce3cebfa86f3d11e2e9` | `eb599162b15efac38e10f345501e590c467a7873` | `2026-12-28T09:07:22Z` | `MERGED` | Docs-only handoff sync updating `STATUS.md`, `HANDOFF.md`, and `docs/DEBT_AND_DEFERRED.md` after PRs `#22`-`#23`. |
+| `#25` | `polish-review-placeholder-display` | `e2351a375a6b4659703eb7a779cf92e9db274b89` | `7aec3c23c5cbd12711f03a9afd55e8289b20c155` | `2026-12-28T10:48:39Z` | `MERGED` | Display-only `ReviewPlaceholderDisplay` badges (`[code N]`, `[bold N]`/`[/bold N]`, etc.) in `EpubReviewScreen`, raw sentinel `Edit` field + ASCII hint (`epub_review_placeholder_edit_hint`), `ReviewPlaceholderDisplayTest`, and Robolectric `BookUiScreenTest` coverage. |
 
 ---
 
@@ -38,17 +40,21 @@
 | PR `#22` | `4d3f1954a58d57c52847539c7504365327c38f3d` | `52237919368` (`success`) | `52237915018` (`success`) | `52237920196` (`success`) | Includes Robolectric `CloudSettingsScreenTest`; artifact `18027600924` (`19,846,708` bytes). |
 | `main` (post-PR `#22`) | `558dea62a0c00fffbd0e2bd07ebb7e95834d6751` | `52241563995` (`success`) | `52241564165` (`success`) | `52241564074` (`success`) | Artifact `18026864446` (`19,846,685` bytes). |
 | PR `#23` | `70d8abb338949a034e372ed0bd2f401207e33e61` | `52250214807` (`success`) | `52250209842` (`success`) | `52250214216` (`success`) | Includes `CloudSegmentRetranslateTest` & Robolectric `BookUiScreenTest`; artifact `18031432052` (`19,856,722` bytes). |
+| `main` (post-PR `#23`) | `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` | `52259342025` (`success`) | `52259340478` (`success`) | `52259342073` (`success`) | Artifact `skimlingo-m1-debug-apk` ID `18035790748` (`19,856,714` bytes). |
+| PR `#24` | `3141565f948df60174d58ce3cebfa86f3d11e2e9` | `52261472766` (`success`) | `52261467753` (`success`) | - | Docs-only handoff PR (`STATUS.md`, `HANDOFF.md`, `docs/DEBT_AND_DEFERRED.md`). |
+| `main` (post-PR `#24`) | `eb599162b15efac38e10f345501e590c467a7873` | `52262827685` (`success`) | `52262826920` (`success`) | `52262827675` (`success`) | Post-merge `main` checks green. |
+| PR `#25` | `e2351a375a6b4659703eb7a779cf92e9db274b89` | `52267290105` (`success`) | `52267286528` (`success`) | `52267290556` (`success`) | Includes `ReviewPlaceholderDisplayTest`, Robolectric `BookUiScreenTest`, & `make_brand.py --check`; artifact `18038616917` (`19,860,737` bytes). |
 
 ---
 
-## 3. Post-Merge `main` Workflow Runs (`61ecb32eedc6157793bc6b95ac442c4a45a41f4b`)
+## 3. Post-Merge `main` Workflow Runs (`7aec3c23c5cbd12711f03a9afd55e8289b20c155`)
 
-All post-merge runs for PR `#23` completed cleanly:
+All post-merge runs for PR `#25` completed cleanly:
 
 | Workflow | Run ID | Status | Conclusion | Head SHA |
 | :--- | :--- | :--- | :--- | :--- |
-| `CodeQL` | `52259340478` | `completed` | `success` | `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` |
-| `CI` | `52259342025` | `completed` | `success` | `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` |
-| `SkimLingo M1 debug APK` | `52259342073` | `completed` | `success` | `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` |
+| `CodeQL` | `52279138926` | `completed` | `success` | `7aec3c23c5cbd12711f03a9afd55e8289b20c155` |
+| `CI` | `52279139234` | `completed` | `success` | `7aec3c23c5cbd12711f03a9afd55e8289b20c155` |
+| `SkimLingo M1 debug APK` | `52279139218` | `completed` | `success` | `7aec3c23c5cbd12711f03a9afd55e8289b20c155` |
 
-- **Post-merge `main` M1 APK Artifact:** `skimlingo-m1-debug-apk` ID `18035790748`, size `19,856,714` bytes, `expired: false`, digest `sha256:70484a7822454623d4b8a2232c4240b1879a055580a86fae47f9ac3f4f37c8ba`.
+- **Post-merge `main` M1 APK Artifact:** `skimlingo-m1-debug-apk` ID `18043786381`, size `19,860,735` bytes, `expired: false`, digest `sha256:259f2535aaabfe4373a3ebea939438a1009b2113425a4bea906e987e3b7b4bb7`.
