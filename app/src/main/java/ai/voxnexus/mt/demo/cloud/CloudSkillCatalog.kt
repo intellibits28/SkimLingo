@@ -16,18 +16,23 @@ data class CloudSkillSpec(
     val bookOnly: Boolean = true,
     val requiresExplicitConfirmation: Boolean = false,
     val approxPromptTokens: Int,
+    val isUserImported: Boolean = false,
 )
 
 /**
- * Fixed allowlist of owner-approved Cloud book skills (P-05a).
- * User-imported external skills and silent/unconditional injections
- * are disallowed.
+ * Bundled allowlist of owner-approved Cloud book skills plus reserved-ID checks
+ * so user-imported skills (P-05a) remain strictly namespaced under `custom-`.
  */
 object CloudSkillCatalog {
     const val CNOVEL_COMMON_ID = "cnovel-common"
     const val CNOVEL_COMMON_VERSION = 1
     const val CNOVEL_COMMON_ASSET_PATH = "cloud/skills/cnovel-common-v1.txt"
     const val MYA_THAN_TINT_ID = "sagar-style-mya-than-tint"
+    private val RESERVED_IDS = setOf(
+        CNOVEL_COMMON_ID,
+        "my-baseline",
+        "baseline",
+    )
 
     val ALL: List<CloudSkillSpec> = listOf(
         CloudSkillSpec(
@@ -99,4 +104,9 @@ object CloudSkillCatalog {
 
     fun findById(id: String?): CloudSkillSpec? =
         id?.takeIf { it.isNotEmpty() }?.let { byId[it] }
+
+    fun isReservedId(id: String): Boolean {
+        val normalized = id.trim().lowercase()
+        return normalized in RESERVED_IDS || byId.containsKey(normalized)
+    }
 }
