@@ -21,6 +21,7 @@ class CloudBookDispatchFactory internal constructor(
     private val transport: CloudTransport,
     private val requestStoreProvider: () -> CloudRequestStore,
     private val baselineProvider: () -> BaselineAsset?,
+    private val skillRouter: CloudSkillRouter = CloudSkillRouter(CloudSkillLoader.unavailable()),
 ) : CloudBookSession {
 
     constructor(context: Context) : this(
@@ -40,6 +41,7 @@ class CloudBookDispatchFactory internal constructor(
                 BaselineSkillAssets.parseBaseline(text)
             }.getOrNull()
         },
+        skillRouter = CloudSkillRouter(CloudSkillLoader.fromAssets(context.applicationContext)),
     )
 
     private val composer = PromptComposer()
@@ -110,6 +112,18 @@ class CloudBookDispatchFactory internal constructor(
     override fun jobStart(
         pair: LanguagePair,
         glossary: List<BookGlossaryEntry>,
+    ): CloudJobStart = jobStart(
+        pair = pair,
+        glossary = glossary,
+        skillId = null,
+        highTokenSkillConfirmed = false,
+    )
+
+    override fun jobStart(
+        pair: LanguagePair,
+        glossary: List<BookGlossaryEntry>,
+        skillId: String?,
+        highTokenSkillConfirmed: Boolean,
     ): CloudJobStart {
         val config = currentConfig()
             ?: return CloudJobStart.Paused(CloudPauseReason.CONSENT_INVALID)
@@ -117,11 +131,23 @@ class CloudBookDispatchFactory internal constructor(
         retryNotBeforeMs = 0L
         val baseline = baseline()
             ?: return CloudJobStart.Paused(CloudPauseReason.BASELINE_MISSING)
+        val resolvedSkill = when (
+            val resolution = skillRouter.resolveForBook(
+                skillId = skillId,
+                targetLanguage = pair.target,
+                optInConfirmed = highTokenSkillConfirmed,
+            )
+        ) {
+            CloudSkillResolution.None -> null
+            is CloudSkillResolution.Resolved -> resolution.asset
+            is CloudSkillResolution.Rejected ->
+                return CloudJobStart.Paused(CloudPauseReason.NOT_DISPATCHED)
+        }
         return CloudJobStart.Ready(
             composer.compose(
                 config = config,
                 baseline = baseline,
-                skill = null,
+                skill = resolvedSkill,
                 tone = null,
                 genre = null,
                 glossary = glossary
@@ -143,6 +169,22 @@ class CloudBookDispatchFactory internal constructor(
         jobId: String,
         glossary: List<BookGlossaryEntry>,
         onPause: (CloudPause) -> Unit,
+    ): TranslationProvider = provider(
+        bookSha256 = bookSha256,
+        jobId = jobId,
+        glossary = glossary,
+        onPause = onPause,
+        skillId = null,
+        highTokenSkillConfirmed = false,
+    )
+
+    override fun provider(
+        bookSha256: String,
+        jobId: String,
+        glossary: List<BookGlossaryEntry>,
+        onPause: (CloudPause) -> Unit,
+        skillId: String?,
+        highTokenSkillConfirmed: Boolean,
     ): TranslationProvider {
         val config = currentConfig()
         val baseline = baseline()
@@ -169,6 +211,13 @@ class CloudBookDispatchFactory internal constructor(
                 kotlin.random.Random.nextDouble(-0.2, 0.2)
             },
             retryAfterHeaderProvider = { null },
+            skillResolver = { target ->
+                skillRouter.resolveForBook(
+                    skillId = skillId,
+                    targetLanguage = target,
+                    optInConfirmed = highTokenSkillConfirmed,
+                )
+            },
         ).also { lastProvider = it }
     }
 

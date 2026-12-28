@@ -5,6 +5,7 @@ import ai.voxnexus.mt.demo.book.BookExtractionResult
 import ai.voxnexus.mt.demo.cloud.CloudBookSession
 import ai.voxnexus.mt.demo.cloud.CloudJobStart
 import ai.voxnexus.mt.demo.cloud.CloudPause
+import ai.voxnexus.mt.demo.cloud.CloudSkillCatalog
 import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.book.BookIntakeResult
 import ai.voxnexus.mt.demo.book.BookTranslationPipeline
@@ -313,6 +314,15 @@ class EpubSessionController(
         if (_state.value.busy) return
         val uiPair = pairProvider()
         val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
+        val activeSpec = CloudSkillCatalog.findById(_state.value.selectedCloudSkillId)
+        if (activeSpec != null && activeSpec.targetOnly != null && activeSpec.targetOnly != docPair.target) {
+            _state.update {
+                it.copy(
+                    selectedCloudSkillId = null,
+                    highTokenCloudSkillConfirmed = false,
+                )
+            }
+        }
         val book = currentBook
         if (book == null) {
             refreshGlossary()
@@ -584,6 +594,18 @@ class EpubSessionController(
         }
     }
 
+    fun setCloudSkill(skillId: String?, highTokenConfirmed: Boolean = false) {
+        if (_state.value.busy) return
+        _state.update { current ->
+            current.copy(
+                selectedCloudSkillId = skillId,
+                highTokenCloudSkillConfirmed = highTokenConfirmed,
+                cloudPause = null,
+                error = null,
+            )
+        }
+    }
+
     fun toggleChapter(chapterPath: String) {
         if (_state.value.busy) return
         _state.update { current ->
@@ -624,6 +646,8 @@ class EpubSessionController(
         val uiPair = pairProvider()
         val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
         val outputMode = _state.value.outputMode
+        val selectedSkillId = _state.value.selectedCloudSkillId
+        val highTokenSkillConfirmed = _state.value.highTokenCloudSkillConfirmed
 
         val existingSnapshot: LinkedHashMap<BlockId, TranslationRecord> = synchronized(recordsLock) {
             if (recordsPair != docPair) {
@@ -692,7 +716,14 @@ class EpubSessionController(
                             docPair,
                         )
                     }.map { it.toGlossaryEntry() }
-                    when (val start = cloudSession?.jobStart(docPair, bookEntries)) {
+                    when (
+                        val start = cloudSession?.jobStart(
+                            pair = docPair,
+                            glossary = bookEntries,
+                            skillId = selectedSkillId,
+                            highTokenSkillConfirmed = highTokenSkillConfirmed,
+                        )
+                    ) {
                         is CloudJobStart.Ready -> start.digest to bookEntries
                         is CloudJobStart.Paused -> {
                             cloudPauseReason = start.reason.name
@@ -802,6 +833,8 @@ class EpubSessionController(
                                 )
                             }
                         },
+                        skillId = selectedSkillId,
+                        highTokenSkillConfirmed = highTokenSkillConfirmed,
                     )?.let { SequentialDocumentTranslator(it) }
                 } else {
                     resolveTranslator(glossarySnapshot) { dropped ->

@@ -105,6 +105,8 @@ data class EpubUiState(
     val retryingBlockId: BlockId? = null,
     val error: UiText? = null,
     val cloudPause: CloudPauseUi? = null,
+    val selectedCloudSkillId: String? = null,
+    val highTokenCloudSkillConfirmed: Boolean = false,
 ) {
     val isTranslatingActive: Boolean
         get() = phase == EpubPhase.TRANSLATING || phase == EpubPhase.PAUSED_USER || phase == EpubPhase.PAUSED_THERMAL

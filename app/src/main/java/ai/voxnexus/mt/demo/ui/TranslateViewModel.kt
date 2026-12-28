@@ -206,6 +206,9 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
 
     fun setEpubOutputMode(mode: EpubOutputMode) = epubRuntime.setOutputMode(mode)
 
+    fun setEpubCloudSkill(skillId: String?, highTokenConfirmed: Boolean = false) =
+        epubRuntime.setCloudSkill(skillId, highTokenConfirmed)
+
     fun toggleEpubChapter(chapterPath: String) = epubRuntime.toggleChapter(chapterPath)
 
     fun selectAllEpubChapters(selected: Boolean) = epubRuntime.selectAllChapters(selected)

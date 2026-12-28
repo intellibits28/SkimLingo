@@ -3,6 +3,8 @@ package ai.voxnexus.mt.demo.ui.screens
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.cloud.AppMode
+import ai.voxnexus.mt.demo.cloud.CloudSkillCatalog
+import ai.voxnexus.mt.demo.cloud.CloudSkillSpec
 import ai.voxnexus.mt.demo.document.BookImportReport
 import ai.voxnexus.mt.demo.document.EpubOutputMode
 import ai.voxnexus.mt.demo.document.PreservedBlockKind
@@ -59,8 +61,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,10 +109,25 @@ fun EpubScreen(
     onOpenCloudSettings: () -> Unit = {},
     onCloudRetry: () -> Unit = {},
     onCloudDiscard: () -> Unit = {},
+    onSelectCloudSkill: (String?, Boolean) -> Unit = { _, _ -> },
 ) {
     val c = LocalVox.current
     val ready = model is ModelState.Ready
     val pairLocked = (!ready && mode != AppMode.CLOUD) || epub.busy || textBusy
+    var showSkillPicker by remember { mutableStateOf(false) }
+    var pendingConfirmSkill by remember { mutableStateOf<CloudSkillSpec?>(null) }
+
+    LaunchedEffect(mode, pair.target, epub.busy) {
+        if (mode != AppMode.CLOUD || epub.busy) {
+            showSkillPicker = false
+            pendingConfirmSkill = null
+        } else if (
+            pendingConfirmSkill?.targetOnly != null &&
+            pendingConfirmSkill?.targetOnly != pair.target
+        ) {
+            pendingConfirmSkill = null
+        }
+    }
 
     Column(
         Modifier
@@ -141,6 +160,16 @@ fun EpubScreen(
             enabled = !epub.busy && !textBusy,
             onOpenGlossary = onOpenGlossary,
         )
+
+        if (mode == AppMode.CLOUD) {
+            Spacer(Modifier.height(10.dp))
+            EpubCloudSkillBar(
+                selectedSkillId = epub.selectedCloudSkillId,
+                targetLanguage = pair.target,
+                enabled = !epub.busy && !textBusy,
+                onOpenPicker = { showSkillPicker = true },
+            )
+        }
 
         if (!ready) {
             Spacer(Modifier.height(12.dp))
@@ -256,6 +285,201 @@ fun EpubScreen(
             }
         }
         Spacer(Modifier.height(16.dp))
+    }
+
+    if (showSkillPicker && mode == AppMode.CLOUD) {
+        val visibleSkills = CloudSkillCatalog.ALL.filter {
+            it.targetOnly == null || it.targetOnly == pair.target
+        }
+        AlertDialog(
+            onDismissRequest = { showSkillPicker = false },
+            modifier = Modifier.testTag("vnmt.epub.cloudSkillDialog"),
+            title = {
+                Text(
+                    stringResource(R.string.cloud_skill_picker_title),
+                    style = VoxType.header,
+                    color = c.ink,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.cloud_skill_picker_hint),
+                        style = VoxType.caption,
+                        color = c.muted,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    SkillPickerOptionRow(
+                        label = stringResource(R.string.cloud_skill_none),
+                        subtitle = null,
+                        selected = epub.selectedCloudSkillId == null,
+                        tag = "vnmt.epub.cloudSkillOption.none",
+                        onClick = {
+                            showSkillPicker = false
+                            onSelectCloudSkill(null, false)
+                        },
+                    )
+                    for (spec in visibleSkills) {
+                        SkillPickerOptionRow(
+                            label = spec.label,
+                            subtitle = if (spec.requiresExplicitConfirmation) {
+                                stringResource(R.string.cloud_skill_mtt_note)
+                            } else {
+                                null
+                            },
+                            selected = epub.selectedCloudSkillId == spec.id,
+                            tag = "vnmt.epub.cloudSkillOption.${spec.id}",
+                            onClick = {
+                                showSkillPicker = false
+                                if (spec.requiresExplicitConfirmation) {
+                                    pendingConfirmSkill = spec
+                                } else {
+                                    onSelectCloudSkill(spec.id, false)
+                                }
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showSkillPicker = false },
+                    modifier = Modifier.testTag("vnmt.epub.cloudSkillClose"),
+                ) {
+                    Text(stringResource(R.string.cloud_skill_close), color = c.primaryText)
+                }
+            },
+        )
+    }
+
+    val confirmSkill = pendingConfirmSkill
+    if (confirmSkill != null && mode == AppMode.CLOUD) {
+        AlertDialog(
+            onDismissRequest = { pendingConfirmSkill = null },
+            modifier = Modifier.testTag("vnmt.epub.cloudSkillConfirmDialog"),
+            title = {
+                Text(
+                    stringResource(R.string.cloud_skill_mtt_confirm_title),
+                    style = VoxType.header,
+                    color = c.ink,
+                )
+            },
+            text = {
+                Text(
+                    stringResource(R.string.cloud_skill_mtt_confirm_body),
+                    style = VoxType.body,
+                    color = c.ink,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingConfirmSkill = null
+                        onSelectCloudSkill(confirmSkill.id, true)
+                    },
+                    modifier = Modifier.testTag("vnmt.epub.cloudSkillConfirmEnable"),
+                ) {
+                    Text(
+                        stringResource(R.string.cloud_skill_mtt_confirm_enable),
+                        color = c.primaryText,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingConfirmSkill = null },
+                    modifier = Modifier.testTag("vnmt.epub.cloudSkillConfirmCancel"),
+                ) {
+                    Text(
+                        stringResource(R.string.cloud_skill_mtt_confirm_cancel),
+                        color = c.muted,
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun EpubCloudSkillBar(
+    selectedSkillId: String?,
+    targetLanguage: String,
+    enabled: Boolean,
+    onOpenPicker: () -> Unit,
+) {
+    val c = LocalVox.current
+    val shape = RoundedCornerShape(VoxDimens.cardRadius)
+    val selectedSpec = CloudSkillCatalog.findById(selectedSkillId)?.takeIf {
+        it.targetOnly == null || it.targetOnly == targetLanguage
+    }
+    val selectedLabel = selectedSpec?.label ?: stringResource(R.string.cloud_skill_none)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(c.card)
+            .border(VoxDimens.hairline, c.line, shape)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.cloud_skill_bar, selectedLabel),
+            modifier = Modifier
+                .weight(1f)
+                .testTag("vnmt.epub.cloudSkill"),
+            style = VoxType.body,
+            color = c.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        VoxCompactButton(
+            text = stringResource(R.string.cloud_skill_choose),
+            tag = "vnmt.epub.cloudSkillChoose",
+            enabled = enabled,
+            onClick = onOpenPicker,
+        )
+    }
+}
+
+@Composable
+private fun SkillPickerOptionRow(
+    label: String,
+    subtitle: String?,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val c = LocalVox.current
+    val shape = RoundedCornerShape(VoxDimens.buttonRadius)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (selected) c.soft else c.card)
+            .border(VoxDimens.hairline, if (selected) c.primary else c.line, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag(tag),
+    ) {
+        Text(
+            text = label,
+            style = VoxType.body,
+            color = if (selected) c.primaryText else c.ink,
+        )
+        if (subtitle != null) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = VoxType.caption,
+                color = c.muted,
+            )
+        }
     }
 }
 

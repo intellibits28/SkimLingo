@@ -4,6 +4,7 @@ import ai.voxnexus.mt.demo.cloud.CloudBookSession
 import ai.voxnexus.mt.demo.cloud.CloudJobStart
 import ai.voxnexus.mt.demo.cloud.CloudPause
 import ai.voxnexus.mt.demo.cloud.CloudPauseReason
+import ai.voxnexus.mt.demo.cloud.CloudSkillCatalog
 import ai.voxnexus.mt.demo.document.LanguagePair as DocumentLanguagePair
 import ai.voxnexus.mt.demo.glossary.GlossaryEntry
 import ai.voxnexus.mt.demo.translation.TranslationProvider
@@ -89,5 +90,27 @@ class CloudBookDispatchGateTest {
         for (reason in CloudPauseReason.entries) {
             assertEquals(reason, CloudPauseReason.valueOf(reason.name))
         }
+    }
+
+    @Test
+    fun languagePairChangeClearsTargetIncompatibleCloudSkill() {
+        val session = FakeSession(cloudMode = true, digest = "digest")
+        var currentPair = LanguagePair(source = "en", target = "my")
+        val controller = EpubSessionController(
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            pairProvider = { currentPair },
+            translatorFactory = { null },
+            cloudSession = session,
+        )
+
+        controller.setCloudSkill(CloudSkillCatalog.MYA_THAN_TINT_ID, highTokenConfirmed = true)
+        assertEquals(CloudSkillCatalog.MYA_THAN_TINT_ID, controller.state.value.selectedCloudSkillId)
+        assertEquals(true, controller.state.value.highTokenCloudSkillConfirmed)
+
+        currentPair = LanguagePair(source = "my", target = "en")
+        controller.onLanguagePairChanged()
+
+        assertNull(controller.state.value.selectedCloudSkillId)
+        assertEquals(false, controller.state.value.highTokenCloudSkillConfirmed)
     }
 }

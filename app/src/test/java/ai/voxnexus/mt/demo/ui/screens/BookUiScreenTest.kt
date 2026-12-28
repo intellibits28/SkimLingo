@@ -2,6 +2,8 @@ package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.book.BookFormat
+import ai.voxnexus.mt.demo.cloud.AppMode
+import ai.voxnexus.mt.demo.cloud.CloudSkillCatalog
 import ai.voxnexus.mt.demo.document.BookImportReport
 import ai.voxnexus.mt.demo.document.PreservedBlockKind
 import ai.voxnexus.mt.demo.document.PreservedBlockNote
@@ -84,13 +86,15 @@ class BookUiScreenTest {
         epub: EpubUiState,
         model: ModelState = BOOK_UI_READY,
         textBusy: Boolean = false,
+        mode: AppMode = AppMode.LOCAL,
+        pair: LanguagePair = LanguagePair("en", "my"),
     ) {
         calls.clear()
         compose.setContent {
             VoxTheme(dark = false) {
                 EpubScreen(
                     epub = epub,
-                    pair = LanguagePair("en", "my"),
+                    pair = pair,
                     model = model,
                     textBusy = textBusy,
                     onBack = { calls += "back" },
@@ -108,6 +112,10 @@ class BookUiScreenTest {
                     onExport = { calls += "export" },
                     onImportModel = { calls += "importModel" },
                     onRetryModel = { calls += "retryModel" },
+                    mode = mode,
+                    onSelectCloudSkill = { id, confirmed ->
+                        calls += "skill:${id ?: "none"}:$confirmed"
+                    },
                 )
             }
         }
@@ -432,5 +440,72 @@ class BookUiScreenTest {
             .assertTextContains("Action Plan", substring = true)
         compose.onNodeWithTag("vnmt.epub.preExportConfirm").performClick()
         assertEquals(listOf("export"), calls)
+    }
+
+    @Test
+    fun cloudSkillSelectorHiddenInLocalMode() {
+        render(EpubUiState(), mode = AppMode.LOCAL)
+        compose.onNodeWithTag("vnmt.epub.cloudSkill").assertDoesNotExist()
+    }
+
+    @Test
+    fun cloudSkillSelectorShownInCloudModeWithDefaultNone() {
+        render(EpubUiState(), mode = AppMode.CLOUD)
+        compose.onNodeWithTag("vnmt.epub.cloudSkill")
+            .assertTextContains("None (default)", substring = true)
+    }
+
+    @Test
+    fun cloudSkillPickerSelectsGenreDirectlyAndResetsToNone() {
+        render(EpubUiState(), mode = AppMode.CLOUD)
+        compose.onNodeWithTag("vnmt.epub.cloudSkillChoose").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillDialog").assertExists()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillOption.sagar-wuxia")
+            .performScrollTo().performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillConfirmDialog").assertDoesNotExist()
+        assertEquals(listOf("skill:sagar-wuxia:false"), calls)
+
+        calls.clear()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillChoose").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillOption.none")
+            .performScrollTo().performClick()
+        assertEquals(listOf("skill:none:false"), calls)
+    }
+
+    @Test
+    fun myaThanTintRequiresConfirmationDialogAndCancelLeavesNone() {
+        val mttId = CloudSkillCatalog.MYA_THAN_TINT_ID
+        render(EpubUiState(), mode = AppMode.CLOUD, pair = LanguagePair("en", "my"))
+        compose.onNodeWithTag("vnmt.epub.cloudSkillChoose").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillOption.$mttId")
+            .performScrollTo().performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillConfirmDialog").assertExists()
+        assertEquals(emptyList<String>(), calls)
+
+        compose.onNodeWithTag("vnmt.epub.cloudSkillConfirmCancel").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillConfirmDialog").assertDoesNotExist()
+        assertEquals(emptyList<String>(), calls)
+
+        compose.onNodeWithTag("vnmt.epub.cloudSkillChoose").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillOption.$mttId")
+            .performScrollTo().performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillConfirmEnable").performClick()
+        assertEquals(listOf("skill:$mttId:true"), calls)
+    }
+
+    @Test
+    fun myaThanTintHiddenWhenTargetIsNotMyanmar() {
+        val mttId = CloudSkillCatalog.MYA_THAN_TINT_ID
+        render(
+            EpubUiState(selectedCloudSkillId = mttId, highTokenCloudSkillConfirmed = true),
+            mode = AppMode.CLOUD,
+            pair = LanguagePair("my", "en"),
+        )
+        compose.onNodeWithTag("vnmt.epub.cloudSkill")
+            .assertTextContains("None (default)", substring = true)
+        compose.onNodeWithTag("vnmt.epub.cloudSkillChoose").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillDialog").assertExists()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillOption.$mttId").assertDoesNotExist()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillOption.sagar-wuxia").assertExists()
     }
 }

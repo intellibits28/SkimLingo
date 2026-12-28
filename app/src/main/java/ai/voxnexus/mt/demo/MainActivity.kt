@@ -315,6 +315,7 @@ class MainActivity : ComponentActivity() {
                     onTranslateOrStop = translateOrStopEpub,
                     onCloudRetry = { (application as VnmtApp).epubRuntime.retryCloudPause() },
                     onCloudDiscard = { (application as VnmtApp).epubRuntime.discardCloudPause() },
+                    onSelectCloudSkill = vm::setEpubCloudSkill,
                     onPauseTranslation = vm::pauseEpub,
                     onResumeTranslation = vm::resumeEpub,
                     onOpenReview = { screen = Screen.EPUB_REVIEW },

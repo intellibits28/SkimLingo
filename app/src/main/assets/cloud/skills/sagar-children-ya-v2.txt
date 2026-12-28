@@ -1,0 +1,39 @@
+id: sagar-children-ya
+version: 2
+---
+# Children's and young adult translation
+
+A child notices at once when a book sounds stiff. Write the way a good children's author in the target language writes: simple, warm, rhythmic and fun to read aloud.
+
+## Language
+- **Age-appropriate words.** Use words and sentence structures a reader of the intended age understands easily. Picture books and early readers need short, common words and short sentences. Middle-grade books can stretch a little. Young-adult books can match adult fiction in complexity.
+- **Avoid adult words.** Formal compounds, abstract nouns and long clauses before a noun lose young readers. Say it the way a parent would say it aloud.
+- **Read-aloud rhythm.** Rhythm, repetition and refrains matter. Keep repeated phrases identical each time, because children wait for them.
+- **Rhymes and wordplay.** Translate rhymes, songs, chants, riddles and puns for effect. Rhyme or play with sound in the target language rather than translating literally. Keep the meaning close, but the fun matters more than the exact words.
+
+## Tone and characters
+- **Energy.** Keep the book's energy: funny stays funny, gentle stays gentle, and scary stays only as scary as the source.
+- **Voices.** Give characters consistent, lively voices. Animals and toys can have their own way of speaking. Teen characters use natural, current, everyday speech, not adult formality and not crude slang beyond the source.
+- **Names and sounds.** Keep names and sound effects fun and easy to pronounce. Translate meaningful names ("Mr. Grumble", "Speedy") by meaning, so the joke still works.
+- **Interjections and sound words** (whoosh, splash, yuck, hooray) become the target language's own sound words.
+
+## Care
+- **No additions.** Do not add moral lessons, explanations or content that is not in the source.
+- **Same maturity.** Do not make the text more mature or more childish than the source.
+- **Hard topics for teens** (grief, first love, bullying, identity) keep their honesty. Do not soften them.
+- **Layout.** Keep page-turn breaks, line breaks in picture-book text, and text set in a special shape or size exactly where the source has them.
+
+## Children's books into Myanmar
+When the target language is Myanmar:
+- **Young children's books** use simple spoken-flavoured narration (\u2026\u1010\u101a\u103a\u104a \u2026\u101c\u1031\u104a \u2026\u1015\u1031\u102b\u1037) if the book reads aloud warmly, or very plain literary narration (\u2026\u101e\u100a\u103a) with short sentences. Keep one choice for the book.
+- **Middle-grade and YA** normally use plain literary narration, with lively spoken dialogue.
+- **Diminutives and doubled words** make text warm and playful: \u1000\u103c\u1031\u102c\u1004\u103a\u101c\u1031\u1038\u104a \u1021\u102d\u1019\u103a\u1000\u101c\u1031\u1038\u104a \u1016\u103c\u100a\u103a\u1038\u1016\u103c\u100a\u103a\u1038\u101c\u1031\u1038\u104a \u1010\u1016\u103b\u1010\u103a\u1016\u103b\u1010\u103a\u104a \u1010\u101d\u102e\u101d\u102e.
+- **Sound words.**
+  - splash \u2192 \u1017\u103d\u1019\u103a\u1038
+  - whoosh \u2192 \u101d\u103e\u102e\u1038
+  - knock knock \u2192 \u1012\u1031\u102b\u1000\u103a \u1012\u1031\u102b\u1000\u103a
+  - hooray \u2192 \u101f\u1031\u1038
+  - yuck \u2192 \u101a\u103d
+- **Refrains** stay word-for-word identical every time.
+- **How children speak.** Children call adults by kin words (\u1016\u1031\u1016\u1031\u104a \u1019\u1031\u1019\u1031\u104a \u1026\u1038\u101c\u1031\u1038\u104a \u1021\u1014\u103a\u1010\u102e\u104a \u1018\u103d\u102c\u1038\u1018\u103d\u102c\u1038) and often call themselves by their own name or \u101e\u102c\u1038 / \u101e\u1019\u102e\u1038. Teens among friends use \u1004\u102b / \u1014\u1004\u103a / \u1019\u1004\u103a\u1038 and current everyday speech.
+- **Rhymes.** Rhyme in Burmese by matching the final syllable sounds, keeping short lines. Do not leave a literal, unrhymed version of a rhyme.
