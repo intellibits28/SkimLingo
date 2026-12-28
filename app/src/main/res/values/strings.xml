@@ -341,5 +341,21 @@
     <string name="cloud_skill_mtt_confirm_body" tools:ignore="MissingTranslation">This literary-fiction persona prompt adds about 10,500 input tokens per block and increases provider token usage. Use only for Myanmar literary fiction. Cancel keeps your current selection.</string>
     <string name="cloud_skill_mtt_confirm_enable" tools:ignore="MissingTranslation">Enable</string>
     <string name="cloud_skill_mtt_confirm_cancel" tools:ignore="MissingTranslation">Cancel</string>
+    <string name="cloud_skill_custom_section" tools:ignore="MissingTranslation">Custom skills</string>
+    <string name="cloud_skill_custom_empty" tools:ignore="MissingTranslation">No custom skills imported yet.</string>
+    <string name="cloud_skill_import" tools:ignore="MissingTranslation">Import skill (.md/.txt)</string>
+    <string name="cloud_skill_delete" tools:ignore="MissingTranslation">Delete</string>
+    <string name="cloud_skill_custom_note" tools:ignore="MissingTranslation">Custom skill (~%1$d extra input tokens per block)</string>
+    <string name="cloud_skill_custom_confirm_title" tools:ignore="MissingTranslation">Enable custom skill %1$s?</string>
+    <string name="cloud_skill_custom_confirm_body" tools:ignore="MissingTranslation">Your imported prompt instructions will be sent to your Cloud provider with every book block and add about %1$d input tokens per block. Cancel keeps your current selection.</string>
+    <string name="cloud_skill_delete_title" tools:ignore="MissingTranslation">Delete custom skill?</string>
+    <string name="cloud_skill_delete_body" tools:ignore="MissingTranslation">Remove custom skill %1$s from this device?</string>
+    <string name="cloud_skill_imported" tools:ignore="MissingTranslation">Imported custom skill: %1$s</string>
+    <string name="cloud_skill_deleted" tools:ignore="MissingTranslation">Deleted custom skill.</string>
+    <string name="cloud_skill_error_extension" tools:ignore="MissingTranslation">Unsupported skill file type. Pick a .md or .txt file.</string>
+    <string name="cloud_skill_error_too_large" tools:ignore="MissingTranslation">Skill file is too large (max 32 KB).</string>
+    <string name="cloud_skill_error_invalid" tools:ignore="MissingTranslation">Could not import custom skill (%1$s).</string>
+    <string name="cloud_skill_error_limit" tools:ignore="MissingTranslation">Custom skill limit reached (max %1$d). Delete an existing skill first.</string>
+    <string name="cloud_skill_error_io" tools:ignore="MissingTranslation">Could not read or save the skill file.</string>
 
 </resources>

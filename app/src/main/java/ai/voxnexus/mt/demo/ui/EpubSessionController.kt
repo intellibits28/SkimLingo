@@ -6,6 +6,12 @@ import ai.voxnexus.mt.demo.cloud.CloudBookSession
 import ai.voxnexus.mt.demo.cloud.CloudJobStart
 import ai.voxnexus.mt.demo.cloud.CloudPause
 import ai.voxnexus.mt.demo.cloud.CloudSkillCatalog
+import ai.voxnexus.mt.demo.cloud.CloudSkillSpec
+import ai.voxnexus.mt.demo.cloud.UserCloudSkillStore
+import ai.voxnexus.mt.demo.cloud.UserCloudSkillValidator
+import ai.voxnexus.mt.demo.cloud.UserSkillImportResult
+import ai.voxnexus.mt.demo.cloud.UserSkillValidationErrorCode
+import ai.voxnexus.mt.demo.cloud.UserSkillValidationResult
 import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.book.BookIntakeResult
 import ai.voxnexus.mt.demo.book.BookTranslationPipeline
@@ -92,6 +98,7 @@ class EpubSessionController(
         if (ws.epubWorkspace != null) workspaceCleaner(ws.epubWorkspace) else ws.workspaceDir.deleteRecursively()
     },
     private val cloudSession: CloudBookSession? = null,
+    private val userSkillStore: UserCloudSkillStore? = null,
 ) {
     private val _state = MutableStateFlow(applyDeviceAndEta(EpubUiState()))
     val state: StateFlow<EpubUiState> = _state.asStateFlow()
@@ -317,13 +324,18 @@ class EpubSessionController(
         if (_state.value.busy) return
         val uiPair = pairProvider()
         val docPair = DocumentLanguagePair(uiPair.source, uiPair.target)
-        val activeSpec = CloudSkillCatalog.findById(_state.value.selectedCloudSkillId)
-        if (activeSpec != null && activeSpec.targetOnly != null && activeSpec.targetOnly != docPair.target) {
-            _state.update {
-                it.copy(
-                    selectedCloudSkillId = null,
-                    highTokenCloudSkillConfirmed = false,
-                )
+        val selectedSkillId = _state.value.selectedCloudSkillId
+        if (selectedSkillId != null) {
+            val activeSpec = findActiveSkillSpec(selectedSkillId)
+            val mismatched = activeSpec == null ||
+                (activeSpec.targetOnly != null && activeSpec.targetOnly != docPair.target)
+            if (mismatched) {
+                _state.update {
+                    it.copy(
+                        selectedCloudSkillId = null,
+                        highTokenCloudSkillConfirmed = false,
+                    )
+                }
             }
         }
         val book = currentBook
@@ -603,10 +615,121 @@ class EpubSessionController(
             current.copy(
                 selectedCloudSkillId = skillId,
                 highTokenCloudSkillConfirmed = highTokenConfirmed,
+                cloudSkillStatus = null,
                 cloudPause = null,
                 error = null,
             )
         }
+    }
+
+    fun refreshUserCloudSkills() {
+        val store = userSkillStore ?: return
+        scope.launch(defaultDispatcher) {
+            val specs = withContext(ioDispatcher) { store.listSpecs() }
+            val currentTarget = pairProvider().target
+            _state.update { current ->
+                val activeId = current.selectedCloudSkillId
+                val activeCustomMissingOrInvalid = activeId != null &&
+                    activeId.startsWith(UserCloudSkillValidator.CUSTOM_ID_PREFIX) &&
+                    specs.none {
+                        it.id == activeId && (it.targetOnly == null || it.targetOnly == currentTarget)
+                    }
+                current.copy(
+                    userCloudSkills = specs,
+                    selectedCloudSkillId = if (activeCustomMissingOrInvalid) null else activeId,
+                    highTokenCloudSkillConfirmed = if (activeCustomMissingOrInvalid) {
+                        false
+                    } else {
+                        current.highTokenCloudSkillConfirmed
+                    },
+                )
+            }
+        }
+    }
+
+    fun importUserCloudSkill(rawBytes: ByteArray, fileName: String?) {
+        if (_state.value.busy) return
+        val store = userSkillStore ?: return
+        scope.launch(defaultDispatcher) {
+            val outcome = withContext(ioDispatcher) {
+                when (val validated = UserCloudSkillValidator.validate(rawBytes, fileName)) {
+                    is UserSkillValidationResult.Invalid ->
+                        UserSkillImportResult.ValidationFailed(validated.code, validated.detail)
+                    is UserSkillValidationResult.Valid ->
+                        store.importSkill(validated.skill)
+                }
+            }
+            val updatedSpecs = withContext(ioDispatcher) { store.listSpecs() }
+            _state.update { current ->
+                if (current.busy) return@update current
+                val status = when (outcome) {
+                    is UserSkillImportResult.Imported ->
+                        UiText(R.string.cloud_skill_imported, listOf(outcome.spec.label))
+                    is UserSkillImportResult.LimitReached ->
+                        UiText(R.string.cloud_skill_error_limit, listOf(outcome.maxSkills))
+                    is UserSkillImportResult.IoFailed ->
+                        UiText(R.string.cloud_skill_error_io)
+                    is UserSkillImportResult.ValidationFailed -> when (outcome.code) {
+                        UserSkillValidationErrorCode.UNSUPPORTED_EXTENSION ->
+                            UiText(R.string.cloud_skill_error_extension)
+                        UserSkillValidationErrorCode.TOO_LARGE_BYTES ->
+                            UiText(R.string.cloud_skill_error_too_large)
+                        else ->
+                            UiText(R.string.cloud_skill_error_invalid, listOf(outcome.detail))
+                    }
+                }
+                current.copy(
+                    userCloudSkills = updatedSpecs,
+                    cloudSkillStatus = status,
+                )
+            }
+        }
+    }
+
+    fun deleteUserCloudSkill(skillId: String) {
+        if (_state.value.busy) return
+        val store = userSkillStore ?: return
+        scope.launch(defaultDispatcher) {
+            val deleted = withContext(ioDispatcher) { store.deleteSkill(skillId) }
+            val updatedSpecs = withContext(ioDispatcher) { store.listSpecs() }
+            _state.update { current ->
+                if (current.busy) return@update current
+                val clearedSelection = current.selectedCloudSkillId == skillId
+                current.copy(
+                    userCloudSkills = updatedSpecs,
+                    selectedCloudSkillId = if (clearedSelection) null else current.selectedCloudSkillId,
+                    highTokenCloudSkillConfirmed = if (clearedSelection) {
+                        false
+                    } else {
+                        current.highTokenCloudSkillConfirmed
+                    },
+                    cloudSkillStatus = if (deleted) {
+                        UiText(R.string.cloud_skill_deleted)
+                    } else {
+                        current.cloudSkillStatus
+                    },
+                )
+            }
+        }
+    }
+
+    fun notifyUserCloudSkillTooLarge() {
+        _state.update { current ->
+            current.copy(cloudSkillStatus = UiText(R.string.cloud_skill_error_too_large))
+        }
+    }
+
+    fun notifyUserCloudSkillIoError() {
+        _state.update { current ->
+            current.copy(cloudSkillStatus = UiText(R.string.cloud_skill_error_io))
+        }
+    }
+
+    private fun findActiveSkillSpec(skillId: String?): CloudSkillSpec? {
+        if (skillId.isNullOrEmpty()) return null
+        return CloudSkillCatalog.findById(skillId)
+            ?: _state.value.userCloudSkills.firstOrNull { it.id == skillId }
+            ?: userSkillStore?.findSpec(skillId)
     }
 
     fun toggleChapter(chapterPath: String) {

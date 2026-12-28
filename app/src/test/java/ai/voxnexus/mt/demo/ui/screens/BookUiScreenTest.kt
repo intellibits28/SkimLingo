@@ -4,6 +4,8 @@ import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.cloud.AppMode
 import ai.voxnexus.mt.demo.cloud.CloudSkillCatalog
+import ai.voxnexus.mt.demo.cloud.CloudSkillKind
+import ai.voxnexus.mt.demo.cloud.CloudSkillSpec
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.BookImportReport
 import ai.voxnexus.mt.demo.document.PreservedBlockKind
@@ -121,6 +123,8 @@ class BookUiScreenTest {
                     onSelectCloudSkill = { id, confirmed ->
                         calls += "skill:${id ?: "none"}:$confirmed"
                     },
+                    onImportCloudSkill = { calls += "importSkill" },
+                    onDeleteCloudSkill = { id -> calls += "deleteSkill:$id" },
                 )
             }
         }
@@ -760,5 +764,115 @@ class BookUiScreenTest {
             .performClick()
         assertEquals(listOf(blockId), accepted)
         assertEquals(listOf(blockId), retried)
+    }
+
+    @Test
+    fun customSkillPickerShowsImportedSkillConfirmDialogAndCancelLeavesNone() {
+        val customSpec = CloudSkillSpec(
+            id = "custom-story-tone",
+            version = 1,
+            label = "Story Tone",
+            assetPath = "user://custom-story-tone",
+            kind = CloudSkillKind.GENRE,
+            bookOnly = true,
+            requiresExplicitConfirmation = true,
+            approxPromptTokens = 420,
+            isUserImported = true,
+        )
+        render(
+            EpubUiState(userCloudSkills = listOf(customSpec)),
+            mode = AppMode.CLOUD,
+            pair = LanguagePair("en", "my"),
+        )
+        compose.onNodeWithTag("vnmt.epub.cloudSkillChoose").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillDialog").assertExists()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillImport").performScrollTo().performClick()
+        assertEquals(listOf("importSkill"), calls)
+
+        compose.onNodeWithTag("vnmt.epub.cloudSkillChoose").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillOption.custom-story-tone")
+            .performScrollTo()
+            .assertTextContains("420", substring = true)
+            .performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillConfirmDialog").assertExists()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillConfirmCancel").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillConfirmDialog").assertDoesNotExist()
+        assertEquals(listOf("importSkill"), calls)
+
+        compose.onNodeWithTag("vnmt.epub.cloudSkillChoose").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillOption.custom-story-tone")
+            .performScrollTo()
+            .performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillConfirmEnable").performClick()
+        assertEquals(listOf("importSkill", "skill:custom-story-tone:true"), calls)
+    }
+
+    @Test
+    fun customSkillDeleteConfirmationInvokesDeleteCallback() {
+        val customSpec = CloudSkillSpec(
+            id = "custom-history",
+            version = 1,
+            label = "History Notes",
+            assetPath = "user://custom-history",
+            kind = CloudSkillKind.GENRE,
+            bookOnly = true,
+            requiresExplicitConfirmation = true,
+            approxPromptTokens = 300,
+            isUserImported = true,
+        )
+        render(
+            EpubUiState(
+                selectedCloudSkillId = "custom-history",
+                highTokenCloudSkillConfirmed = true,
+                userCloudSkills = listOf(customSpec),
+            ),
+            mode = AppMode.CLOUD,
+            pair = LanguagePair("en", "my"),
+        )
+        compose.onNodeWithTag("vnmt.epub.cloudSkillChoose").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillDelete.custom-history")
+            .performScrollTo()
+            .performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillDeleteDialog").assertExists()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillDeleteCancel").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillDeleteDialog").assertDoesNotExist()
+        assertEquals(emptyList<String>(), calls)
+
+        compose.onNodeWithTag("vnmt.epub.cloudSkillChoose").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillDelete.custom-history")
+            .performScrollTo()
+            .performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillDeleteConfirm").performClick()
+        assertEquals(listOf("deleteSkill:custom-history"), calls)
+    }
+
+    @Test
+    fun customSkillWithTargetOnlyHiddenWhenTargetMismatches() {
+        val myOnlySkill = CloudSkillSpec(
+            id = "custom-burmese-only",
+            version = 1,
+            label = "Burmese Only Style",
+            assetPath = "user://custom-burmese-only",
+            kind = CloudSkillKind.GENRE,
+            targetOnly = "my",
+            bookOnly = true,
+            requiresExplicitConfirmation = true,
+            approxPromptTokens = 250,
+            isUserImported = true,
+        )
+        render(
+            EpubUiState(
+                selectedCloudSkillId = "custom-burmese-only",
+                highTokenCloudSkillConfirmed = true,
+                userCloudSkills = listOf(myOnlySkill),
+            ),
+            mode = AppMode.CLOUD,
+            pair = LanguagePair("my", "en"),
+        )
+        compose.onNodeWithTag("vnmt.epub.cloudSkill")
+            .assertTextContains("None (default)", substring = true)
+        compose.onNodeWithTag("vnmt.epub.cloudSkillChoose").performClick()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillOption.custom-burmese-only").assertDoesNotExist()
+        compose.onNodeWithTag("vnmt.epub.cloudSkillCustomEmpty").assertExists()
     }
 }

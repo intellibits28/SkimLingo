@@ -332,5 +332,21 @@
     <string name="cloud_skill_mtt_confirm_body">ဤရသစာပေဟန် prompt သည် တစ်ပိုင်းလျှင် input token 10,500 ခန့် ထပ်ပေါင်းထည့်ပြီး provider token အသုံးပြုမှုကို တိုးမြှင့်စေပါသည်။ မြန်မာရသဝတ္ထုများအတွက်သာ အသုံးပြုပါ။ Cancel နှိပ်ပါက လက်ရှိရွေးချယ်မှုအတိုင်း ထားရှိပါမည်။</string>
     <string name="cloud_skill_mtt_confirm_enable">ဖွင့်ရန်</string>
     <string name="cloud_skill_mtt_confirm_cancel">မလုပ်တော့ပါ</string>
+    <string name="cloud_skill_custom_section">ကိုယ်ပိုင် skill များ</string>
+    <string name="cloud_skill_custom_empty">ကိုယ်ပိုင် skill မထည့်သွင်းရသေးပါ။</string>
+    <string name="cloud_skill_import">skill ထည့်သွင်းရန် (.md/.txt)</string>
+    <string name="cloud_skill_delete">ဖျက်ရန်</string>
+    <string name="cloud_skill_custom_note">ကိုယ်ပိုင် skill (တစ်ပိုင်းလျှင် input token ~%1$d အပို ထပ်တိုးမည်)</string>
+    <string name="cloud_skill_custom_confirm_title">ကိုယ်ပိုင် skill %1$s ကို ဖွင့်မည်လား။</string>
+    <string name="cloud_skill_custom_confirm_body">သင်ထည့်သွင်းထားသော prompt ညွှန်ကြားချက်များကို စာအုပ်အပိုင်းတိုင်းနှင့်အတူ သင်၏ Cloud provider ထံ ပေးပို့မည်ဖြစ်ပြီး တစ်ပိုင်းလျှင် input token %1$d ခန့် ထပ်တိုးပါမည်။ Cancel နှိပ်ပါက လက်ရှိရွေးချယ်မှုအတိုင်း ထားရှိပါမည်။</string>
+    <string name="cloud_skill_delete_title">ကိုယ်ပိုင် skill ကို ဖျက်မည်လား။</string>
+    <string name="cloud_skill_delete_body">ဤစက်မှ ကိုယ်ပိုင် skill %1$s ကို ဖယ်ရှားမည်လား။</string>
+    <string name="cloud_skill_imported">ကိုယ်ပိုင် skill ထည့်သွင်းပြီးပါပြီ - %1$s</string>
+    <string name="cloud_skill_deleted">ကိုယ်ပိုင် skill ကို ဖျက်ပြီးပါပြီ။</string>
+    <string name="cloud_skill_error_extension">ပံ့ပိုးမှုမရှိသော skill ဖိုင်အမျိုးအစား ဖြစ်ပါသည်။ .md သို့မဟုတ် .txt ဖိုင်ကို ရွေးချယ်ပါ။</string>
+    <string name="cloud_skill_error_too_large">skill ဖိုင်သည် ကြီးလွန်းနေပါသည် (အများဆုံး 32 KB)။</string>
+    <string name="cloud_skill_error_invalid">ကိုယ်ပိုင် skill ကို ထည့်သွင်း၍ မရပါ (%1$s)။</string>
+    <string name="cloud_skill_error_limit">ကိုယ်ပိုင် skill ကန့်သတ်ချက် ပြည့်သွားပါပြီ (အများဆုံး %1$d ခု)။ ရှိပြီးသား skill တစ်ခုကို အရင်ဖျက်ပါ။</string>
+    <string name="cloud_skill_error_io">skill ဖိုင်ကို ဖတ်၍ သို့မဟုတ် သိမ်း၍ မရပါ။</string>
 
 </resources>
