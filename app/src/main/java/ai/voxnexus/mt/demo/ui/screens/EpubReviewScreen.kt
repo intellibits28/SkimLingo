@@ -9,6 +9,8 @@ import ai.voxnexus.mt.demo.qa.QaFlagReason
 import ai.voxnexus.mt.demo.ui.EpubReviewFilter
 import ai.voxnexus.mt.demo.ui.EpubReviewItem
 import ai.voxnexus.mt.demo.ui.EpubUiState
+import ai.voxnexus.mt.demo.ui.ReviewDisplaySegment
+import ai.voxnexus.mt.demo.ui.ReviewPlaceholderDisplay
 import ai.voxnexus.mt.demo.ui.components.VoxCard
 import ai.voxnexus.mt.demo.ui.components.VoxCompactButton
 import ai.voxnexus.mt.demo.ui.components.VoxDivider
@@ -51,6 +53,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -342,7 +350,12 @@ private fun ReviewSegmentCard(
         Spacer(Modifier.height(8.dp))
         VoxLabel(stringResource(R.string.epub_review_source_label))
         Spacer(Modifier.height(2.dp))
-        Text(text = item.sourceText, style = VoxType.body, color = c.ink)
+        Text(
+            text = reviewAnnotatedText(item.sourceText),
+            modifier = Modifier.testTag("vnmt.review.source.${item.blockId.value}"),
+            style = VoxType.body,
+            color = c.ink,
+        )
 
         Spacer(Modifier.height(8.dp))
         VoxDivider()
@@ -359,6 +372,19 @@ private fun ReviewSegmentCard(
                     .testTag("vnmt.review.editField.${item.blockId.value}"),
                 textStyle = VoxType.body,
             )
+            val hasSentinels = remember(item.sourceText, draftTranslation) {
+                ReviewPlaceholderDisplay.containsSentinelTokens(item.sourceText) ||
+                    ReviewPlaceholderDisplay.containsSentinelTokens(draftTranslation)
+            }
+            if (hasSentinels) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.epub_review_placeholder_edit_hint),
+                    modifier = Modifier.testTag("vnmt.review.editPlaceholderHint"),
+                    style = VoxType.caption,
+                    color = c.muted,
+                )
+            }
             Spacer(Modifier.height(8.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -379,11 +405,21 @@ private fun ReviewSegmentCard(
             }
         } else {
             val nonBlankTranslation = item.translatedText?.takeIf { it.isNotBlank() }
-            Text(
-                text = nonBlankTranslation ?: "-",
-                style = VoxType.body,
-                color = if (nonBlankTranslation != null) c.ink else c.muted,
-            )
+            if (nonBlankTranslation != null) {
+                Text(
+                    text = reviewAnnotatedText(nonBlankTranslation),
+                    modifier = Modifier.testTag("vnmt.review.translation.${item.blockId.value}"),
+                    style = VoxType.body,
+                    color = c.ink,
+                )
+            } else {
+                Text(
+                    text = "-",
+                    modifier = Modifier.testTag("vnmt.review.translation.${item.blockId.value}"),
+                    style = VoxType.body,
+                    color = c.muted,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -475,4 +511,31 @@ private fun qaFlagLabel(flag: QaFlagReason): String = when (flag) {
     QaFlagReason.MARKER_REPAIRED -> stringResource(R.string.qa_flag_marker_repaired)
     QaFlagReason.COPY_THROUGH_AFTER_RETRY -> stringResource(R.string.qa_flag_copy_through_after_retry)
     QaFlagReason.GLOSSARY_TOKEN_DROPPED -> stringResource(R.string.qa_flag_glossary_dropped)
+}
+
+@Composable
+private fun reviewAnnotatedText(text: String): AnnotatedString {
+    val c = LocalVox.current
+    return remember(text, c.primaryText, c.stone) {
+        val segments = ReviewPlaceholderDisplay.tokenize(text)
+        buildAnnotatedString {
+            for (segment in segments) {
+                when (segment) {
+                    is ReviewDisplaySegment.Plain -> append(segment.text)
+                    is ReviewDisplaySegment.Sentinel -> {
+                        withStyle(
+                            SpanStyle(
+                                color = c.primaryText,
+                                background = c.stone,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        ) {
+                            append(segment.label)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
