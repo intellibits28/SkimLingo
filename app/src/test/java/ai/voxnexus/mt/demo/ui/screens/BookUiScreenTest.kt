@@ -624,4 +624,141 @@ class BookUiScreenTest {
         compose.onNodeWithTag("vnmt.review.cloudDiscard").performClick()
         assertEquals(listOf("retry", "discard"), events)
     }
+
+    @Test
+    fun reviewDisplaysReadableBadgesForXcodeAndPairedSentinels() {
+        val blockId = BlockId("b-sentinel-1")
+        val reviewState = EpubUiState(
+            phase = EpubPhase.TRANSLATED,
+            flaggedBlocks = 1,
+            reviewItems = listOf(
+                EpubReviewItem(
+                    blockId = blockId,
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    chapterTitle = "Chapter One",
+                    blockOrder = 0,
+                    sourceText = "Run XCODE1X and XBOLD2XnowXBOLDEND2X.",
+                    translatedText = "XCODE1X \u1000\u102D\u102F XBOLD2X\u1021\u1001\u102F XBOLDEND2X\u1016\u103D\u1004\u1037\u103A\u1015\u102B\u104B",
+                    status = SegmentStatus.FLAGGED,
+                    qaFlags = listOf(QaFlagReason.PLACEHOLDER_INTEGRITY),
+                ),
+            ),
+        )
+        compose.setContent {
+            VoxTheme(dark = false) {
+                EpubReviewScreen(
+                    epub = reviewState,
+                    model = ModelState.NoModel,
+                    textBusy = false,
+                    onBack = {},
+                    onEditSegment = { _, _ -> },
+                    onAcceptFlagged = {},
+                    onKeepOriginal = {},
+                    onRetranslateSegment = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.review.source.${blockId.value}")
+            .performScrollTo()
+            .assertTextContains("Run [code 1] and [bold 2]now[/bold 2].")
+        compose.onNodeWithTag("vnmt.review.translation.${blockId.value}")
+            .performScrollTo()
+            .assertTextContains("[code 1] \u1000\u102D\u102F [bold 2]\u1021\u1001\u102F [/bold 2]\u1016\u103D\u1004\u1037\u103A\u1015\u102B\u104B")
+    }
+
+    @Test
+    fun reviewEditPreservesRawSentinelTokensAndShowsHint() {
+        val blockId = BlockId("b-sentinel-edit")
+        val saved = mutableListOf<Pair<BlockId, String>>()
+        val reviewState = EpubUiState(
+            phase = EpubPhase.TRANSLATED,
+            flaggedBlocks = 1,
+            reviewItems = listOf(
+                EpubReviewItem(
+                    blockId = blockId,
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    chapterTitle = "Chapter One",
+                    blockOrder = 0,
+                    sourceText = "Run XCODE1X first.",
+                    translatedText = "XCODE1X first.",
+                    status = SegmentStatus.FLAGGED,
+                    qaFlags = listOf(QaFlagReason.COPY_THROUGH_AFTER_RETRY),
+                ),
+            ),
+        )
+        compose.setContent {
+            VoxTheme(dark = false) {
+                EpubReviewScreen(
+                    epub = reviewState,
+                    model = ModelState.NoModel,
+                    textBusy = false,
+                    onBack = {},
+                    onEditSegment = { id, text -> saved += id to text },
+                    onAcceptFlagged = {},
+                    onKeepOriginal = {},
+                    onRetranslateSegment = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.review.edit.${blockId.value}")
+            .performScrollTo()
+            .performClick()
+        compose.onNodeWithTag("vnmt.review.editField.${blockId.value}")
+            .assertTextContains("XCODE1X first.")
+        compose.onNodeWithTag("vnmt.review.editPlaceholderHint")
+            .assertTextContains("XCODE1X", substring = true)
+        compose.onNodeWithTag("vnmt.review.save.${blockId.value}")
+            .performScrollTo()
+            .performClick()
+        assertEquals(listOf(blockId to "XCODE1X first."), saved)
+    }
+
+    @Test
+    fun reviewAcceptAndRetranslateUnaffectedBySentinelDisplay() {
+        val blockId = BlockId("b-sentinel-actions")
+        val accepted = mutableListOf<BlockId>()
+        val retried = mutableListOf<BlockId>()
+        val reviewState = EpubUiState(
+            phase = EpubPhase.TRANSLATED,
+            flaggedBlocks = 1,
+            reviewItems = listOf(
+                EpubReviewItem(
+                    blockId = blockId,
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    chapterTitle = "Chapter One",
+                    blockOrder = 0,
+                    sourceText = "Check XLINK1XguideXLINKEND1X and XCODE2X.",
+                    translatedText = "XLINK1X\u101C\u1019\u103A\u1038\u100A\u103D\u103E\u1014\u103AXLINKEND1X \u1014\u103E\u1004\u1037\u103A XCODE2X\u104B",
+                    status = SegmentStatus.FLAGGED,
+                    qaFlags = listOf(QaFlagReason.PLACEHOLDER_INTEGRITY),
+                ),
+            ),
+        )
+        compose.setContent {
+            VoxTheme(dark = false) {
+                EpubReviewScreen(
+                    epub = reviewState,
+                    model = ModelState.NoModel,
+                    textBusy = false,
+                    onBack = {},
+                    onEditSegment = { _, _ -> },
+                    onAcceptFlagged = { accepted += it },
+                    onKeepOriginal = {},
+                    onRetranslateSegment = { retried += it },
+                    mode = AppMode.CLOUD,
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.review.translation.${blockId.value}")
+            .performScrollTo()
+            .assertTextContains("[link 1]\u101C\u1019\u103A\u1038\u100A\u103D\u103E\u1014\u103A[/link 1] \u1014\u103E\u1004\u1037\u103A [code 2]\u104B")
+        compose.onNodeWithTag("vnmt.review.accept.${blockId.value}")
+            .performScrollTo()
+            .performClick()
+        compose.onNodeWithTag("vnmt.review.retry.${blockId.value}")
+            .performScrollTo()
+            .performClick()
+        assertEquals(listOf(blockId), accepted)
+        assertEquals(listOf(blockId), retried)
+    }
 }
