@@ -1,6 +1,6 @@
 # SkimLingo Engineering Handoff
 
-- **Base `main` SHA:** `c23c9f9f38711d559fd9a510e6e326a9dba15d40` (PRs `#16` - `#20` merged)
+- **Base `main` SHA:** `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` (PRs `#16` - `#23` merged)
 - **Last Verified Device:** `Xiaomi Mi 11 Lite 5G NE`
 
 ---
@@ -20,12 +20,15 @@ Do not modify the following surfaces without an explicit scope decision and sepa
 3. **Cloud Transport & Frozen Prompt Identities:**
    - `app/src/main/java/ai/voxnexus/mt/demo/cloud/CloudTransport.kt` (`HttpURLConnection` transport).
    - `app/src/main/java/ai/voxnexus/mt/demo/cloud/PromptComposer.kt`, `CloudEngineIdentity.kt`, `CloudRequestIdentity.kt`.
+   - `app/src/main/java/ai/voxnexus/mt/demo/cloud/BookCloudTranslationProvider.kt`, `CloudDispatchCoordinator.kt`.
    - `app/src/main/assets/cloud/baseline/baseline-my-v1.txt`.
    - Default Cloud book prompt SHA-256 hash (`97bd080ca91521ce1bdefeb68c409fe12f87656c5763c5d85a096271e1ad1fc0` when `skill = null`) must remain byte-identical, with zero glossary pre-replacement on source text.
    - Bundled Sagar skills (`app/src/main/assets/cloud/skills/*.txt`) stay pure-ASCII `\uXXXX`-escaped assets on the `P-05a` static allowlist (`CloudSkillCatalog.kt`); `sagar-style-mya-than-tint` stays gated (never default, `targetLanguage == "my"`, Book Cloud only, explicit opt-in confirmation dialog).
-4. **Security Contract & Credential Stores:**
-   - `app/src/main/java/ai/voxnexus/mt/demo/cloud/SecretKeyStore.kt`, `CloudProfileStore.kt`, `ConsentStore.kt`.
+4. **Security Contract, Persistence & Non-Secret Ping Metadata:**
+   - `app/src/main/java/ai/voxnexus/mt/demo/cloud/SecretKeyStore.kt`, `CloudProfileStore.kt`, `ConsentStore.kt`, `CloudPingStatusStore.kt`.
    - Raw API keys are strictly runtime/IO-only (`readForExecution(providerId)`) and never stored in Compose UI state, ViewModels, logs, or clipboard/selection paths; legacy key migration stays non-destructive and off the main thread.
+   - `CloudPingStatusStore` stores only non-secret target-bound latency metadata (`endpointHash`, Base64 `modelId`, `credentialMarker`, `latencyMs`, `checkedAtEpochMs`) with zero auto-polling or ping-on-open.
+   - `PersistenceModels.kt` (`TranslationCacheKeys`: `CHUNKING_VERSION = 3`, `PROCESSING_VERSION = 2`) and `EpubPersistenceCoordinator.kt` (`cloudPersistence` with `cacheEnabled = false`).
 5. **Local GGUF Engine & Privacy Copy:**
    - `ModelStore.kt` (import/delete targets only `noBackupFilesDir/models/imported.{gguf,json}` and `.tmp` atomically), `EngineRepository.kt`, `Translator.kt`.
    - `privacy_summary` resource in `app/src/main/res/values/strings.xml`.
@@ -40,7 +43,7 @@ Do not modify the following surfaces without an explicit scope decision and sepa
 
 ## 2. `Xiaomi Mi 11 Lite 5G NE` Hardware Gate Notes
 
-Every release-train PR in `#16` - `#20` passed physical device verification on `Xiaomi Mi 11 Lite 5G NE`:
+Every release-train PR in `#16` - `#23` (code PRs `#16`, `#17`, `#18`, `#20`, `#22`, `#23`) passed physical device verification on `Xiaomi Mi 11 Lite 5G NE`:
 
 1. **Legacy Key Migration, Rename & Consent (PR `#16`):**
    - Existing legacy API key migration preserved stored keys non-destructively off the main thread.
@@ -54,17 +57,25 @@ Every release-train PR in `#16` - `#20` passed physical device verification on `
    - `Cloud book skill` picker listed the 6 genre skills plus `Myanmar - Mya Than Tint style` (`~10.5K` token warning) when target was `my`, and hid `Myanmar - Mya Than Tint style` when target was not `my`.
    - `Export summary` dialog showed `Draft`, segment counts, and `Cancel` / `Export anyway`.
 4. **3-Screenshot Polish Gate (PR `#20`):**
-   - **Screenshot 1 (Cloud Tab):** Displayed `Translate with Cloud.` / `Using your configured provider. Keys stay on this device.` / `Cloud` status indicator, and returned clean translation output (`Burmese greeting` -> `Hello`) with zero `</thought>` leakage.
-   - **Screenshot 2 (Cloud Settings):** Preserved configured API key, Cloud consent, connection latency (`1107 ms`), and token usage counters.
-   - **Screenshot 3 (Local Tab after Model Delete):** Restored the full `No model yet` + `Import model` guidance card with no stale output or token/timing stats chrome.
+   - **Cloud Tab:** Displayed `Translate with Cloud.` / `Using your configured provider. Keys stay on this device.` / `Cloud` status indicator, and returned clean translation output (`Burmese greeting` -> `Hello`) with zero `</thought>` leakage.
+   - **Cloud Settings:** Preserved configured API key, Cloud consent, connection latency (`1107 ms`), and token usage counters.
+   - **Local Tab after Model Delete:** Restored the full `No model yet` + `Import model` guidance card with no stale output or token/timing stats chrome.
+5. **Persisted `Ping` Latency Card Gate (PR `#22`, `48253.jpg` - `48257.jpg`):**
+   - `Test connection` displayed `Last ping` on the connected provider card (`48253.jpg`, `48254.jpg`).
+   - Navigating Back and reopening `Cloud settings` preserved `Last ping` without auto-pinging (`48254.jpg`).
+   - `Display name`-only rename (`inimeG`) preserved `Last ping` (`48255.jpg`), changing `Model` cleared stale `Last ping` (`48256.jpg`), and a failed ping cleared stale latency cleanly (`48257.jpg`).
+6. **Cloud Segment `Re-translate` Gate (PR `#23`, `48265.jpg` - `48271.jpg`):**
+   - `Export summary` counts and formatting-loss section counts refreshed live after Cloud segment `Re-translate` (`48265.jpg` -> `48266.jpg`).
+   - Inline `CloudPause` (`Retry (may charge again)` / `Discard paused request`) rendered inside `Review segments` and preserved prior `FLAGGED` / `FAILED` state without overwriting to `PENDING` (`48267.jpg`, `48268.jpg`).
+   - Repeated segment `Re-translate` progressed `Needs review` and `Untranslated source words` counts cleanly while keeping `Re-translate` enabled without a local GGUF model (`48269.jpg` -> `48270.jpg` -> `48271.jpg`).
 
 ---
 
-## 3. Recommended Next Narrow PRs
+## 3. Recommended Next Narrow Follow-Ups
 
-Keep upcoming work in small, single-purpose PRs with clean rollback boundaries:
+Both high-priority Cloud polish PRs (`Ping` latency and segment `Re-translate`) are now merged into `main`. Keep future follow-ups small and single-purpose:
 
-1. **Next PR A -- `Ping` latency & connection diagnostics polish:**
-   - Improve latency/error/timeout presentation in Cloud settings and clear stale connection check status when endpoint or model fields change, without modifying `CloudTransport.kt` HTTP internals or `SecretKeyStore.kt`.
-2. **Next PR B -- Per-segment `Re-translate` action:**
-   - Allow re-translating an individual flagged, failed, or kept-original segment from the book review screen (preserving manually edited segments and keeping preflight/QA/formatting-loss counts strictly synchronized).
+1. **Follow-up A -- `Review segments` `XCODE1X` placeholder display polish (non-blocking):**
+   - Improve how inline code placeholder tokens (such as `XCODE1X`) are rendered/explained in `Review segments` source/translation cards without changing underlying placeholder protection or `TranslationCacheKeys` hashes.
+2. **Follow-up B -- `values-my` localization pass:**
+   - Translate the English strings marked `tools:ignore="MissingTranslation"` in `app/src/main/res/values/strings.xml` into `app/src/main/res/values-my/strings.xml` and verify `make_brand.py --check`.

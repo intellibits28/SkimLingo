@@ -2,12 +2,12 @@
 
 - **Repository:** `intellibits28/SkimLingo`
 - **Date:** `2026-12-28`
-- **Main Branch HEAD:** `c23c9f9f38711d559fd9a510e6e326a9dba15d40`
-- **Release Train State:** PRs `#16`, `#17`, `#18`, `#19`, and `#20` are all `MERGED` into `main`.
+- **Main Branch HEAD:** `61ecb32eedc6157793bc6b95ac442c4a45a41f4b`
+- **Release Train State:** PRs `#16` through `#23` are all `MERGED` into `main`.
 
 ---
 
-## 1. Merged Pull Requests (`#16` - `#20`)
+## 1. Merged Pull Requests (`#16` - `#23`)
 
 | PR | Branch | Head SHA | Merge Commit (`main`) | Merged At (UTC) | Status | Summary |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -16,10 +16,13 @@
 | `#18` | `stage2-sagar-skills` | `94f2474637629ff67945a51675b4a3ac6459a30f` | `876fcdf827979fa39a68a9234b019897a83d9648` | `2026-12-28T02:36:16Z` | `MERGED` | Guarded Sagar Cloud book skills integration (8 pure-ASCII `\uXXXX`-escaped bundled assets with `cnovel-common-v1.txt` dedup, `CloudSkillCatalog`/`CloudSkillLoader`/`CloudSkillRouter`, 4-layer `sagar-style-mya-than-tint` guards, Cloud-only `EpubScreen` picker + opt-in dialog). |
 | `#19` | `fix-m1-apk-internet-permission` | `2f2f825415260213f1416ff8fae447ebb8e1768b` | `0cef1e045385f86d953879b1ca1ec19f29288eff` | `2026-12-28T04:45:28Z` | `MERGED` | Workflow-only fix aligning `.github/workflows/skimlingo-m1-apk.yml` permission allowlist with `.github/workflows/ci.yml` (`RECORD_AUDIO` blocked, `INTERNET` allowed, `.gguf` check unchanged). |
 | `#20` | `polish-cloud-ux` | `363b7f8265b8f2584a8695eda23617b5cc04fdcc` | `c23c9f9f38711d559fd9a510e6e326a9dba15d40` | `2026-12-28T05:20:17Z` | `MERGED` | Cloud-aware Home copy, `CloudOutputSanitizer` reasoning/`</thought>` stripping, and Local `No model` card polish after delete. |
+| `#21` | `docs-handoff-pr16-pr20` | `19f2491b57297b565182595427ba992bae8a407f` | `0fc3e1114a6d7aa6692e34419ebc68a9edc86acf` | `2026-12-28T05:43:44Z` | `MERGED` | Docs-only handoff sync adding `STATUS.md`, `HANDOFF.md`, and `docs/DEBT_AND_DEFERRED.md` after PRs `#16`-`#20`. |
+| `#22` | `polish-ping-latency` | `4d3f1954a58d57c52847539c7504365327c38f3d` | `558dea62a0c00fffbd0e2bd07ebb7e95834d6751` | `2026-12-28T06:42:07Z` | `MERGED` | Non-secret `CloudPingStatusStore`, target-fingerprint invalidation, persisted `Last ping: %1$d ms` card display, and CloudSettings UI/unit tests. |
+| `#23` | `polish-segment-retranslate` | `70d8abb338949a034e372ed0bd2f401207e33e61` | `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` | `2026-12-28T08:44:42Z` | `MERGED` | Cloud mode single-segment `Re-translate` in `EpubSessionController`/`EpubReviewScreen`, CloudPause state guard, single-segment retry routing, and `CloudSegmentRetranslateTest`/`BookUiScreenTest` coverage. |
 
 ---
 
-## 2. Pre-Merge CI, CodeQL, and M1 Debug APK Verification
+## 2. Pre-Merge & Post-Merge CI, CodeQL, and M1 Debug APK Verification
 
 | Scope | Commit SHA | `CI` Run ID / Conclusion | `CodeQL` Run ID / Conclusion | `SkimLingo M1 debug APK` Run ID / Conclusion | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -29,15 +32,23 @@
 | PR `#19` | `2f2f825415260213f1416ff8fae447ebb8e1768b` | `52225271721` (`success`) | `52225269876` (`success`) | - | Workflow-only change in `.github/workflows/skimlingo-m1-apk.yml`. |
 | `main` (post-PR `#19`) | `0cef1e045385f86d953879b1ca1ec19f29288eff` | `52226484354` (`success`) | `52226484092` (`success`) | `52226484432` (`success`) | Artifact `skimlingo-m1-debug-apk` ID `18022860917` (`19,832,470` bytes). |
 | PR `#20` | `363b7f8265b8f2584a8695eda23617b5cc04fdcc` | `52226546205` (`success`) | `52226535485` (`success`) | `52226537890` (`success`) | Includes Robolectric `HomeScreenTest`; artifact `18023031325` (`19,836,767` bytes). |
+| `main` (post-PR `#20`) | `c23c9f9f38711d559fd9a510e6e326a9dba15d40` | `52230746140` (`success`) | `52230745363` (`success`) | `52230746186` (`success`) | Artifact `18022714626` (`19,836,751` bytes). |
+| PR `#21` | `19f2491b57297b565182595427ba992bae8a407f` | `52231906457` (`success`) | `52231903368` (`success`) | - | Docs-only handoff PR (`STATUS.md`, `HANDOFF.md`, `docs/DEBT_AND_DEFERRED.md`). |
+| `main` (post-PR `#21`) | `0fc3e1114a6d7aa6692e34419ebc68a9edc86acf` | `52233822232` (`success`) | `52233821483` (`success`) | `52233822159` (`success`) | Post-merge `main` checks green. |
+| PR `#22` | `4d3f1954a58d57c52847539c7504365327c38f3d` | `52237919368` (`success`) | `52237915018` (`success`) | `52237920196` (`success`) | Includes Robolectric `CloudSettingsScreenTest`; artifact `18027600924` (`19,846,708` bytes). |
+| `main` (post-PR `#22`) | `558dea62a0c00fffbd0e2bd07ebb7e95834d6751` | `52241563995` (`success`) | `52241564165` (`success`) | `52241564074` (`success`) | Artifact `18026864446` (`19,846,685` bytes). |
+| PR `#23` | `70d8abb338949a034e372ed0bd2f401207e33e61` | `52250214807` (`success`) | `52250209842` (`success`) | `52250214216` (`success`) | Includes `CloudSegmentRetranslateTest` & Robolectric `BookUiScreenTest`; artifact `18031432052` (`19,856,722` bytes). |
 
 ---
 
-## 3. Post-Merge `main` Workflow Runs (`c23c9f9f38711d559fd9a510e6e326a9dba15d40`)
+## 3. Post-Merge `main` Workflow Runs (`61ecb32eedc6157793bc6b95ac442c4a45a41f4b`)
 
-Triggered automatically on merge of PR `#20` at `2026-12-28T05:20:19Z` (checked before opening this docs branch):
+All post-merge runs for PR `#23` completed cleanly:
 
 | Workflow | Run ID | Status | Conclusion | Head SHA |
 | :--- | :--- | :--- | :--- | :--- |
-| `CodeQL` | `52230745363` | `completed` | `success` | `c23c9f9f38711d559fd9a510e6e326a9dba15d40` |
-| `CI` | `52230746140` | `in_progress` | `pending` | `c23c9f9f38711d559fd9a510e6e326a9dba15d40` |
-| `SkimLingo M1 debug APK` | `52230746186` | `in_progress` | `pending` | `c23c9f9f38711d559fd9a510e6e326a9dba15d40` |
+| `CodeQL` | `52259340478` | `completed` | `success` | `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` |
+| `CI` | `52259342025` | `completed` | `success` | `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` |
+| `SkimLingo M1 debug APK` | `52259342073` | `completed` | `success` | `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` |
+
+- **Post-merge `main` M1 APK Artifact:** `skimlingo-m1-debug-apk` ID `18035790748`, size `19,856,714` bytes, `expired: false`, digest `sha256:70484a7822454623d4b8a2232c4240b1879a055580a86fae47f9ac3f4f37c8ba`.
