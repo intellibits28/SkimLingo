@@ -1,6 +1,7 @@
 package ai.voxnexus.mt.demo.ui
 
 import ai.voxnexus.mt.demo.book.BookFormat
+import ai.voxnexus.mt.demo.cloud.CloudSkillSpec
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.BookImportReport
 import ai.voxnexus.mt.demo.document.EpubOutputMode
@@ -107,6 +108,8 @@ data class EpubUiState(
     val cloudPause: CloudPauseUi? = null,
     val selectedCloudSkillId: String? = null,
     val highTokenCloudSkillConfirmed: Boolean = false,
+    val userCloudSkills: List<CloudSkillSpec> = emptyList(),
+    val cloudSkillStatus: UiText? = null,
 ) {
     val isTranslatingActive: Boolean
         get() = phase == EpubPhase.TRANSLATING || phase == EpubPhase.PAUSED_USER || phase == EpubPhase.PAUSED_THERMAL

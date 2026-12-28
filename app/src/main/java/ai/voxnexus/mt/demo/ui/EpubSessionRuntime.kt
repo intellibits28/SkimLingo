@@ -1,7 +1,10 @@
 package ai.voxnexus.mt.demo.ui
 
 import ai.voxnexus.mt.demo.book.AndroidBookExporter
+import ai.voxnexus.mt.demo.cloud.AndroidUserCloudSkillStore
 import ai.voxnexus.mt.demo.cloud.CloudBookDispatchFactory
+import ai.voxnexus.mt.demo.cloud.UserCloudSkillStore
+import ai.voxnexus.mt.demo.cloud.UserCloudSkillValidator
 import ai.voxnexus.mt.demo.book.AndroidBookIntake
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.EpubOutputMode
@@ -18,6 +21,7 @@ import ai.voxnexus.mt.demo.service.BookTranslationControlCallbacks
 import ai.voxnexus.mt.demo.translation.SequentialDocumentTranslator
 import android.app.Application
 import android.net.Uri
+import android.provider.OpenableColumns
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,6 +48,7 @@ class EpubSessionRuntime(
         SkimLingoDatabase.getInstance(app),
     )
     private val serviceHost = AndroidBookTranslationServiceHost(app, BookTranslationBridge.shared)
+    private val userSkillStore: UserCloudSkillStore = AndroidUserCloudSkillStore(app)
     private val activePair = MutableStateFlow(LanguagePair.DEFAULT)
 
     @Volatile
@@ -63,6 +68,7 @@ class EpubSessionRuntime(
         providerFactory = { (engine.state.value as? ModelState.Ready)?.provider },
         cloudSession = CloudBookDispatchFactory(app),
         bookWorkspaceCleaner = { bookIntake.deleteWorkspace(it) },
+        userSkillStore = userSkillStore,
     )
 
     val state: StateFlow<EpubUiState> = controller.state
@@ -77,6 +83,7 @@ class EpubSessionRuntime(
         BookTranslationBridge.shared.attachCallbacks(serviceCallbacks)
         controller.observeDeviceHealth()
         controller.refreshGlossary()
+        controller.refreshUserCloudSkills()
     }
 
     fun syncLanguagePair(pair: LanguagePair, notifyIfChanged: Boolean) {
@@ -119,6 +126,47 @@ class EpubSessionRuntime(
 
     fun setCloudSkill(skillId: String?, highTokenConfirmed: Boolean = false) =
         controller.setCloudSkill(skillId, highTokenConfirmed)
+
+    fun importUserCloudSkillFromUri(sourceUri: Uri) {
+        if (state.value.busy) return
+        scope.launch(Dispatchers.IO) {
+            var displayName: String? = null
+            runCatching {
+                app.contentResolver.query(
+                    sourceUri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        displayName = cursor.getString(0)?.takeIf { it.isNotBlank() }
+                    }
+                }
+            }
+            var exceededCap = false
+            val rawBytes = runCatching {
+                app.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    val bounded = UserCloudSkillValidator.readBoundedBytes(
+                        input,
+                        UserCloudSkillValidator.MAX_RAW_BYTES,
+                    )
+                    if (bounded == null) {
+                        exceededCap = true
+                    }
+                    bounded
+                } ?: error("Cannot open skill input stream")
+            }.getOrNull()
+            when {
+                exceededCap -> controller.notifyUserCloudSkillTooLarge()
+                rawBytes != null -> controller.importUserCloudSkill(rawBytes, displayName)
+                else -> controller.notifyUserCloudSkillIoError()
+            }
+        }
+    }
+
+    fun deleteUserCloudSkill(skillId: String) =
+        controller.deleteUserCloudSkill(skillId)
 
     fun toggleChapter(chapterPath: String) = controller.toggleChapter(chapterPath)
 

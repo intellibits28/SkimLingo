@@ -211,6 +211,16 @@ class MainActivity : ComponentActivity() {
         val exportGlossary = {
             glossaryCreator.launch(vm.suggestedEpubGlossaryFileName())
         }
+        val cloudSkillOpener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                vm.importEpubCloudSkill(uri)
+            }
+        }
+        val importCloudSkill = {
+            cloudSkillOpener.launch(
+                arrayOf("text/markdown", "text/x-markdown", "text/plain", "*/*"),
+            )
+        }
         val notificationPermissionLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission(),
         ) {
@@ -316,6 +326,8 @@ class MainActivity : ComponentActivity() {
                     onCloudRetry = { (application as VnmtApp).epubRuntime.retryCloudPause() },
                     onCloudDiscard = { (application as VnmtApp).epubRuntime.discardCloudPause() },
                     onSelectCloudSkill = vm::setEpubCloudSkill,
+                    onImportCloudSkill = importCloudSkill,
+                    onDeleteCloudSkill = vm::deleteEpubCloudSkill,
                     onPauseTranslation = vm::pauseEpub,
                     onResumeTranslation = vm::resumeEpub,
                     onOpenReview = { screen = Screen.EPUB_REVIEW },

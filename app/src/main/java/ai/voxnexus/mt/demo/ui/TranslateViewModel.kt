@@ -219,6 +219,16 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
     fun setEpubCloudSkill(skillId: String?, highTokenConfirmed: Boolean = false) =
         epubRuntime.setCloudSkill(skillId, highTokenConfirmed)
 
+    fun importEpubCloudSkill(uri: Uri) {
+        if (_ui.value.busy || epubUi.value.busy) return
+        epubRuntime.importUserCloudSkillFromUri(uri)
+    }
+
+    fun deleteEpubCloudSkill(skillId: String) {
+        if (_ui.value.busy || epubUi.value.busy) return
+        epubRuntime.deleteUserCloudSkill(skillId)
+    }
+
     fun toggleEpubChapter(chapterPath: String) = epubRuntime.toggleChapter(chapterPath)
 
     fun selectAllEpubChapters(selected: Boolean) = epubRuntime.selectAllChapters(selected)
