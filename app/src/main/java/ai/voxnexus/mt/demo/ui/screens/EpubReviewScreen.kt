@@ -1,6 +1,7 @@
 package ai.voxnexus.mt.demo.ui.screens
 
 import ai.voxnexus.mt.demo.R
+import ai.voxnexus.mt.demo.cloud.AppMode
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.persistence.SegmentStatus
@@ -13,6 +14,7 @@ import ai.voxnexus.mt.demo.ui.components.VoxCompactButton
 import ai.voxnexus.mt.demo.ui.components.VoxDivider
 import ai.voxnexus.mt.demo.ui.components.VoxLabel
 import ai.voxnexus.mt.demo.ui.components.VoxPageHeader
+import ai.voxnexus.mt.demo.ui.components.VoxSecondaryButton
 import ai.voxnexus.mt.demo.ui.theme.LocalVox
 import ai.voxnexus.mt.demo.ui.theme.VoxDimens
 import ai.voxnexus.mt.demo.ui.theme.VoxType
@@ -63,6 +65,9 @@ fun EpubReviewScreen(
     onKeepOriginal: (BlockId) -> Unit,
     onRetranslateSegment: (BlockId) -> Unit,
     onAcceptAllByFlag: (QaFlagReason) -> Unit = {},
+    mode: AppMode = AppMode.LOCAL,
+    onCloudRetry: () -> Unit = {},
+    onCloudDiscard: () -> Unit = {},
 ) {
     val c = LocalVox.current
     var filter by rememberSaveable { mutableStateOf(EpubReviewFilter.NEEDS_REVIEW) }
@@ -129,6 +134,68 @@ fun EpubReviewScreen(
             }
         }
 
+        if (mode == AppMode.CLOUD && epub.cloudPause != null) {
+            item(key = "cloudPause") {
+                VoxCard(
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("vnmt.review.cloudPause"),
+                ) {
+                    Text(
+                        text = stringResource(
+                            when (epub.cloudPause.reason) {
+                                "OUTCOME_UNKNOWN" -> R.string.cloud_pause_outcome_unknown
+                                "PARTIAL" -> R.string.cloud_pause_partial
+                                "CONSENT_INVALID" -> R.string.cloud_pause_consent
+                                "BASELINE_MISSING" -> R.string.cloud_pause_baseline_missing
+                                else -> R.string.cloud_pause_not_dispatched
+                            },
+                        ),
+                        style = VoxType.body,
+                        color = c.error,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Cloud paused. Wait a few seconds, then tap Retry to try again. Retries are paced and never automatic.",
+                        style = VoxType.caption,
+                        color = c.muted,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    VoxSecondaryButton(
+                        text = stringResource(R.string.cloud_pause_retry),
+                        tag = "vnmt.review.cloudRetry",
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = actionsEnabled,
+                        onClick = onCloudRetry,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    VoxSecondaryButton(
+                        text = stringResource(R.string.cloud_pause_discard),
+                        tag = "vnmt.review.cloudDiscard",
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = actionsEnabled,
+                        onClick = onCloudDiscard,
+                    )
+                }
+            }
+        }
+
+        epub.error?.let { err ->
+            item(key = "error") {
+                VoxCard(
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("vnmt.review.error"),
+                ) {
+                    Text(
+                        text = err.resolve(),
+                        style = VoxType.body,
+                        color = c.error,
+                    )
+                }
+            }
+        }
+
         if (epub.flaggedCountsByReason.isNotEmpty()) {
             item(key = "flagSummary") {
                 FlagSummaryCard(
@@ -159,7 +226,7 @@ fun EpubReviewScreen(
                     isEditing = isEditing,
                     draftTranslation = draftTranslation,
                     actionsEnabled = actionsEnabled,
-                    canRetranslate = actionsEnabled && modelReady,
+                    canRetranslate = actionsEnabled && (modelReady || mode == AppMode.CLOUD),
                     isRetrying = isRetryingThis,
                     onDraftChange = { draftTranslation = it },
                     onStartEdit = {

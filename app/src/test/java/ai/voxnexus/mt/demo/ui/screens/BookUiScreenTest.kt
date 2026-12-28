@@ -4,6 +4,7 @@ import ai.voxnexus.mt.demo.R
 import ai.voxnexus.mt.demo.book.BookFormat
 import ai.voxnexus.mt.demo.cloud.AppMode
 import ai.voxnexus.mt.demo.cloud.CloudSkillCatalog
+import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.document.BookImportReport
 import ai.voxnexus.mt.demo.document.PreservedBlockKind
 import ai.voxnexus.mt.demo.document.PreservedBlockNote
@@ -17,15 +18,19 @@ import ai.voxnexus.mt.demo.epub.EpubExportStats
 import ai.voxnexus.mt.demo.glossary.GlossaryCandidate
 import ai.voxnexus.mt.demo.glossary.GlossaryEntry
 import ai.voxnexus.mt.demo.model.PreparedModel
+import ai.voxnexus.mt.demo.persistence.SegmentStatus
 import ai.voxnexus.mt.demo.qa.AffectedChapterSummary
 import ai.voxnexus.mt.demo.qa.FormattingStatus
 import ai.voxnexus.mt.demo.qa.PreExportSummary
 import ai.voxnexus.mt.demo.qa.ProtectedMarkerKind
+import ai.voxnexus.mt.demo.qa.QaFlagReason
 import ai.voxnexus.mt.demo.qa.SegmentFormattingReport
 import ai.voxnexus.mt.demo.ui.BatteryAdvisoryKind
+import ai.voxnexus.mt.demo.ui.CloudPauseUi
 import ai.voxnexus.mt.demo.ui.EpubBatteryAdvisory
 import ai.voxnexus.mt.demo.ui.EpubChapterUiItem
 import ai.voxnexus.mt.demo.ui.EpubPhase
+import ai.voxnexus.mt.demo.ui.EpubReviewItem
 import ai.voxnexus.mt.demo.ui.EpubUiState
 import ai.voxnexus.mt.demo.ui.LanguagePair
 import ai.voxnexus.mt.demo.ui.Links
@@ -507,5 +512,116 @@ class BookUiScreenTest {
         compose.onNodeWithTag("vnmt.epub.cloudSkillDialog").assertExists()
         compose.onNodeWithTag("vnmt.epub.cloudSkillOption.$mttId").assertDoesNotExist()
         compose.onNodeWithTag("vnmt.epub.cloudSkillOption.sagar-wuxia").assertExists()
+    }
+
+    @Test
+    fun reviewRetranslateEnabledInCloudModeWithoutLocalModel() {
+        val blockId = BlockId("b-cloud-1")
+        val retried = mutableListOf<BlockId>()
+        val reviewState = EpubUiState(
+            phase = EpubPhase.TRANSLATED,
+            flaggedBlocks = 1,
+            reviewItems = listOf(
+                EpubReviewItem(
+                    blockId = blockId,
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    chapterTitle = "Chapter One",
+                    blockOrder = 0,
+                    sourceText = "Original paragraph",
+                    translatedText = "Flagged translation",
+                    status = SegmentStatus.FLAGGED,
+                    qaFlags = listOf(QaFlagReason.SOURCE_SCRIPT_BLEED),
+                ),
+            ),
+        )
+        compose.setContent {
+            VoxTheme(dark = false) {
+                EpubReviewScreen(
+                    epub = reviewState,
+                    model = ModelState.NoModel,
+                    textBusy = false,
+                    onBack = {},
+                    onEditSegment = { _, _ -> },
+                    onAcceptFlagged = {},
+                    onKeepOriginal = {},
+                    onRetranslateSegment = { retried += it },
+                    mode = AppMode.CLOUD,
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.review.retry.${blockId.value}")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals(listOf(blockId), retried)
+    }
+
+    @Test
+    fun reviewRetranslateDisabledInLocalModeWithoutLocalModel() {
+        val blockId = BlockId("b-local-1")
+        val reviewState = EpubUiState(
+            phase = EpubPhase.TRANSLATED,
+            flaggedBlocks = 1,
+            reviewItems = listOf(
+                EpubReviewItem(
+                    blockId = blockId,
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    chapterTitle = "Chapter One",
+                    blockOrder = 0,
+                    sourceText = "Original paragraph",
+                    translatedText = "Flagged translation",
+                    status = SegmentStatus.FLAGGED,
+                    qaFlags = listOf(QaFlagReason.SOURCE_SCRIPT_BLEED),
+                ),
+            ),
+        )
+        compose.setContent {
+            VoxTheme(dark = false) {
+                EpubReviewScreen(
+                    epub = reviewState,
+                    model = ModelState.NoModel,
+                    textBusy = false,
+                    onBack = {},
+                    onEditSegment = { _, _ -> },
+                    onAcceptFlagged = {},
+                    onKeepOriginal = {},
+                    onRetranslateSegment = {},
+                    mode = AppMode.LOCAL,
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.review.retry.${blockId.value}")
+            .performScrollTo()
+            .assertIsNotEnabled()
+    }
+
+    @Test
+    fun reviewDisplaysCloudPauseRetryAndDiscardActions() {
+        val events = mutableListOf<String>()
+        val reviewState = EpubUiState(
+            phase = EpubPhase.TRANSLATED,
+            cloudPause = CloudPauseUi(reason = "OUTCOME_UNKNOWN", requestId = "req-review-1"),
+        )
+        compose.setContent {
+            VoxTheme(dark = false) {
+                EpubReviewScreen(
+                    epub = reviewState,
+                    model = ModelState.NoModel,
+                    textBusy = false,
+                    onBack = {},
+                    onEditSegment = { _, _ -> },
+                    onAcceptFlagged = {},
+                    onKeepOriginal = {},
+                    onRetranslateSegment = {},
+                    mode = AppMode.CLOUD,
+                    onCloudRetry = { events += "retry" },
+                    onCloudDiscard = { events += "discard" },
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.review.cloudPause").assertExists()
+        compose.onNodeWithTag("vnmt.review.cloudRetry").performClick()
+        compose.onNodeWithTag("vnmt.review.cloudDiscard").performClick()
+        assertEquals(listOf("retry", "discard"), events)
     }
 }
