@@ -83,20 +83,41 @@ private data class DialogSessionState(
     val sessionId: Int,
 )
 
+private data class TestedDraftSignature(
+    val type: CloudProviderType,
+    val endpoint: String,
+    val modelId: String,
+    val apiKeyDraft: String,
+    val clearKeyRequested: Boolean,
+)
+
 /**
  * Cloud Settings: Ronin-aligned masked provider cards, blank-on-edit modal
- * wizard, bottom-sheet model browser, compact Cloud consent/revoke, and
- * usage/recovery reporting. Raw API keys are never loaded into UI state.
+ * wizard, bottom-sheet model browser, compact Cloud consent/revoke,
+ * persisted last-ping latency, and usage/recovery reporting. Raw API keys
+ * are never loaded into UI state.
  */
 @Composable
 fun CloudSettingsScreen(
     controller: CloudSettingsController,
     onBack: () -> Unit,
+    onPing: (suspend (CloudProviderProfile, CharArray?, Boolean) -> ConnectionCheckResult)? = null,
+    loadUsageSection: Boolean = true,
 ) {
     val c = LocalVox.current
     val context = LocalContext.current
     val consentStore = remember(context) { SharedPreferencesConsentStore(context) }
     val scope = rememberCoroutineScope()
+    val executePing: suspend (CloudProviderProfile, CharArray?, Boolean) -> ConnectionCheckResult =
+        { profile, draftKey, clearReq ->
+            onPing?.invoke(profile, draftKey, clearReq) ?: withContext(Dispatchers.IO) {
+                CloudBookDispatchFactory(context).ping(
+                    profile = profile,
+                    transientDraftKey = draftKey,
+                    clearKeyRequested = clearReq,
+                )
+            }
+        }
 
     var cards by remember { mutableStateOf(controller.profiles()) }
     var savedConfig by remember { mutableStateOf<CloudConfig?>(controller.currentConfig()) }
@@ -259,6 +280,21 @@ fun CloudSettingsScreen(
                         modifier = Modifier.testTag("vnmt.cloudApiKeyStatus"),
                     )
 
+                    val savedLatencyMs = activeCard.lastPingLatencyMs
+                    if (savedLatencyMs != null &&
+                        connectionStatus != ConnectionStatus.FAILED &&
+                        connectionStatus != ConnectionStatus.CHECKING
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cloud_last_ping_ms, savedLatencyMs),
+                            style = VoxType.caption,
+                            color = c.primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("vnmt.cloudLastPing"),
+                        )
+                    }
+
                     if (connectionStatus != ConnectionStatus.IDLE || statusMessage != null) {
                         val connText = statusMessage ?: when (connectionStatus) {
                             ConnectionStatus.CHECKING -> "Checking connection..."
@@ -311,14 +347,13 @@ fun CloudSettingsScreen(
                                 connectionStatus = ConnectionStatus.CHECKING
                                 statusMessage = "Checking connection..."
                                 scope.launch {
-                                    val outcome = withContext(Dispatchers.IO) {
-                                        CloudBookDispatchFactory(context).ping(profile = activeCard.profile)
-                                    }
+                                    val outcome = executePing(activeCard.profile, null, false)
+                                    controller.recordPingResult(activeCard.profile, outcome)
+                                    refreshState(clearStatus = false)
                                     when (outcome) {
                                         is ConnectionCheckResult.Success -> {
                                             connectionStatus = ConnectionStatus.CONNECTED
-                                            val suffix = outcome.latencyMs?.let { " (${it} ms)" } ?: ""
-                                            statusMessage = "Connection OK$suffix"
+                                            statusMessage = "Connection OK"
                                         }
                                         is ConnectionCheckResult.Rejected -> {
                                             connectionStatus = ConnectionStatus.FAILED
@@ -403,16 +438,18 @@ fun CloudSettingsScreen(
         )
 
         var feedback by remember { mutableStateOf<CloudFeedbackController?>(null) }
-        LaunchedEffect(Unit) {
-            feedback = withContext(Dispatchers.IO) {
-                val database = CloudRequestDatabaseHolder.get(context)
-                val dao = database.cloudRequestDao()
-                val store = CloudRequestStore(database)
-                val snapshot = dao.terminalNewestFirst() + dao.nonTerminal()
-                CloudFeedbackController(
-                    initialRecords = snapshot,
-                    abandon = { id -> store.abandon(id) },
-                )
+        if (loadUsageSection) {
+            LaunchedEffect(Unit) {
+                feedback = withContext(Dispatchers.IO) {
+                    val database = CloudRequestDatabaseHolder.get(context)
+                    val dao = database.cloudRequestDao()
+                    val store = CloudRequestStore(database)
+                    val snapshot = dao.terminalNewestFirst() + dao.nonTerminal()
+                    CloudFeedbackController(
+                        initialRecords = snapshot,
+                        abandon = { id -> store.abandon(id) },
+                    )
+                }
             }
         }
         feedback?.let { CloudUsageRecoverySection(it) }
@@ -421,17 +458,22 @@ fun CloudSettingsScreen(
     dialogSession?.let { session ->
         ProviderEditDialog(
             session = session,
+            onPing = executePing,
             onDismiss = { dialogSession = null },
-            onSave = { updatedProfile, keyAction ->
+            onSave = { updatedProfile, keyAction, verifiedLatencyMs ->
                 val result = controller.saveProfile(
                     profile = updatedProfile,
                     apiKeyAction = keyAction,
                     makeActive = true,
+                    verifiedPingLatencyMs = verifiedLatencyMs,
                 )
                 if (result.isSuccess) {
                     dialogSession = null
                     refreshState(clearStatus = true)
                     statusMessage = "Settings saved."
+                    if (verifiedLatencyMs != null) {
+                        connectionStatus = ConnectionStatus.CONNECTED
+                    }
                     null
                 } else {
                     SecretScrubber.scrub(
@@ -519,8 +561,9 @@ private fun CompactActionButton(
 @Composable
 private fun ProviderEditDialog(
     session: DialogSessionState,
+    onPing: suspend (CloudProviderProfile, CharArray?, Boolean) -> ConnectionCheckResult,
     onDismiss: () -> Unit,
-    onSave: (CloudProviderProfile, ApiKeyEditAction) -> String?,
+    onSave: (CloudProviderProfile, ApiKeyEditAction, Long?) -> String?,
 ) {
     val c = LocalVox.current
     val context = LocalContext.current
@@ -538,6 +581,8 @@ private fun ProviderEditDialog(
     var dialogError by remember(keyTag) { mutableStateOf<String?>(null) }
     var testStatus by remember(keyTag) { mutableStateOf<String?>(null) }
     var testRunning by remember(keyTag) { mutableStateOf(false) }
+    var verifiedPingSignature by remember(keyTag) { mutableStateOf<TestedDraftSignature?>(null) }
+    var verifiedPingLatencyMs by remember(keyTag) { mutableStateOf<Long?>(null) }
 
     var showModelSheet by remember(keyTag) { mutableStateOf(false) }
     var modelOptions by remember(keyTag) { mutableStateOf<List<String>>(emptyList()) }
@@ -551,6 +596,20 @@ private fun ProviderEditDialog(
         endpoint = endpoint,
         modelId = modelId,
     )
+
+    fun currentDraftSignature(): TestedDraftSignature = TestedDraftSignature(
+        type = providerType,
+        endpoint = endpoint.trim(),
+        modelId = modelId.trim(),
+        apiKeyDraft = apiKeyDraft.trim(),
+        clearKeyRequested = clearKeyRequested,
+    )
+
+    fun invalidateDialogPing() {
+        testStatus = null
+        verifiedPingSignature = null
+        verifiedPingLatencyMs = null
+    }
 
     fun refreshModels() {
         modelsLoading = true
@@ -641,7 +700,7 @@ private fun ProviderEditDialog(
                                             modelOptions = emptyList()
                                             modelsError = null
                                             dialogError = null
-                                            testStatus = null
+                                            invalidateDialogPing()
                                         }
                                     },
                                 )
@@ -667,7 +726,12 @@ private fun ProviderEditDialog(
 
                     OutlinedTextField(
                         value = endpoint,
-                        onValueChange = { endpoint = it },
+                        onValueChange = {
+                            if (endpoint != it) {
+                                endpoint = it
+                                invalidateDialogPing()
+                            }
+                        },
                         label = { Text(stringResource(R.string.cloud_endpoint)) },
                         enabled = providerType == CloudProviderType.CUSTOM,
                         singleLine = true,
@@ -683,7 +747,12 @@ private fun ProviderEditDialog(
                     ) {
                         OutlinedTextField(
                             value = modelId,
-                            onValueChange = { modelId = it },
+                            onValueChange = {
+                                if (modelId != it) {
+                                    modelId = it
+                                    invalidateDialogPing()
+                                }
+                            },
                             label = { Text(stringResource(R.string.cloud_model)) },
                             singleLine = true,
                             modifier = Modifier
@@ -705,8 +774,11 @@ private fun ProviderEditDialog(
                     OutlinedTextField(
                         value = apiKeyDraft,
                         onValueChange = {
-                            apiKeyDraft = it
-                            if (it.isNotBlank()) clearKeyRequested = false
+                            if (apiKeyDraft != it) {
+                                apiKeyDraft = it
+                                if (it.isNotBlank()) clearKeyRequested = false
+                                invalidateDialogPing()
+                            }
                         },
                         label = { Text(stringResource(R.string.cloud_api_key)) },
                         singleLine = true,
@@ -735,6 +807,7 @@ private fun ProviderEditDialog(
                             onClick = {
                                 clearKeyRequested = !clearKeyRequested
                                 if (clearKeyRequested) apiKeyDraft = ""
+                                invalidateDialogPing()
                             },
                             modifier = Modifier.testTag("vnmt.cloudClearKeyToggle"),
                         ) {
@@ -779,26 +852,36 @@ private fun ProviderEditDialog(
                             testStatus = "Testing connection..."
                             dialogError = null
                             val draftProfile = currentDraftProfile()
+                            val draftSignature = currentDraftSignature()
                             val draftKey = apiKeyDraft.takeIf { it.isNotBlank() }?.toCharArray()
                             val clearReq = clearKeyRequested
                             scope.launch {
-                                val res = withContext(Dispatchers.IO) {
-                                    CloudBookDispatchFactory(context).ping(
-                                        profile = draftProfile,
-                                        transientDraftKey = draftKey,
-                                        clearKeyRequested = clearReq,
-                                    )
-                                }
+                                val res = onPing(draftProfile, draftKey, clearReq)
+                                val stillMatches = currentDraftSignature() == draftSignature
                                 testStatus = when (res) {
                                     is ConnectionCheckResult.Success -> {
+                                        if (stillMatches) {
+                                            verifiedPingSignature = draftSignature
+                                            verifiedPingLatencyMs = res.latencyMs
+                                        }
                                         val suffix = res.latencyMs?.let { " (${it} ms)" } ?: ""
                                         "Connection OK$suffix"
                                     }
-                                    is ConnectionCheckResult.Rejected -> res.message
-                                    is ConnectionCheckResult.Failure -> res.message +
-                                        (res.diagnosticSummary?.let { " ($it)" } ?: "")
-                                    ConnectionCheckResult.NotConfigured ->
+                                    is ConnectionCheckResult.Rejected -> {
+                                        verifiedPingSignature = null
+                                        verifiedPingLatencyMs = null
+                                        res.message
+                                    }
+                                    is ConnectionCheckResult.Failure -> {
+                                        verifiedPingSignature = null
+                                        verifiedPingLatencyMs = null
+                                        res.message + (res.diagnosticSummary?.let { " ($it)" } ?: "")
+                                    }
+                                    ConnectionCheckResult.NotConfigured -> {
+                                        verifiedPingSignature = null
+                                        verifiedPingLatencyMs = null
                                         "Enter an API key or save one first."
+                                    }
                                 }
                                 testRunning = false
                             }
@@ -819,7 +902,12 @@ private fun ProviderEditDialog(
                     tag = "vnmt.cloudSaveSettings",
                     onClick = {
                         val action = resolveApiKeyEditAction(apiKeyDraft, clearKeyRequested)
-                        val err = onSave(currentDraftProfile(), action)
+                        val matchingLatency = if (verifiedPingSignature == currentDraftSignature()) {
+                            verifiedPingLatencyMs
+                        } else {
+                            null
+                        }
+                        val err = onSave(currentDraftProfile(), action, matchingLatency)
                         if (err == null) {
                             apiKeyDraft = ""
                         } else {
@@ -839,7 +927,10 @@ private fun ProviderEditDialog(
             error = modelsError,
             onRefresh = ::refreshModels,
             onSelect = { chosen ->
-                modelId = chosen
+                if (modelId != chosen) {
+                    modelId = chosen
+                    invalidateDialogPing()
+                }
                 showModelSheet = false
             },
             onDismiss = { showModelSheet = false },

@@ -21,6 +21,7 @@ class CloudSettingsController private constructor(
     private val secretKeyStore: SecretKeyStore?,
     private val consentStore: ConsentStore?,
     private val legacyCredentialStore: CredentialStore?,
+    private val pingStatusStore: CloudPingStatusStore?,
 ) {
     internal constructor(
         loadConfig: () -> CloudConfigLoad,
@@ -39,6 +40,7 @@ class CloudSettingsController private constructor(
         secretKeyStore = null,
         consentStore = null,
         legacyCredentialStore = null,
+        pingStatusStore = null,
     )
 
     internal constructor(
@@ -47,6 +49,7 @@ class CloudSettingsController private constructor(
         secretKeyStore: SecretKeyStore,
         consentStore: ConsentStore,
         legacyCredentialStore: CredentialStore? = null,
+        pingStatusStore: CloudPingStatusStore? = null,
     ) : this(
         loadConfig = configStore::load,
         saveConfig = configStore::save,
@@ -101,6 +104,7 @@ class CloudSettingsController private constructor(
         secretKeyStore = secretKeyStore,
         consentStore = consentStore,
         legacyCredentialStore = legacyCredentialStore,
+        pingStatusStore = pingStatusStore,
     )
 
     constructor(context: Context) : this(
@@ -109,6 +113,7 @@ class CloudSettingsController private constructor(
         secretKeyStore = AndroidSecretKeyStore(context.applicationContext),
         consentStore = SharedPreferencesConsentStore(context.applicationContext),
         legacyCredentialStore = CredentialStore(context.applicationContext),
+        pingStatusStore = CloudPingStatusStore(context.applicationContext),
     )
 
     fun currentConfig(): CloudConfig? =
@@ -166,11 +171,52 @@ class CloudSettingsController private constructor(
         }
         return effectiveProfiles.mapIndexed { index, profile ->
             val isActive = if (activeId != null) profile.id == activeId else index == 0
+            val meta = kStore.getMeta(profile.id)
+            val marker = kStore.marker(profile.id)
+            val lastPing = pingStatusStore?.readIfValid(
+                profile = profile,
+                credentialMarker = marker,
+                isKeyConfigured = meta.isConfigured,
+            )
             ProviderCardUiState(
                 profile = profile,
-                secretMeta = kStore.getMeta(profile.id),
+                secretMeta = meta,
+                connectionStatus = if (lastPing != null) {
+                    ConnectionStatus.CONNECTED
+                } else {
+                    ConnectionStatus.IDLE
+                },
                 isActive = isActive,
+                lastPingLatencyMs = lastPing?.latencyMs,
+                lastPingCheckedAtEpochMs = lastPing?.checkedAtEpochMs,
             )
+        }
+    }
+
+    fun recordPingResult(
+        profile: CloudProviderProfile,
+        result: ConnectionCheckResult,
+    ) {
+        val store = pingStatusStore ?: return
+        val cleanId = profile.id.trim()
+        if (cleanId.isEmpty()) return
+        when (result) {
+            is ConnectionCheckResult.Success -> {
+                val latencyMs = result.latencyMs
+                val configured = secretKeyStore?.getMeta(cleanId)?.isConfigured ?: hasKey()
+                if (latencyMs != null && latencyMs >= 0L && configured) {
+                    store.recordSuccess(
+                        profile = profile,
+                        credentialMarker = credentialMarker(cleanId),
+                        latencyMs = latencyMs,
+                    )
+                } else {
+                    store.clear(cleanId)
+                }
+            }
+            is ConnectionCheckResult.Rejected,
+            is ConnectionCheckResult.Failure,
+            ConnectionCheckResult.NotConfigured -> store.clear(cleanId)
         }
     }
 
@@ -209,6 +255,7 @@ class CloudSettingsController private constructor(
         profile: CloudProviderProfile,
         apiKeyAction: ApiKeyEditAction,
         makeActive: Boolean = true,
+        verifiedPingLatencyMs: Long? = null,
     ): Result<ProviderCardUiState> {
         val pStore = profileStore
             ?: return Result.failure(IllegalStateException("Profile store unavailable."))
@@ -247,12 +294,35 @@ class CloudSettingsController private constructor(
                 kStore.put(normalizedProfile.id, clean)
             }
         }
+        val metaAfter = kStore.getMeta(normalizedProfile.id)
+        val markerAfter = kStore.marker(normalizedProfile.id)
+        val pingRecord = pingStatusStore?.let { pStatus ->
+            if (verifiedPingLatencyMs != null && verifiedPingLatencyMs >= 0L && metaAfter.isConfigured) {
+                pStatus.recordSuccess(normalizedProfile, markerAfter, verifiedPingLatencyMs)
+            } else {
+                pStatus.readIfValid(
+                    profile = normalizedProfile,
+                    credentialMarker = markerAfter,
+                    isKeyConfigured = metaAfter.isConfigured,
+                ) ?: run {
+                    pStatus.clear(normalizedProfile.id)
+                    null
+                }
+            }
+        }
         val activeAfter = pStore.activeProfileId() == normalizedProfile.id
         return Result.success(
             ProviderCardUiState(
                 profile = normalizedProfile,
-                secretMeta = kStore.getMeta(normalizedProfile.id),
+                secretMeta = metaAfter,
+                connectionStatus = if (pingRecord != null) {
+                    ConnectionStatus.CONNECTED
+                } else {
+                    ConnectionStatus.IDLE
+                },
                 isActive = activeAfter,
+                lastPingLatencyMs = pingRecord?.latencyMs,
+                lastPingCheckedAtEpochMs = pingRecord?.checkedAtEpochMs,
             ),
         )
     }
@@ -274,11 +344,25 @@ class CloudSettingsController private constructor(
         if (!pStore.setActiveProfile(target.id) || !saveConfig(cloudConfig)) {
             return Result.failure(IllegalStateException("Failed to activate provider profile."))
         }
+        val meta = kStore.getMeta(target.id)
+        val marker = kStore.marker(target.id)
+        val pingRecord = pingStatusStore?.readIfValid(
+            profile = target,
+            credentialMarker = marker,
+            isKeyConfigured = meta.isConfigured,
+        )
         return Result.success(
             ProviderCardUiState(
                 profile = target,
-                secretMeta = kStore.getMeta(target.id),
+                secretMeta = meta,
+                connectionStatus = if (pingRecord != null) {
+                    ConnectionStatus.CONNECTED
+                } else {
+                    ConnectionStatus.IDLE
+                },
                 isActive = true,
+                lastPingLatencyMs = pingRecord?.latencyMs,
+                lastPingCheckedAtEpochMs = pingRecord?.checkedAtEpochMs,
             ),
         )
     }
@@ -289,6 +373,7 @@ class CloudSettingsController private constructor(
         val kStore = secretKeyStore
             ?: return Result.failure(IllegalStateException("Secret store unavailable."))
         kStore.delete(profileId)
+        pingStatusStore?.clear(profileId)
         val remainingActive = pStore.deleteProfile(profileId)
         if (consentStore?.record()?.providerId == profileId) {
             consentStore.revoke()
