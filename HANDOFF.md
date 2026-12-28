@@ -1,6 +1,6 @@
 # SkimLingo Engineering Handoff
 
-- **Base `main` SHA:** `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` (PRs `#16` - `#23` merged)
+- **Base `main` SHA:** `7aec3c23c5cbd12711f03a9afd55e8289b20c155` (PRs `#16` - `#25` merged)
 - **Last Verified Device:** `Xiaomi Mi 11 Lite 5G NE`
 
 ---
@@ -43,7 +43,7 @@ Do not modify the following surfaces without an explicit scope decision and sepa
 
 ## 2. `Xiaomi Mi 11 Lite 5G NE` Hardware Gate Notes
 
-Every release-train PR in `#16` - `#23` (code PRs `#16`, `#17`, `#18`, `#20`, `#22`, `#23`) passed physical device verification on `Xiaomi Mi 11 Lite 5G NE`:
+Every release-train PR in `#16` - `#25` (code PRs `#16`, `#17`, `#18`, `#20`, `#22`, `#23`, `#25`) passed physical device verification on `Xiaomi Mi 11 Lite 5G NE`:
 
 1. **Legacy Key Migration, Rename & Consent (PR `#16`):**
    - Existing legacy API key migration preserved stored keys non-destructively off the main thread.
@@ -68,14 +68,18 @@ Every release-train PR in `#16` - `#23` (code PRs `#16`, `#17`, `#18`, `#20`, `#
    - `Export summary` counts and formatting-loss section counts refreshed live after Cloud segment `Re-translate` (`48265.jpg` -> `48266.jpg`).
    - Inline `CloudPause` (`Retry (may charge again)` / `Discard paused request`) rendered inside `Review segments` and preserved prior `FLAGGED` / `FAILED` state without overwriting to `PENDING` (`48267.jpg`, `48268.jpg`).
    - Repeated segment `Re-translate` progressed `Needs review` and `Untranslated source words` counts cleanly while keeping `Re-translate` enabled without a local GGUF model (`48269.jpg` -> `48270.jpg` -> `48271.jpg`).
+7. **`Review segments` Placeholder Badge Display Gate (PR `#25`, `48278.jpg`, `48279.jpg`, `48281.jpg`, `48282.jpg`):**
+   - Read-only `SOURCE` and `TRANSLATION` previews in `Review segments` rendered `[bold 1]` / `[/bold 1]` / `[code N]` badges instead of raw sentinel tokens (`48278.jpg`, `48279.jpg`).
+   - Tapping `Edit` kept raw `XBOLD1X` / `XCODE1X` tokens editable inside the text field alongside `epub_review_placeholder_edit_hint` (`48281.jpg`).
+   - The review queue cleared cleanly after handling remaining segments (`48282.jpg`).
 
 ---
 
 ## 3. Recommended Next Narrow Follow-Ups
 
-Both high-priority Cloud polish PRs (`Ping` latency and segment `Re-translate`) are now merged into `main`. Keep future follow-ups small and single-purpose:
+All Cloud UX polish PRs (`Ping` latency, segment `Re-translate`, and `Review segments` placeholder badge display) are now merged into `main`. Keep future backlog work small and single-purpose, starting each item with a read-only Scope Freeze:
 
-1. **Follow-up A -- `Review segments` `XCODE1X` placeholder display polish (non-blocking):**
-   - Improve how inline code placeholder tokens (such as `XCODE1X`) are rendered/explained in `Review segments` source/translation cards without changing underlying placeholder protection or `TranslationCacheKeys` hashes.
-2. **Follow-up B -- `values-my` localization pass:**
+1. **Backlog Option A -- `values-my` localization pass:**
    - Translate the English strings marked `tools:ignore="MissingTranslation"` in `app/src/main/res/values/strings.xml` into `app/src/main/res/values-my/strings.xml` and verify `make_brand.py --check`.
+2. **Backlog Option B -- `P-05a` guarded user-imported custom skills:**
+   - Design prompt-injection boundaries, size/token caps, schema validation, and explicit consent UX before relaxing the bundled `CloudSkillCatalog.kt` allowlist.
