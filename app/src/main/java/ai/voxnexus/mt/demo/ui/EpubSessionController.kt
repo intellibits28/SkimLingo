@@ -1794,6 +1794,9 @@ class EpubSessionController(
                     }
                     glossarySnapshot = bookEntries
                     jobId = targetCloudJobId
+                    withContext(ioDispatcher) {
+                        requireNotNull(cloudSession).completeStaleReceivedForJob(jobId)
+                    }
                     docTranslator = requireNotNull(cloudSession).provider(
                         bookSha256 = book.workspace.sourceSha256,
                         jobId = jobId,

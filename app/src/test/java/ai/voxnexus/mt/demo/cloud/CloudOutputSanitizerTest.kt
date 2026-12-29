@@ -50,4 +50,14 @@ class CloudOutputSanitizerTest {
             CloudOutputSanitizer.sanitize(raw),
         )
     }
+
+    @Test
+    fun normalizesReorderedMyanmarMarksOnBothFastPathAndThoughtStrippedOutput() {
+        val fastPathRaw = "\u1019\u102C\u103E\u1038\u101A\u103D\u1004\u1038\u103A XCODE1X"
+        val expected = "\u1019\u103E\u102C\u1038\u101A\u103D\u1004\u103A\u1038 XCODE1X"
+        assertEquals(expected, CloudOutputSanitizer.sanitize(fastPathRaw))
+
+        val strippedRaw = "<thought>internal check</thought>\n$fastPathRaw"
+        assertEquals(expected, CloudOutputSanitizer.sanitize(strippedRaw))
+    }
 }

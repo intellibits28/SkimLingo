@@ -75,6 +75,9 @@ interface CloudBookSession {
     /** Caller persisted the segment output; clear stored payload. */
     fun confirmPersisted()
 
+    /** Drain any stale RESPONSE_RECEIVED records for [jobId] before explicit retry. */
+    fun completeStaleReceivedForJob(jobId: String) {}
+
     /** Explicit user retry: next dispatch is a new attempt (I5). */
     fun retry(pause: CloudPause)
 
@@ -123,10 +126,16 @@ class BookCloudTranslationProvider(
 
     /** Persist-then-complete (I5): called after segment persist. */
     fun confirmPersisted() {
-        val requestId = synchronized(pendingComplete) {
-            pendingComplete.pollFirst()
-        } ?: return
-        coordinator.complete(requestId)
+        val requestIds = synchronized(pendingComplete) {
+            buildList(pendingComplete.size) {
+                while (pendingComplete.isNotEmpty()) {
+                    add(pendingComplete.removeFirst())
+                }
+            }
+        }
+        for (requestId in requestIds) {
+            coordinator.complete(requestId)
+        }
     }
 
     override suspend fun translate(

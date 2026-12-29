@@ -26,7 +26,7 @@ object CloudOutputSanitizer {
     fun sanitize(raw: String): String {
         val protected = protectedCodeRanges(raw)
         val initialTags = findUnprotectedTags(raw, protected)
-        if (initialTags.isEmpty()) return raw
+        if (initialTags.isEmpty()) return MyanmarUnicodeNormalizer.normalize(raw)
 
         val afterMatched = stripMatchedBlocks(raw, initialTags)
         val strippedMatched = afterMatched != raw
@@ -36,7 +36,9 @@ object CloudOutputSanitizer {
 
         val lastClosing = remainingTags.lastOrNull { it.isClosing }
         if (lastClosing != null) {
-            return afterMatched.substring(lastClosing.endExclusive).trim()
+            return MyanmarUnicodeNormalizer.normalize(
+                afterMatched.substring(lastClosing.endExclusive).trim(),
+            )
         }
 
         val firstOpening = remainingTags.firstOrNull { !it.isClosing }
@@ -44,7 +46,8 @@ object CloudOutputSanitizer {
             return ""
         }
 
-        return if (strippedMatched) afterMatched.trim() else raw
+        val stripped = if (strippedMatched) afterMatched.trim() else raw
+        return MyanmarUnicodeNormalizer.normalize(stripped)
     }
 
     private fun stripMatchedBlocks(text: String, tags: List<TagMatch>): String {

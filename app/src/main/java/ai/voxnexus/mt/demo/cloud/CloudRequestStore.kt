@@ -340,6 +340,27 @@ class CloudRequestStore(
         )
     }
 
+    /**
+     * Completes any stale RESPONSE_RECEIVED records belonging to [jobId]
+     * before an explicit segment Re-translate, leaving OUTCOME_UNKNOWN,
+     * PARTIAL, SUBMITTING, SUBMITTED, and INTENT_PERSISTED untouched.
+     */
+    fun completeReceivedForJob(jobId: String): Int {
+        val ids = synchronized(lock) {
+            dao.nonTerminal()
+                .filter {
+                    it.jobId == jobId &&
+                        it.state == CloudRequestState.RESPONSE_RECEIVED
+                }
+                .map { it.requestId }
+        }
+        var completed = 0
+        for (id in ids) {
+            if (complete(id) != null) completed++
+        }
+        return completed
+    }
+
     fun abandon(requestId: String): CloudRequestRecord? {
         val current = record(requestId) ?: return null
         return transition(requestId, current.state, CloudRequestState.ABANDONED) {
