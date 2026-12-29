@@ -44,7 +44,7 @@ FORBIDDEN_PERMISSIONS = frozenset({"android.permission.RECORD_AUDIO"})
 DEBUG_SIGNER_MARKERS = ("Android Debug", "SkimLingo Debug")
 TAG_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$")
 SIGNER_SHA256_RE = re.compile(
-    r"^[ \t]*Signer\b[^\r\n]*\bcertificate[ \t]+SHA-256[ \t]+digest:\s*"
+    r"^[ \t]*(?:V[0-9]+(?:\.[0-9]+)?[ \t]+)?Signer\b[^\r\n]*\bcertificate[ \t]+SHA-256[ \t]+digest:\s*"
     r"([0-9a-fA-F]{2}(?::?[0-9a-fA-F]{2}){31})[ \t]*$",
     re.M | re.I,
 )
@@ -334,10 +334,13 @@ def main():
     )
 
     symbols = out / names["symbols"]
-    native = APP / f"intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib/{REQUIRED_ABI}"
-    so_files = sorted(native.glob("*.so"))
+    native_root = APP / "intermediates/merged_native_libs/release"
+    seen_so = {}
+    for so in sorted(native_root.rglob(f"lib/{REQUIRED_ABI}/*.so")):
+        seen_so.setdefault(so.name, so)
+    so_files = [seen_so[name] for name in sorted(seen_so)]
     if not so_files:
-        fail(f"no unstripped {REQUIRED_ABI} .so files found under {native}")
+        fail(f"no unstripped {REQUIRED_ABI} .so files found under {native_root}")
     mapping = APP / "outputs/mapping/release/mapping.txt"
     if not mapping.is_file():
         fail(f"R8 mapping file not found at {mapping}")
