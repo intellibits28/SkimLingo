@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- No unreleased changes yet.
+
+## 0.2.0-beta.3 - 2026-12-29
+
+Third public SkimLingo beta prerelease (`ai.skimlingo.app`, first signed `arm64-v8a` R8 release build).
+
 - **Optional Cloud Mode & Security Contract:** Added configurable Cloud providers (`GEMINI`, `OPENAI`, `OPENROUTER`, `CUSTOM`), hardware-backed `SecretKeyStore` with masked UI cards and non-destructive off-main-thread migration, explicit per-target Cloud consent, persisted `Last ping` latency card, and reasoning/`</thought>` output sanitization.
 - **Model Management:** Added explicit `Delete imported model?` confirmation in About with live `EngineRepository` reload and no force-close.
 - **Bundled & User-Imported Cloud Skills (`P-05a`):** Added guarded bundled Sagar Cloud book skills (with 4-layer gate on `sagar-style-mya-than-tint`), plus validated `.md`/`.txt` user-imported custom skills (`custom-<slug>`) with per-selection opt-in confirmation.
