@@ -1,0 +1,121 @@
+name: SkimLingo Signed Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional release tag label (for example v0.2.0-beta.3)
+        required: false
+        type: string
+      allow_untagged:
+        description: Package an untagged commit for R8 smoke testing
+        required: false
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NDK_VERSION: "29.0.14206865"
+
+jobs:
+  signed-release:
+    name: Build and verify signed arm64-v8a release
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify release signing secrets and decode keystore
+        env:
+          VNMT_KEYSTORE_BASE64: ${{ secrets.VNMT_KEYSTORE_BASE64 }}
+          VNMT_KEYSTORE_PASSWORD: ${{ secrets.VNMT_KEYSTORE_PASSWORD }}
+          VNMT_KEY_ALIAS: ${{ secrets.VNMT_KEY_ALIAS }}
+          VNMT_KEY_PASSWORD: ${{ secrets.VNMT_KEY_PASSWORD }}
+        run: |
+          if [ -z "$VNMT_KEYSTORE_BASE64" ] || [ -z "$VNMT_KEYSTORE_PASSWORD" ] \
+              || [ -z "$VNMT_KEY_ALIAS" ] || [ -z "$VNMT_KEY_PASSWORD" ]; then
+            echo "::error::Release signing secrets (VNMT_KEYSTORE_BASE64, VNMT_KEYSTORE_PASSWORD, VNMT_KEY_ALIAS, VNMT_KEY_PASSWORD) are required."
+            exit 1
+          fi
+          keystore_path="$RUNNER_TEMP/skimlingo-release.jks"
+          printf '%s' "$VNMT_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$keystore_path"
+          chmod 600 "$keystore_path"
+          if [ ! -s "$keystore_path" ]; then
+            echo "::error::Decoded release keystore is empty."
+            exit 1
+          fi
+          echo "VNMT_KEYSTORE_FILE=$keystore_path" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: true
+
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;36.0.0" \
+              "cmake;3.31.6" "ndk;${NDK_VERSION}"
+
+      - name: Build signed release APK and dependencies (no model)
+        env:
+          VNMT_KEYSTORE_PASSWORD: ${{ secrets.VNMT_KEYSTORE_PASSWORD }}
+          VNMT_KEY_ALIAS: ${{ secrets.VNMT_KEY_ALIAS }}
+          VNMT_KEY_PASSWORD: ${{ secrets.VNMT_KEY_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease :app:releaseDependencies -PvoxnexusMt.model=
+
+      - name: Verify signed APK, package release assets, and validate SHA256SUMS.txt
+        env:
+          RELEASE_TAG_INPUT: ${{ inputs.tag }}
+          ALLOW_UNTAGGED_INPUT: ${{ inputs.allow_untagged }}
+        run: |
+          set -- python3 tools/release/make_release.py --skip-build \
+              --apk app/build/outputs/apk/release/app-release.apk
+          if [ -n "$RELEASE_TAG_INPUT" ]; then
+            if ! printf '%s' "$RELEASE_TAG_INPUT" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+              echo "::error::Invalid tag input: $RELEASE_TAG_INPUT"
+              exit 1
+            fi
+            set -- "$@" --tag "$RELEASE_TAG_INPUT"
+          fi
+          if [ "$ALLOW_UNTAGGED_INPUT" = "true" ]; then
+            set -- "$@" --allow-untagged
+          fi
+          "$@"
+          release_dir=$(find build/release -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          if [ -z "$release_dir" ] || [ ! -f "$release_dir/SHA256SUMS.txt" ]; then
+            echo "::error::Release output directory or SHA256SUMS.txt missing."
+            exit 1
+          fi
+          (cd "$release_dir" && sha256sum -c SHA256SUMS.txt)
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/skimlingo-release.jks"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: skimlingo-signed-release
+          retention-days: 30
+          if-no-files-found: error
+          path: build/release/
