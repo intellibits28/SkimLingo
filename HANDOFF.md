@@ -1,6 +1,6 @@
 # SkimLingo Engineering Handoff
 
-- **Base `main` SHA:** `7aec3c23c5cbd12711f03a9afd55e8289b20c155` (PRs `#16` - `#25` merged)
+- **Base `main` SHA:** `ac76ed1ece2d521af2ba33623d4306d56f060a27` (PRs `#16` - `#29` merged)
 - **Last Verified Device:** `Xiaomi Mi 11 Lite 5G NE`
 
 ---
@@ -16,14 +16,16 @@ Do not modify the following surfaces without an explicit scope decision and sepa
    - `.github/workflows/skimlingo-m1-apk.yml`
    - `tools/release/sbom.py`
    - All tracked Kotlin/code/doc files outside exempt paths (`values-*/strings.xml`, `tools/cloud/cases.tsv`, `gradlew`, `.png`/`.otf`/`.jar`) must remain pure 7-bit ASCII (enforced by `ci.yml`).
-   - All UI string additions in `app/src/main/res/values/strings.xml` must pass `python tools/brand/make_brand.py --res app/src/main/res --check` against `song_serif.otf`.
-3. **Cloud Transport & Frozen Prompt Identities:**
+   - All UI string additions in `app/src/main/res/values/strings.xml` must stay pure 7-bit ASCII (`tools:ignore="MissingTranslation"`), pass `python tools/brand/make_brand.py --res app/src/main/res --check` against `song_serif.otf` (`values-my/strings.xml` Myanmar-script characters `U+1000..U+109F` / `U+A9E0..U+A9FF` / `U+AA60..U+AA7F` use system Myanmar fallback via `is_myanmar_script` in `make_brand.py`), and keep 1:1 pure Unicode Myanmar parity in `app/src/main/res/values-my/strings.xml` (`ValuesMyLocalizationTest.kt`).
+3. **Cloud Transport, Default Language Pair & `P-05a` Custom Skill Invariants:**
+   - `LanguagePair.DEFAULT` (`LanguagePair.kt`) is `LanguagePair("en", "my")` for fresh installs while preserving saved `vnmt` preferences and persisted `(sourceLang, targetLang)` Room jobs/cache.
    - `app/src/main/java/ai/voxnexus/mt/demo/cloud/CloudTransport.kt` (`HttpURLConnection` transport).
    - `app/src/main/java/ai/voxnexus/mt/demo/cloud/PromptComposer.kt`, `CloudEngineIdentity.kt`, `CloudRequestIdentity.kt`.
    - `app/src/main/java/ai/voxnexus/mt/demo/cloud/BookCloudTranslationProvider.kt`, `CloudDispatchCoordinator.kt`.
    - `app/src/main/assets/cloud/baseline/baseline-my-v1.txt`.
    - Default Cloud book prompt SHA-256 hash (`97bd080ca91521ce1bdefeb68c409fe12f87656c5763c5d85a096271e1ad1fc0` when `skill = null`) must remain byte-identical, with zero glossary pre-replacement on source text.
-   - Bundled Sagar skills (`app/src/main/assets/cloud/skills/*.txt`) stay pure-ASCII `\uXXXX`-escaped assets on the `P-05a` static allowlist (`CloudSkillCatalog.kt`); `sagar-style-mya-than-tint` stays gated (never default, `targetLanguage == "my"`, Book Cloud only, explicit opt-in confirmation dialog).
+   - Bundled Sagar skills (`app/src/main/assets/cloud/skills/*.txt`) stay pure-ASCII `\uXXXX`-escaped assets; `sagar-style-mya-than-tint` stays gated (never default, `targetLanguage == "my"`, Book Cloud only, explicit opt-in confirmation dialog).
+   - `P-05a` user-imported custom Cloud skills (`UserCloudSkillValidator.kt`, `UserCloudSkillStore.kt`) are stored strictly in `noBackupFilesDir/cloud/user_skills/`, namespaced as `custom-<slug>`, capped at `MAX_RAW_BYTES = 32_768` and `MAX_IMPORTED_SKILLS = 20`, checked against `CloudSkillCatalog.isReservedId` and `PromptComposer` section-header spoofing, never auto-selected on import, blocked on single-text (`SurfaceBlocked`), and require an explicit confirmation `AlertDialog` on every picker selection.
 4. **Security Contract, Persistence & Non-Secret Ping Metadata:**
    - `app/src/main/java/ai/voxnexus/mt/demo/cloud/SecretKeyStore.kt`, `CloudProfileStore.kt`, `ConsentStore.kt`, `CloudPingStatusStore.kt`.
    - Raw API keys are strictly runtime/IO-only (`readForExecution(providerId)`) and never stored in Compose UI state, ViewModels, logs, or clipboard/selection paths; legacy key migration stays non-destructive and off the main thread.
@@ -43,7 +45,7 @@ Do not modify the following surfaces without an explicit scope decision and sepa
 
 ## 2. `Xiaomi Mi 11 Lite 5G NE` Hardware Gate Notes
 
-Every release-train PR in `#16` - `#25` (code PRs `#16`, `#17`, `#18`, `#20`, `#22`, `#23`, `#25`) passed physical device verification on `Xiaomi Mi 11 Lite 5G NE`:
+Every release-train PR in `#16` - `#29` (code PRs `#16`, `#17`, `#18`, `#20`, `#22`, `#23`, `#25`, `#27`, `#29`) passed physical device verification on `Xiaomi Mi 11 Lite 5G NE`:
 
 1. **Legacy Key Migration, Rename & Consent (PR `#16`):**
    - Existing legacy API key migration preserved stored keys non-destructively off the main thread.
@@ -72,14 +74,20 @@ Every release-train PR in `#16` - `#25` (code PRs `#16`, `#17`, `#18`, `#20`, `#
    - Read-only `SOURCE` and `TRANSLATION` previews in `Review segments` rendered `[bold 1]` / `[/bold 1]` / `[code N]` badges instead of raw sentinel tokens (`48278.jpg`, `48279.jpg`).
    - Tapping `Edit` kept raw `XBOLD1X` / `XCODE1X` tokens editable inside the text field alongside `epub_review_placeholder_edit_hint` (`48281.jpg`).
    - The review queue cleared cleanly after handling remaining segments (`48282.jpg`).
+8. **`values-my` Burmese UI + `en -> my` Default Pair Gate (PR `#27`, artifact `18047167472`, `48289.jpg` - `48297.jpg`):**
+   - Fresh-install default confirmed as `English -> Myanmar (en -> my)` in both Local (`48289.jpg`) and Cloud (`48290.jpg`) modes.
+   - `values-my` Burmese UI rendered cleanly under `my` locale across Home Local/Cloud (`48291.jpg`, `48292.jpg`), Cloud settings (`48293.jpg`), Books & files (`48294.jpg`), and About + Privacy Summary (`48295.jpg` - `48297.jpg`) with zero truncation and `VoxTheme.kt` left untouched.
+9. **`P-05a` Custom Cloud Skill UI Gate (PR `#29`, artifact `18059550193`, `48337.jpg`, `48338.jpg`, `48340.jpg` - `48342.jpg`, `48344.jpg`, `48345.jpg`):**
+   - Importing `.md`/`.txt` custom skill (`sagar-biography`) kept `None (default)` without auto-selection (`48340.jpg`, `48337.jpg`), displayed the explicit confirmation `AlertDialog` with token overhead (`48338.jpg`), and hid `my`-only skills on target mismatch (`48341.jpg`).
+   - `Enable` activated the custom skill (`48342.jpg`), `Delete` confirmation removed it (`48344.jpg`), and UI state reset cleanly to `None (default)` with Burmese deletion status (`48345.jpg`).
 
 ---
 
 ## 3. Recommended Next Narrow Follow-Ups
 
-All Cloud UX polish PRs (`Ping` latency, segment `Re-translate`, and `Review segments` placeholder badge display) are now merged into `main`. Keep future backlog work small and single-purpose, starting each item with a read-only Scope Freeze:
+The planned UX polish, `values-my` localization (`PR #27`), and guarded `P-05a` custom Cloud skill train (`PR #28` + `PR #29`) are now all merged into `main`. Keep future backlog work small and single-purpose, starting each item with a read-only Scope Freeze:
 
-1. **Backlog Option A -- `values-my` localization pass:**
-   - Translate the English strings marked `tools:ignore="MissingTranslation"` in `app/src/main/res/values/strings.xml` into `app/src/main/res/values-my/strings.xml` and verify `make_brand.py --check`.
-2. **Backlog Option B -- `P-05a` guarded user-imported custom skills:**
-   - Design prompt-injection boundaries, size/token caps, schema validation, and explicit consent UX before relaxing the bundled `CloudSkillCatalog.kt` allowlist.
+1. **Backlog Option A -- `values-zh` / `values-b+zh+Hant` localization parity:**
+   - Translate the SkimLingo strings currently marked `tools:ignore="MissingTranslation"` in `app/src/main/res/values/strings.xml` into `values-zh/strings.xml` and `values-b+zh+Hant/strings.xml`, checking `make_brand.py --check`.
+2. **Backlog Option B -- Real-book Cloud translation & release readiness pass:**
+   - Run an end-to-end real EPUB/MD translation check using custom skills / glossary / export validation and prepare a beta release checklist if shipping a new tagged build.
