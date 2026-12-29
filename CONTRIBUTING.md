@@ -2,9 +2,10 @@
 
 ## What this repository is
 
-SkimLingo is an offline Android text translator built on [voxnexus-mt.cpp](https://github.com/VoxNexusAI/voxnexus-mt.cpp), the
-on-device inference engine used by the VoxNexus translation model. The app is Kotlin and Jetpack Compose with a small
-JNI bridge; the engine is a git submodule in `third_party/voxnexus-mt.cpp` and is built from source by Gradle.
+SkimLingo is an Android translator for single-text and full-document workflows (`.epub`, `.md`, `.txt`) built on
+[voxnexus-mt.cpp](https://github.com/VoxNexusAI/voxnexus-mt.cpp) for on-device offline inference, plus optional
+user-configured Cloud Mode providers. The app is Kotlin and Jetpack Compose with a small JNI bridge; the engine is a
+git submodule in `third_party/voxnexus-mt.cpp` and is built from source by Gradle.
 [docs/architecture.md](docs/architecture.md) explains how the pieces fit together.
 
 ## Which changes are welcome
@@ -38,15 +39,16 @@ AI-assisted contributions are allowed, with two conditions:
   `app/src/main/res/values-*/` and the test sentences in `tools/cloud/cases.tsv`. Write other characters in the
   English strings as `\uXXXX`.
 - Colors, sizes and type come from `ui/theme/VoxTheme.kt`; do not add Material colors or literal sizes to screens.
-- Every user-visible string goes into `strings.xml`, with its Chinese versions in `values-zh/strings.xml`
-  (Simplified) and `values-b+zh+Hant/strings.xml` (Traditional). A new UI language also goes into
+- Every user-visible string goes into `strings.xml`, with Burmese translations in `values-my/strings.xml` (plus
+  `values-zh/strings.xml` and `values-b+zh+Hant/strings.xml` where localized). A new UI language also goes into
   `res/xml/locales_config.xml`.
 
 ### Strings, the title font and the logo
 
 Titles use `res/font/song_serif.otf`, a subset of Noto Serif CJK that only contains the characters of the UI
-strings. After adding or changing strings, regenerate it (CI fails otherwise). The same script draws the logo and
-the launcher icons, whose two letters come from Noto Serif CJK Bold:
+strings. After adding or changing strings, regenerate it (CI fails otherwise; `values-my/strings.xml` Myanmar-script
+characters use the system Myanmar font fallback). The same script draws the logo and the launcher icons, whose two
+letters come from Noto Serif CJK Bold:
 
 ```sh
 python -m venv .venv && .venv/bin/pip install -r tools/brand/requirements.txt
@@ -65,17 +67,19 @@ Run supported local checks in Termux:
 ./gradlew --no-daemon :app:testDebugUnitTest
 ./gradlew --no-daemon :app:lintDebug
 ./gradlew --no-daemon :app:releaseDependencies -PvoxnexusMt.model=
-python -m py_compile tools/release/sbom.py tools/release/make_release.py tools/cloud/run_device.py
+python3 -m unittest tools/release/test_make_release.py
+python -m py_compile tools/release/sbom.py tools/release/make_release.py tools/release/test_make_release.py tools/cloud/run_device.py
 git diff --check
 ```
 
 Do not run `assembleDebug`, `assembleRelease`, or Android SDK CMake tasks in Termux. Robolectric tests that fail due to
 Termux host native-library incompatibility must be rerun in GitHub Actions; this is an environment limitation unless
 the compatible Actions run also fails. Actions is authoritative for APK builds, JVM/UI tests, lint, APK permissions,
-GGUF exclusion, and native packaging checks. The dedicated M1 workflow uploads a debug APK with no bundled GGUF and
-does not run device validation. For manual phone testing, download that artifact, install it on an arm64 phone, import
-a compatible GGUF through the app's import UI and Android system document picker, wait for the model-ready state, and
-then perform the required translation checks manually. A GGUF header alone does not establish engine compatibility.
+GGUF exclusion, and native packaging checks. `.github/workflows/skimlingo-m1-apk.yml` uploads a persistent-debug APK
+with no bundled GGUF and does not run device validation. For manual phone testing, download that artifact (or a signed
+release artifact), install it on an `arm64-v8a` phone (`minSdk 28` / Android 9+), import a compatible GGUF through the
+app's import UI and Android system document picker, wait for the model-ready state, and perform the required
+translation checks manually. A GGUF header alone does not establish engine compatibility.
 
 `tools/cloud/run_device.py` is an automated case runner, not an interactive import flow. Its normal `--apk` path waits
 for `VNMT_READY` before running `tools/cloud/cases.tsv`; it does not pause for a user to import a model. Do not present
@@ -83,21 +87,25 @@ it as the direct automated path for a fresh no-model M1 installation. It can sti
 results and screenshots when the model-ready requirement is already met. Attach screenshots of UI changes to the pull
 request.
 
-The app only runs on arm64 phones (`arm64-v8a`); the usual x86_64 emulator images cannot load the engine.
+The app targets `minSdk = 28` (Android 9 or later) on `arm64-v8a` phones; usual `x86_64` emulator images cannot load
+the native engine.
 
 ## Releases
 
-Maintainers release from main:
+Maintainers release from `main` (minimum Android 9 / `minSdk 28`, `arm64-v8a` only):
 
-1. Give the top section of CHANGELOG.md its version and date (`## X.Y.Z - YYYY-MM-DD`) and commit it.
-2. Tag the commit `vX.Y.Z` (`git tag -a`). The app version is derived from the tag (see the README), so there is no
-   version number to edit.
-3. CI builds and validates an unsigned release APK. The current Actions workflows do not sign or publish releases.
-   Do not run local APK assembly in Termux.
+1. Give the top section of `CHANGELOG.md` its version and date (`## X.Y.Z - YYYY-MM-DD`, or `## X.Y.Z-beta.N - YYYY-MM-DD`) and commit it.
+2. Tag the commit `vX.Y.Z` (or `vX.Y.Z-beta.N`) via `git tag -a`.
+3. Workflow split:
+   - `.github/workflows/ci.yml` builds and validates `app-release-unsigned.apk` (SBOM, permissions, no `.gguf`, `16 KB` `.so` alignment).
+   - `.github/workflows/release.yml` runs on `v[0-9]*.[0-9]*.[0-9]*` tag pushes or `workflow_dispatch` with `fetch-depth: 0` (so `app/build.gradle.kts` picks up the real tag instead of falling back to `0.1.0-dev`), requires all four `VNMT_KEYSTORE_*` secrets (fail-closed), and invokes `tools/release/make_release.py` to produce `SkimLingo-<tag>-arm64-v8a-release.apk`, `SkimLingo-<tag>.cdx.json`, `SkimLingo-<tag>-symbols.zip` (unstripped `.so` libs plus R8 `mapping.txt`), `SHA256SUMS.txt`, and `release-notes.md`.
+4. Do not run local APK assembly in Termux. Before publishing manually via `gh release create`, pass the R8 smoke test on `Xiaomi Mi 11 Lite 5G NE` using the downloaded `skimlingo-signed-release` artifact.
 
-Release APKs never bundle a model. The signing key stays outside the repository and must be backed up: every update
-has to be signed with the same key.
+Release APKs never bundle a `.gguf` model. The signing key stays outside the repository and must be backed up. Note
+that moving from persistent-debug beta builds (`CN=SkimLingo Debug`) to a release signing key requires uninstalling
+the previous APK first, and because `android:allowBackup="false"`, uninstalling deletes Room databases, Cloud settings,
+custom skills, and imported GGUF copies.
 
-A new dependency with a license other than Apache-2.0, or a new native library, font or asset, fails the license
-check until its notice is bundled (`licenses/`, NOTICE, the Open-source licenses page) and `tools/release/sbom.py`
+A new dependency with a license other than `Apache-2.0`, or a new native library, font, or asset, fails the license
+check until its notice is bundled (`licenses/`, `NOTICE`, the Open-source licenses page) and `tools/release/sbom.py`
 lists it.
