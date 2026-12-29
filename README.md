@@ -1,36 +1,86 @@
 # SkimLingo
 
-SkimLingo is an Android translator for single-text and full-document workflows (`.epub`, `.md`, and `.txt`). It supports fully offline on-device translation via `VoxNexus-MT-0.6B` (`voxnexus-mt.cpp`) as well as an optional Cloud Mode using your own configured API keys stored in Android Keystore. Model weights (`.gguf`) are never bundled inside the APK.
+> Language: **English** | [Burmese / Myanmar (README.my.md)](README.my.md)
 
-## Features
+**SkimLingo** (`ai.skimlingo.app`) is an Android (`minSdk 28`, `arm64-v8a`) text and book translation app supporting **offline Local Mode** via GGUF models and **optional Bring-Your-Own-Key (BYOK) Cloud Mode**. The fresh-install default language pair is **English -> Myanmar (`en -> my`)**.
 
-- **Local Offline & Optional Cloud Mode:** Local Mode translates typed or imported content completely on-device via `voxnexus-mt.cpp` with no network traffic. Cloud Mode supports `GEMINI`, `OPENAI`, `OPENROUTER`, and `CUSTOM` endpoints with runtime-only `SecretKeyStore` key access, explicit consent, persisted connection `Last ping`, sanitized reasoning output, and instant Local fallback.
-- **EPUB, Markdown & Plain-Text Book Pipeline:** Imports DRM-free reflowable `.epub`, `.md`, and `.txt` files through Android's document picker with encoding fallback checks, conservative webpage hard-wrap repair, YAML front matter preservation, Markdown emphasis/autolink/code/math placeholders, unsupported-block Import Notes, and validated atomic export (`<book>_<lang>_bilingual.*` or `<book>_<lang>.*`).
-- **Chunking, Glossary, QA & Resume Cache:** Uses Room persistence (`CHUNKING_VERSION = 3`, `PROCESSING_VERSION = 2`) with a `180`-token script-aware chunk budget, bounded depth-3 halving retry, emphasis fallback retry, marker repair, `XNAME<N>X` glossaries with SAF JSON import/export, Pre-export Preflight Summary, and Cloud/Local segment `Re-translate` inside `Review segments`.
-- **Bundled & Custom Cloud Skills (`P-05a`):** Includes opt-in bundled Cloud book skills and guarded user-imported `.md`/`.txt` custom skills (`custom-<slug>`, stored in `noBackupFilesDir`, explicit per-selection confirmation dialog).
-- **Burmese UI Localization:** Supports system `values-my` Burmese localization alongside English and defaults fresh installs to `English -> Myanmar` (`en -> my`).
+- Current prerelease: [`v0.2.0-beta.3`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.3) (published `2026-12-29`)
+- Myanmar User Guide: [docs/USER_GUIDE.my.md](docs/USER_GUIDE.my.md)
+- Developer & Status Docs: [docs/STATUS.md](docs/STATUS.md) | [docs/DECISIONS.md](docs/DECISIONS.md) | [docs/DEFERRED.md](docs/DEFERRED.md) | [docs/HANDOFF.md](docs/HANDOFF.md)
 
-## Documentation
+---
 
-- [Beta User Guide (English)](docs/BETA_USER_GUIDE.md) -- installation, model import, book workflow, glossary, and QA review (Burmese Unicode guide `SkimLingo_Beta_User_Guide_MY.md` is attached on GitHub Releases to keep tracked docs ASCII-only).
-- [Architecture Overview](docs/architecture.md) -- module boundaries, Room schema, chunking pipeline, and CI checks.
-- [Status](STATUS.md), [Handoff](HANDOFF.md), [Debt & Deferred](docs/DEBT_AND_DEFERRED.md), and [Changelog](CHANGELOG.md).
+## 1. Local Mode vs. Cloud Mode (BYOK)
 
-## Requirements & Model Import
+| Feature | Local Mode (Default) | Cloud Mode (Optional BYOK) |
+| --- | --- | --- |
+| **Execution** | Runs entirely on-device via `voxnexus-mt.cpp` and imported `.gguf` weights | Calls your configured `GEMINI`, `OPENAI`, `OPENROUTER`, or `CUSTOM` (`https`) endpoint directly via `HttpURLConnection` |
+| **Network Traffic** | Zero network traffic | Uses `INTERNET` permission **only** after saving provider settings + API key and granting explicit consent |
+| **Key & Secret Storage** | None required | Hardware-backed `SecretKeyStore` (`EncryptedSharedPreferences` / Android Keystore, `android:allowBackup="false"`), masked UI, blank-on-edit |
+| **Single-Text Translation** | Streaming output + `Stop` + timings | Direct provider call, sanitized against leaked `<thought>...</thought>` / `</thought>` prefixes, manual retry on `OUTCOME_UNKNOWN` |
+| **Books & Files (`.epub`, `.md`, `.txt`)** | Script-aware chunking, thermal auto-pause, Room resume, glossary, QA & validated atomic export | All Local book features plus optional bundled & user-imported custom skills (`P-05a`) and per-segment Cloud `Re-translate` |
+| **Fallback Behavior** | On-device only | Strict target pinning (`FallbackGuard`): never silently falls back to another provider or Local Mode |
 
-- **Device:** Android 9 (`minSdk = 28`) or later (`targetSdk = 36`), `arm64-v8a` CPU, and sufficient storage for an imported `.gguf` model plus `64 MiB` free-space margin when using Local Mode.
-- **Model:** Obtain a compatible `.gguf` model from [VoxNexus-MT-0.6B-GGUF](https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF) after accepting its license.
-- **Import, Integrity & Removal:** Import `.gguf` models via Android's file picker (`ModelIntegrityVerifier` verifies GGUF magic and SHA-256 checksums on `noBackupFilesDir`). You can remove imported weights anytime from About using the explicit `Delete imported model?` dialog without force-closing.
-- **Licenses & Compliance:** Model use is governed by the [VoxNexus MT Community License 1.0](https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF/blob/main/LICENSE) and the [Gemma Terms of Use](https://gemma.ai/resources/terms/).
+---
 
-## Builds, Signing & Verification
+## 2. Model Download & Import (Local Mode)
 
-- **CI & Unsigned Checks (`.github/workflows/ci.yml`):** Builds debug and unsigned R8 release APKs (`-PvoxnexusMt.model=`), runs lint and JVM/Robolectric tests, validates CycloneDX SBOM (`tools/release/sbom.py`), checks `16 KB` `.so` alignment, and enforces `ai.skimlingo.app` permission allowlists (`INTERNET`, FGS dataSync, notifications; `RECORD_AUDIO` blocked).
-- **Beta Debug APKs (`.github/workflows/skimlingo-m1-apk.yml`):** Signs `main` debug APKs with the persistent `DEBUG_KEYSTORE_*` (`CN=SkimLingo Debug`) and monotonic `GITHUB_RUN_NUMBER` `versionCode` for in-place beta upgrades across debug prereleases.
-- **Signed Release Workflow (`.github/workflows/release.yml` & `tools/release/make_release.py`):** Requires `VNMT_KEYSTORE_*` secrets (or local `keystore.properties`) and checks out full tag history (`fetch-depth: 0`). Outputs `SkimLingo-<tag>-arm64-v8a-release.apk`, `SkimLingo-<tag>.cdx.json`, `SkimLingo-<tag>-symbols.zip` (native libs + R8 `mapping.txt`), `SHA256SUMS.txt`, and `release-notes.md`. Verify downloads with `sha256sum -c SHA256SUMS.txt` and `apksigner verify --print-certs <apk>`.
-- **Important Upgrade / Uninstall Warning:** Because `android:allowBackup="false"`, moving between the persistent-debug beta key (`CN=SkimLingo Debug`) and a dedicated release signing key requires uninstalling the previous APK first, which wipes Room databases, preferences, Cloud keys/profiles, custom skills, and app-private `.gguf` copies.
-- **Local Termux Checks (JDK 17):** Run `./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest --tests '*Epub*Test*' --tests '*Glossary*Test*'` and `python3 -m unittest tools/release/test_make_release.py`. Never run APK/CMake assembly in Termux; Robolectric and full release verification run in GitHub Actions (`applicationId = "ai.skimlingo.app"`).
+SkimLingo keeps the APK compact (`~9.1 MB`) by not bundling model weights inside the installer.
 
-## Attribution and Licenses
+1. Download a compatible GGUF translation model on your phone or computer:
+   - Default model repository: [`voxnexusai/VoxNexus-MT-0.6B-GGUF`](https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF) (for example `VoxNexus-MT-0.6B-Q4_0.gguf`)
+2. Open SkimLingo on the **Local** tab and tap **Import model** (or **About -> Import another model**), then select the `.gguf` file.
+3. SkimLingo checks available free space (`64 MB` margin), validates the GGUF header, copies it into app-private `noBackupFilesDir`, and stores/verifies its SHA-256 digest (`ModelIntegrityVerifier`).
+4. To reclaim storage later without touching Cloud keys or book jobs, open **About -> Delete imported model**.
 
-SkimLingo is forked from `VoxNexusAI/voxnexus-mt-android` and released with the `voxnexus-mt.cpp` engine under the MIT License, with third-party notices in [NOTICE](NOTICE) and **Open-source licenses** inside the app. Commercial or derivative distributions of the model must retain **Powered by VoxNexus** attribution and comply with the model license and Gemma terms.
+---
+
+## 3. Install & Upgrade Warning
+
+- **Requirements:** Android 9 (`API 28`) or later on `arm64-v8a` hardware.
+- **Debug -> Release Signing Mismatch (`allowBackup="false"`):**
+  - GitHub Actions test builds (`skimlingo-m1-debug-apk`) use a debug certificate, whereas [`v0.2.0-beta.3`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.3) and future releases use the release Scheme v3 certificate.
+  - Android **cannot upgrade in place** between different signing keys. Switching from a CI debug build to a signed release build requires **uninstalling the debug APK first**.
+  - Because `android:allowBackup="false"` is enforced for Keystore/privacy safety, **uninstalling deletes all app-private data**: Room book jobs, `translation_cache`, glossaries, imported GGUF models, custom skills, Cloud profiles, and stored API keys. Export finished books and Glossary JSON files before uninstalling.
+
+---
+
+## 4. Verifying `v0.2.0-beta.3` Release Downloads
+
+Always verify both file integrity (`SHA256SUMS.txt`) and the APK Signature Scheme v3 certificate before installing.
+
+### 1) Check SHA-256 Checksums
+Download `SkimLingo-v0.2.0-beta.3-arm64-v8a-release.apk` and `SHA256SUMS.txt` into the same directory and run:
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+Expected `v0.2.0-beta.3` SHA-256 digests:
+- `SkimLingo-v0.2.0-beta.3-arm64-v8a-release.apk`: `1552896c1b1d9a45bf5c754633fb369b37f0400f152e79d1173bc49318087838`
+- `SkimLingo-v0.2.0-beta.3.cdx.json` (CycloneDX SBOM): `c2b74e8040f07fbdaa162228c109bfee963aa4403336d6ca2b3b8bf252e98920`
+- `SkimLingo-v0.2.0-beta.3-symbols.zip` (R8 `mapping.txt`): `3871d6ab2defac400228ca4160b57c5116ca848892beccd59fb418d728484acd`
+
+### 2) Verify APK Signing Certificate
+```bash
+apksigner verify --print-certs --verbose SkimLingo-v0.2.0-beta.3-arm64-v8a-release.apk
+```
+Confirm `Verified using v3 scheme (APK Signature Scheme v3): true` and signer certificate SHA-256 digest (case-insensitive):
+```text
+4D:53:7F:5E:8B:F0:4F:7C:11:09:5A:1A:CA:67:29:65:43:8F:5C:68:65:D5:52:A3:7E:0A:E8:0F:77:68:9B:D7
+```
+
+---
+
+## 5. Privacy Summary
+
+- **No SkimLingo server, account, analytics, ads, or microphone (`RECORD_AUDIO`) permission.**
+- **Local Mode:** 100% on-device with zero network access once your `.gguf` file is imported.
+- **Cloud Mode (BYOK):** Network calls occur only to the provider/endpoint you explicitly save and consent to; your API key remains in Android Keystore on your device.
+- **Private Storage:** Single-text translations are not saved. Book jobs, translation cache, glossaries, custom skills, Cloud profiles, hardware-backed API keys, and imported GGUF models remain in app-private storage (`android:allowBackup="false"`) and are erased on uninstall. See [PRIVACY.md](PRIVACY.md).
+
+---
+
+## 6. Licenses
+
+- **SkimLingo App & `voxnexus-mt.cpp` Engine:** [MIT License](LICENSE) (`Copyright (c) 2026 VoxNexus`, downstream contributors).
+- **Model Weights (`VoxNexus-MT-0.6B` / `Q4_0 GGUF`):** Not bundled in this repository; licensed separately under the **VoxNexus MT Community License 1.0** (`Copyright (c) 2026 CYBERNEXUS TECHNOLOGY PTE. LTD.`). Derived from **T5Gemma 2**, subject to the [Gemma Terms of Use](https://ai.google.dev/gemma/terms) and [Gemma Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy).
+- **Fonts & Third-Party Libraries:** `Noto Serif CJK` (`song_serif.otf`) and embedded `Noto Sans Myanmar` are licensed under **SIL Open Font License 1.1**; AndroidX, Jetpack Compose, Kotlin, and ggml third-party notices are listed in [NOTICE](NOTICE) and the release `.cdx.json` SBOM.
