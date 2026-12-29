@@ -43,6 +43,11 @@ ALLOWED_PERMISSIONS = frozenset({
 FORBIDDEN_PERMISSIONS = frozenset({"android.permission.RECORD_AUDIO"})
 DEBUG_SIGNER_MARKERS = ("Android Debug", "SkimLingo Debug")
 TAG_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$")
+SIGNER_SHA256_RE = re.compile(
+    r"^[ \t]*Signer\b[^\r\n]*\bcertificate[ \t]+SHA-256[ \t]+digest:\s*"
+    r"([0-9a-fA-F]{2}(?::?[0-9a-fA-F]{2}){31})[ \t]*$",
+    re.M | re.I,
+)
 
 
 def fail(msg):
@@ -96,10 +101,14 @@ def validate_apksigner_output(certs_output):
     for marker in DEBUG_SIGNER_MARKERS:
         if marker in certs_output:
             raise ValueError(f"the APK is signed with a debug key ({marker})")
-    match = re.search(r"Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})", certs_output)
+    match = SIGNER_SHA256_RE.search(certs_output)
     if not match:
-        raise ValueError("could not find Signer #1 certificate SHA-256 digest in apksigner output")
-    return match.group(1)
+        lines = [line.strip() for line in certs_output.splitlines() if line.strip()][:12]
+        sample = " | ".join(lines) if lines else "<empty>"
+        raise ValueError(
+            f"could not find Signer certificate SHA-256 digest in apksigner output ({sample})"
+        )
+    return match.group(1).replace(":", "").lower()
 
 
 def validate_badging(badging_output, expected_version):

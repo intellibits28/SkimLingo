@@ -60,6 +60,30 @@ class MakeReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 make_release.validate_apksigner_output(debug_out)
 
+    def test_validate_apksigner_output_parses_v3_sdk_range_uppercase_colons_and_diagnostics(self):
+        digest = "ab" * 32
+        colon_upper = ":".join(digest[i:i + 2].upper() for i in range(0, 64, 2))
+        v3_sdk_range = (
+            "Verifies\n"
+            "Verified using v1 scheme (JAR signing): false\n"
+            "Verified using v2 scheme (APK Signature Scheme v2): false\n"
+            "Verified using v3 scheme (APK Signature Scheme v3): true\n"
+            "Number of signers: 1\n"
+            "Signer (minSdkVersion=28, maxSdkVersion=2147483647) certificate DN: CN=SkimLingo Release\n"
+            "Signer (minSdkVersion=28, maxSdkVersion=2147483647) certificate SHA-256 digest: "
+            f"{colon_upper}\n"
+        )
+        self.assertEqual(make_release.validate_apksigner_output(v3_sdk_range), digest)
+
+        source_stamp_only = (
+            "Verifies\n"
+            "Verified using v3 scheme (APK Signature Scheme v3): true\n"
+            f"SourceStamp certificate SHA-256 digest: {digest}\n"
+        )
+        with self.assertRaises(ValueError) as ctx:
+            make_release.validate_apksigner_output(source_stamp_only)
+        self.assertIn("Verified using v3 scheme (APK Signature Scheme v3): true", str(ctx.exception))
+
     def test_validate_badging_checks_skimlingo_app_id_and_version(self):
         badging = "package: name='ai.skimlingo.app' versionCode='200001' versionName='0.2.0-beta.3'\n"
         code, ver = make_release.validate_badging(badging, "0.2.0-beta.3")
