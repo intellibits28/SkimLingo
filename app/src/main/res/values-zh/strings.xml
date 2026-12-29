@@ -84,7 +84,6 @@
     <string name="about_load_time">加载耗时</string>
     <string name="about_import">导入其他模型</string>
     <string name="about_privacy">隐私</string>
-    <string name="privacy_summary">所有内容都留在这部手机上。应用没有网络权限，不收集任何数据。你输入的文字和译文不会写入存储空间。设置和导入的模型存放在应用的私有存储空间中，不纳入备份，卸载时一并删除。</string>
     <string name="about_model_terms">模型条款</string>
     <string name="unit_mb">%1$d MB</string>
     <string name="unit_ms">%1$d ms</string>
