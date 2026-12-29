@@ -100,7 +100,7 @@
     <string name="about_delete_model_confirm" tools:ignore="MissingTranslation">Delete</string>
     <string name="about_delete_model_cancel" tools:ignore="MissingTranslation">Cancel</string>
     <string name="about_privacy">Privacy</string>
-    <string name="privacy_summary">Everything stays on this phone. The app has no network access and collects no data. Your texts and translations are not written to storage. Your settings and imported models are kept in the app\u2019s private storage, are not backed up, and are deleted when you uninstall the app.</string>
+    <string name="privacy_summary" tools:ignore="MissingTranslation">Local Mode runs entirely on this phone with no network traffic. Optional Cloud Mode (BYOK) uses internet access only when you configure your own provider, API key, and consent; text goes directly to your chosen provider with no SkimLingo server, account, analytics, or ads, and no microphone access. Single-text translations are not saved, while book jobs, translation cache, glossaries, custom skills, Cloud profiles, hardware-backed API keys, and imported models are kept in app-private storage, are excluded from backup, and are deleted when you uninstall the app.</string>
     <string name="about_model_terms">Model terms</string>
     <string name="unit_mb">%1$d MB</string>
     <string name="unit_ms">%1$d ms</string>
