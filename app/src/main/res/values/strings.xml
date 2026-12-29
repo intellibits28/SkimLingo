@@ -357,5 +357,22 @@
     <string name="cloud_skill_error_invalid" tools:ignore="MissingTranslation">Could not import custom skill (%1$s).</string>
     <string name="cloud_skill_error_limit" tools:ignore="MissingTranslation">Custom skill limit reached (max %1$d). Delete an existing skill first.</string>
     <string name="cloud_skill_error_io" tools:ignore="MissingTranslation">Could not read or save the skill file.</string>
+    <string name="cloud_byok_get_key_cta" tools:ignore="MissingTranslation">Don\'t have an API key? Get one.</string>
+    <string name="cloud_byok_guide_title" tools:ignore="MissingTranslation">Get an API key</string>
+    <string name="cloud_byok_guide_subtitle" tools:ignore="MissingTranslation">Create a key with your chosen provider, then paste it into Cloud settings.</string>
+    <string name="cloud_byok_open_console" tools:ignore="MissingTranslation">Open %1$s key page</string>
+    <string name="cloud_byok_open_browser_fallback" tools:ignore="MissingTranslation">Could not open a browser automatically. Open this link manually: %1$s</string>
+    <string name="cloud_byok_gemini_steps" tools:ignore="MissingTranslation">1. Sign in to Google AI Studio and create an API key.\n2. Copy the key and return to SkimLingo.\n3. Paste it into API key, choose a model under Models, tap Test connection, then Save settings.</string>
+    <string name="cloud_byok_gemini_billing" tools:ignore="MissingTranslation">Free tier and quota depend on your Google AI Studio account and region. SkimLingo adds no proxy or markup.</string>
+    <string name="cloud_byok_openai_steps" tools:ignore="MissingTranslation">1. Sign in to OpenAI Platform and create a new secret key.\n2. Copy the key and return to SkimLingo.\n3. Paste it into API key, choose a model under Models, tap Test connection, then Save settings.</string>
+    <string name="cloud_byok_openai_billing" tools:ignore="MissingTranslation">Requires active OpenAI API billing or credits (separate from ChatGPT Plus).</string>
+    <string name="cloud_byok_openrouter_steps" tools:ignore="MissingTranslation">1. Sign in to OpenRouter and create an API key.\n2. Copy the key and return to SkimLingo.\n3. Paste it into API key, tap Models to pick a model, tap Test connection, then Save settings.</string>
+    <string name="cloud_byok_openrouter_billing" tools:ignore="MissingTranslation">Supports free-tier and pay-as-you-go models using your OpenRouter balance.</string>
+    <string name="cloud_byok_custom_steps" tools:ignore="MissingTranslation">1. Obtain an API key and OpenAI-compatible https base URL (for example ending in /v1/) from your provider or self-hosted gateway.\n2. Enter Endpoint (https), Model, and API key in Cloud settings.\n3. Tap Test connection, then Save settings.</string>
+    <string name="cloud_byok_custom_billing" tools:ignore="MissingTranslation">Verify that you trust the custom HTTPS host before sending text.</string>
+    <string name="cloud_byok_consent_reminder" tools:ignore="MissingTranslation">Your key stays in Android Keystore on this device. After saving, review and tap I understand, allow Cloud before translating.</string>
+    <string name="cloud_byok_close" tools:ignore="MissingTranslation">Close</string>
+    <string name="cloud_byok_clear_clipboard" tools:ignore="MissingTranslation">Clear clipboard</string>
+    <string name="cloud_byok_clipboard_cleared" tools:ignore="MissingTranslation">Clipboard cleared.</string>
 
 </resources>

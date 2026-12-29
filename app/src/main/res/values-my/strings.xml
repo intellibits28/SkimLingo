@@ -348,5 +348,22 @@
     <string name="cloud_skill_error_invalid">ကိုယ်ပိုင် skill ကို ထည့်သွင်း၍ မရပါ (%1$s)။</string>
     <string name="cloud_skill_error_limit">ကိုယ်ပိုင် skill ကန့်သတ်ချက် ပြည့်သွားပါပြီ (အများဆုံး %1$d ခု)။ ရှိပြီးသား skill တစ်ခုကို အရင်ဖျက်ပါ။</string>
     <string name="cloud_skill_error_io">skill ဖိုင်ကို ဖတ်၍ သို့မဟုတ် သိမ်း၍ မရပါ။</string>
+    <string name="cloud_byok_get_key_cta">API key မရှိသေးဘူးလား။ ရယူရန်။</string>
+    <string name="cloud_byok_guide_title">API key ရယူရန်</string>
+    <string name="cloud_byok_guide_subtitle">သင်ရွေးချယ်ထားသော provider ထံမှ key တစ်ခု ဖန်တီးပြီး Cloud ဆက်တင်ထဲသို့ paste ထည့်ပါ။</string>
+    <string name="cloud_byok_open_console">%1$s key စာမျက်နှာ ဖွင့်ရန်</string>
+    <string name="cloud_byok_open_browser_fallback">ဘရောက်ဇာကို အလိုအလျောက် ဖွင့်၍ မရပါ။ ဤလင့်ခ်ကို ကိုယ်တိုင်ဖွင့်ပါ - %1$s</string>
+    <string name="cloud_byok_gemini_steps">1. Google AI Studio သို့ ဝင်ရောက်ပြီး API key တစ်ခု ဖန်တီးပါ။\n2. ထို key ကို copy ကူးယူ၍ SkimLingo သို့ ပြန်လာပါ။\n3. API key ထဲသို့ paste ထည့်ပြီး Models အောက်မှ model ရွေးချယ်ကာ Test connection နှိပ်ပြီး Save settings နှိပ်ပါ။</string>
+    <string name="cloud_byok_gemini_billing">အခမဲ့အဆင့်နှင့် quota များသည် သင့် Google AI Studio အကောင့်နှင့် ဒေသအပေါ် မူတည်ပါသည်။ SkimLingo မှ proxy သို့မဟုတ် အပိုကြေး မယူပါ။</string>
+    <string name="cloud_byok_openai_steps">1. OpenAI Platform သို့ ဝင်ရောက်ပြီး secret key အသစ်တစ်ခု ဖန်တီးပါ။\n2. ထို key ကို copy ကူးယူ၍ SkimLingo သို့ ပြန်လာပါ။\n3. API key ထဲသို့ paste ထည့်ပြီး Models အောက်မှ model ရွေးချယ်ကာ Test connection နှိပ်ပြီး Save settings နှိပ်ပါ။</string>
+    <string name="cloud_byok_openai_billing">ChatGPT Plus နှင့် သီးခြားဖြစ်သော OpenAI API billing သို့မဟုတ် credit ရှိရန် လိုအပ်ပါသည်။</string>
+    <string name="cloud_byok_openrouter_steps">1. OpenRouter သို့ ဝင်ရောက်ပြီး API key တစ်ခု ဖန်တီးပါ။\n2. ထို key ကို copy ကူးယူ၍ SkimLingo သို့ ပြန်လာပါ။\n3. API key ထဲသို့ paste ထည့်ပြီး Models နှိပ်၍ model ရွေးချယ်ကာ Test connection နှိပ်ပြီး Save settings နှိပ်ပါ။</string>
+    <string name="cloud_byok_openrouter_billing">သင့် OpenRouter လက်ကျန်ငွေဖြင့် အခမဲ့အဆင့်နှင့် pay-as-you-go model များကို အသုံးပြုနိုင်ပါသည်။</string>
+    <string name="cloud_byok_custom_steps">1. သင့် provider သို့မဟုတ် ကိုယ်ပိုင် gateway မှ API key နှင့် OpenAI-compatible https URL (ဥပမာ /v1/ ဖြင့် ဆုံးသော လိပ်စာ) ကို ရယူပါ။\n2. Cloud ဆက်တင်တွင် Endpoint (https)၊ Model နှင့် API key တို့ကို ထည့်သွင်းပါ။\n3. Test connection နှိပ်ပြီး Save settings နှိပ်ပါ။</string>
+    <string name="cloud_byok_custom_billing">စာသားများ မပို့လွှတ်မီ custom HTTPS host ကို သင်ယုံကြည်စိတ်ချကြောင်း စစ်ဆေးပါ။</string>
+    <string name="cloud_byok_consent_reminder">သင့် key ကို ဤစက်၏ Android Keystore ထဲတွင်သာ သိမ်းဆည်းထားပါသည်။ သိမ်းဆည်းပြီးနောက် ဘာသာမပြန်မီ I understand, allow Cloud ကို စစ်ဆေးနှိပ်ပါ။</string>
+    <string name="cloud_byok_close">ပိတ်ရန်</string>
+    <string name="cloud_byok_clear_clipboard">Clipboard ရှင်းရန်</string>
+    <string name="cloud_byok_clipboard_cleared">Clipboard ကို ရှင်းလင်းပြီးပါပြီ။</string>
 
 </resources>

@@ -25,6 +25,7 @@ import ai.voxnexus.mt.demo.ui.components.VoxSecondaryButton
 import ai.voxnexus.mt.demo.ui.theme.LocalVox
 import ai.voxnexus.mt.demo.ui.theme.VoxDimens
 import ai.voxnexus.mt.demo.ui.theme.VoxType
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -132,6 +133,8 @@ fun CloudSettingsScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var dialogSession by remember { mutableStateOf<DialogSessionState?>(null) }
     var nextSessionId by remember { mutableIntStateOf(1) }
+    var showClearClipboardAction by remember { mutableStateOf(false) }
+    var guideInitialType by remember { mutableStateOf<CloudProviderType?>(null) }
 
     fun refreshState(clearStatus: Boolean = false) {
         val updatedCards = controller.profiles()
@@ -144,6 +147,7 @@ fun CloudSettingsScreen(
         if (clearStatus) {
             connectionStatus = ConnectionStatus.IDLE
             statusMessage = null
+            showClearClipboardAction = false
         }
     }
 
@@ -280,6 +284,19 @@ fun CloudSettingsScreen(
                         modifier = Modifier.testTag("vnmt.cloudApiKeyStatus"),
                     )
 
+                    if (!activeCard.secretMeta.isConfigured) {
+                        TextButton(
+                            onClick = { guideInitialType = activeCard.profile.type },
+                            modifier = Modifier.testTag("vnmt.cloudCardGetApiKey"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.cloud_byok_get_key_cta),
+                                style = VoxType.caption,
+                                color = c.primaryText,
+                            )
+                        }
+                    }
+
                     val savedLatencyMs = activeCard.lastPingLatencyMs
                     if (savedLatencyMs != null &&
                         connectionStatus != ConnectionStatus.FAILED &&
@@ -312,6 +329,26 @@ fun CloudSettingsScreen(
                                     else -> c.muted
                                 },
                                 modifier = Modifier.testTag("vnmt.cloudConnectionStatus"),
+                            )
+                        }
+                    }
+
+                    if (showClearClipboardAction) {
+                        val clipboardClearedText = stringResource(R.string.cloud_byok_clipboard_cleared)
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    context.getSystemService(ClipboardManager::class.java)?.clearPrimaryClip()
+                                }
+                                showClearClipboardAction = false
+                                statusMessage = clipboardClearedText
+                            },
+                            modifier = Modifier.testTag("vnmt.cloudClearClipboard"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.cloud_byok_clear_clipboard),
+                                style = VoxType.caption,
+                                color = c.primaryText,
                             )
                         }
                     }
@@ -426,6 +463,16 @@ fun CloudSettingsScreen(
                             )
                         },
                     )
+                    TextButton(
+                        onClick = { guideInitialType = CloudProviderType.GEMINI },
+                        modifier = Modifier.testTag("vnmt.cloudGetApiKeyEntry"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cloud_byok_get_key_cta),
+                            style = VoxType.caption,
+                            color = c.primaryText,
+                        )
+                    }
                 }
             }
         }
@@ -459,6 +506,7 @@ fun CloudSettingsScreen(
         ProviderEditDialog(
             session = session,
             onPing = executePing,
+            onOpenKeyGuide = { type -> guideInitialType = type },
             onDismiss = { dialogSession = null },
             onSave = { updatedProfile, keyAction, verifiedLatencyMs ->
                 val result = controller.saveProfile(
@@ -470,6 +518,7 @@ fun CloudSettingsScreen(
                 if (result.isSuccess) {
                     dialogSession = null
                     refreshState(clearStatus = true)
+                    showClearClipboardAction = keyAction is ApiKeyEditAction.Replace
                     statusMessage = "Settings saved."
                     if (verifiedLatencyMs != null) {
                         connectionStatus = ConnectionStatus.CONNECTED
@@ -481,6 +530,13 @@ fun CloudSettingsScreen(
                     )
                 }
             },
+        )
+    }
+
+    guideInitialType?.let { initialType ->
+        ApiKeyGuideBottomSheet(
+            initialType = initialType,
+            onDismiss = { guideInitialType = null },
         )
     }
 }
@@ -562,6 +618,7 @@ private fun CompactActionButton(
 private fun ProviderEditDialog(
     session: DialogSessionState,
     onPing: suspend (CloudProviderProfile, CharArray?, Boolean) -> ConnectionCheckResult,
+    onOpenKeyGuide: (CloudProviderType) -> Unit,
     onDismiss: () -> Unit,
     onSave: (CloudProviderProfile, ApiKeyEditAction, Long?) -> String?,
 ) {
@@ -614,7 +671,7 @@ private fun ProviderEditDialog(
     fun refreshModels() {
         modelsLoading = true
         modelsError = null
-        val draftSnapshot = apiKeyDraft
+        val draftSnapshot = CloudApiKeyInputSanitizer.sanitize(apiKeyDraft)
         val clearSnapshot = clearKeyRequested
         val endpointSnapshot = endpoint
         val profileIdSnapshot = session.profile.id
@@ -774,9 +831,10 @@ private fun ProviderEditDialog(
                     OutlinedTextField(
                         value = apiKeyDraft,
                         onValueChange = {
-                            if (apiKeyDraft != it) {
-                                apiKeyDraft = it
-                                if (it.isNotBlank()) clearKeyRequested = false
+                            val sanitized = CloudApiKeyInputSanitizer.sanitize(it)
+                            if (apiKeyDraft != sanitized) {
+                                apiKeyDraft = sanitized
+                                if (sanitized.isNotBlank()) clearKeyRequested = false
                                 invalidateDialogPing()
                             }
                         },
@@ -801,6 +859,19 @@ private fun ProviderEditDialog(
                             .fillMaxWidth()
                             .testTag("vnmt.cloudApiKeyInput"),
                     )
+
+                    if (!session.secretMeta.isConfigured || apiKeyDraft.isBlank()) {
+                        TextButton(
+                            onClick = { onOpenKeyGuide(providerType) },
+                            modifier = Modifier.testTag("vnmt.cloudDialogGetApiKey"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.cloud_byok_get_key_cta),
+                                style = VoxType.caption,
+                                color = c.primaryText,
+                            )
+                        }
+                    }
 
                     if (session.secretMeta.isConfigured) {
                         TextButton(
@@ -853,7 +924,8 @@ private fun ProviderEditDialog(
                             dialogError = null
                             val draftProfile = currentDraftProfile()
                             val draftSignature = currentDraftSignature()
-                            val draftKey = apiKeyDraft.takeIf { it.isNotBlank() }?.toCharArray()
+                            val cleanDraft = CloudApiKeyInputSanitizer.sanitize(apiKeyDraft)
+                            val draftKey = cleanDraft.takeIf { it.isNotBlank() }?.toCharArray()
                             val clearReq = clearKeyRequested
                             scope.launch {
                                 val res = onPing(draftProfile, draftKey, clearReq)
@@ -901,7 +973,10 @@ private fun ProviderEditDialog(
                     text = stringResource(R.string.cloud_save_settings),
                     tag = "vnmt.cloudSaveSettings",
                     onClick = {
-                        val action = resolveApiKeyEditAction(apiKeyDraft, clearKeyRequested)
+                        val action = resolveApiKeyEditAction(
+                            CloudApiKeyInputSanitizer.sanitize(apiKeyDraft),
+                            clearKeyRequested,
+                        )
                         val matchingLatency = if (verifiedPingSignature == currentDraftSignature()) {
                             verifiedPingLatencyMs
                         } else {
