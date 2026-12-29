@@ -1,13 +1,13 @@
 # SkimLingo Repository Status
 
 - **Repository:** `intellibits28/SkimLingo`
-- **Date:** `2026-12-28`
-- **Main Branch HEAD:** `7aec3c23c5cbd12711f03a9afd55e8289b20c155`
-- **Release Train State:** PRs `#16` through `#25` are all `MERGED` into `main`.
+- **Date:** `2026-12-29`
+- **Main Branch HEAD:** `ac76ed1ece2d521af2ba33623d4306d56f060a27`
+- **Release Train State:** PRs `#16` through `#29` are all `MERGED` into `main`.
 
 ---
 
-## 1. Merged Pull Requests (`#16` - `#25`)
+## 1. Merged Pull Requests (`#16` - `#29`)
 
 | PR | Branch | Head SHA | Merge Commit (`main`) | Merged At (UTC) | Status | Summary |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -21,6 +21,10 @@
 | `#23` | `polish-segment-retranslate` | `70d8abb338949a034e372ed0bd2f401207e33e61` | `61ecb32eedc6157793bc6b95ac442c4a45a41f4b` | `2026-12-28T08:44:42Z` | `MERGED` | Cloud mode single-segment `Re-translate` in `EpubSessionController`/`EpubReviewScreen`, CloudPause state guard, single-segment retry routing, and `CloudSegmentRetranslateTest`/`BookUiScreenTest` coverage. |
 | `#24` | `docs-handoff-pr22-pr23` | `3141565f948df60174d58ce3cebfa86f3d11e2e9` | `eb599162b15efac38e10f345501e590c467a7873` | `2026-12-28T09:07:22Z` | `MERGED` | Docs-only handoff sync updating `STATUS.md`, `HANDOFF.md`, and `docs/DEBT_AND_DEFERRED.md` after PRs `#22`-`#23`. |
 | `#25` | `polish-review-placeholder-display` | `e2351a375a6b4659703eb7a779cf92e9db274b89` | `7aec3c23c5cbd12711f03a9afd55e8289b20c155` | `2026-12-28T10:48:39Z` | `MERGED` | Display-only `ReviewPlaceholderDisplay` badges (`[code N]`, `[bold N]`/`[/bold N]`, etc.) in `EpubReviewScreen`, raw sentinel `Edit` field + ASCII hint (`epub_review_placeholder_edit_hint`), `ReviewPlaceholderDisplayTest`, and Robolectric `BookUiScreenTest` coverage. |
+| `#26` | `docs-handoff-pr24-pr25` | `e2c4c508d1915a43a3e9cf3ab1f2b927b3546eff` | `ed41831a73a2c547ce31562dd2cba67c661b9c67` | `2026-12-28T11:13:19Z` | `MERGED` | Docs-only handoff sync updating `STATUS.md`, `HANDOFF.md`, and `docs/DEBT_AND_DEFERRED.md` after PRs `#24`-`#25`. |
+| `#27` | `feat-values-my-en-my-default` | `1ca60cf077e1ccfad1bb0bee811550bb6f7098bb` | `3699af66f9d2036729cdf042e28703c1f597742f` | `2026-12-28T12:36:02Z` | `MERGED` | Added `values-my/strings.xml` (`313` strings + `2` plurals), `<locale android:name="my" />` in `locales_config.xml`, `make_brand.py` Myanmar-script exemption, `LanguagePair.DEFAULT = en -> my`, `UiLogicTest.kt`, and `ValuesMyLocalizationTest.kt`. |
+| `#28` | `feat-p05a-custom-cloud-skills` | `6c2f8110cf78281ef919f208a59181029f6e395c` | `58e28a9186d28bcbf66564020f3e611d24bf0f83` | `2026-12-28T13:36:18Z` | `MERGED` | Stage P05a-A core/store/router for user-imported custom Cloud skills (`UserCloudSkillValidator`, `FileUserCloudSkillStore`/`AndroidUserCloudSkillStore` in `noBackupFilesDir`, `CloudSkillCatalog` reserved-ID protection, `CloudSkillRouter` `custom-` routing, `CloudBookDispatchFactory` wiring, `UserCloudSkillStoreAndRouterTest`). |
+| `#29` | `feat-p05a-b-custom-skill-ui` | `1141d1286591a6d49e59d0a4afa399267121149f` | `ac76ed1ece2d521af2ba33623d4306d56f060a27` | `2026-12-28T15:15:28Z` | `MERGED` | Stage P05a-B UI/session/strings wiring (`EpubUiState`, `EpubSessionController`, `EpubSessionRuntime`, `TranslateViewModel`, `MainActivity` `OpenDocument`, `EpubScreen` custom skills picker/import/delete/confirmation dialogs, 16 `values` + `values-my` strings, `EpubCustomSkillSessionTest`, `BookUiScreenTest`). |
 
 ---
 
@@ -44,17 +48,25 @@
 | PR `#24` | `3141565f948df60174d58ce3cebfa86f3d11e2e9` | `52261472766` (`success`) | `52261467753` (`success`) | - | Docs-only handoff PR (`STATUS.md`, `HANDOFF.md`, `docs/DEBT_AND_DEFERRED.md`). |
 | `main` (post-PR `#24`) | `eb599162b15efac38e10f345501e590c467a7873` | `52262827685` (`success`) | `52262826920` (`success`) | `52262827675` (`success`) | Post-merge `main` checks green. |
 | PR `#25` | `e2351a375a6b4659703eb7a779cf92e9db274b89` | `52267290105` (`success`) | `52267286528` (`success`) | `52267290556` (`success`) | Includes `ReviewPlaceholderDisplayTest`, Robolectric `BookUiScreenTest`, & `make_brand.py --check`; artifact `18038616917` (`19,860,737` bytes). |
+| `main` (post-PR `#25`) | `7aec3c23c5cbd12711f03a9afd55e8289b20c155` | `52279139234` (`success`) | `52279138926` (`success`) | `52279139218` (`success`) | Artifact `skimlingo-m1-debug-apk` ID `18043786381` (`19,860,735` bytes). |
+| PR `#26` | `e2c4c508d1915a43a3e9cf3ab1f2b927b3546eff` | `52280689698` (`success`) | `52280685370` (`success`) | - | Docs-only handoff PR (`STATUS.md`, `HANDOFF.md`, `docs/DEBT_AND_DEFERRED.md`). |
+| `main` (post-PR `#26`) | `ed41831a73a2c547ce31562dd2cba67c661b9c67` | `52283044600` (`success`) | `52283046177` (`success`) | `52283044602` (`success`) | Post-merge `main` checks green. |
+| PR `#27` | `1ca60cf077e1ccfad1bb0bee811550bb6f7098bb` | `52289495547` (`success`) | `52289489700` (`success`) | `52289494618` (`success`) | Includes `ValuesMyLocalizationTest`, `LanguagePairTest`, & CI `make_brand.py --check`; artifact `18047167472` (`19,871,479` bytes). |
+| `main` (post-PR `#27`) | `3699af66f9d2036729cdf042e28703c1f597742f` | `52296271458` (`success`) | `52296269215` (`success`) | `52296270278` (`success`) | Post-merge `main` checks green. |
+| PR `#28` | `6c2f8110cf78281ef919f208a59181029f6e395c` | `52302295091` (`success`) | `52302288797` (`success`) | - | Stage P05a-A pure-JVM `UserCloudSkillStoreAndRouterTest`, `:app:lintDebug`, & `flake8`. |
+| `main` (post-PR `#28`) | `58e28a9186d28bcbf66564020f3e611d24bf0f83` | `52306280230` (`success`) | `52306280319` (`success`) | `52306280283` (`success`) | Post-merge `main` checks green. |
+| PR `#29` | `1141d1286591a6d49e59d0a4afa399267121149f` | `52314602108` (`success`) | `52314595184` (`success`) | `52314602412` (`success`) | Includes `EpubCustomSkillSessionTest`, Robolectric `BookUiScreenTest`, & `ValuesMyLocalizationTest`; artifact `18059550193` (`19,908,300` bytes). |
 
 ---
 
-## 3. Post-Merge `main` Workflow Runs (`7aec3c23c5cbd12711f03a9afd55e8289b20c155`)
+## 3. Post-Merge `main` Workflow Runs (`ac76ed1ece2d521af2ba33623d4306d56f060a27`)
 
-All post-merge runs for PR `#25` completed cleanly:
+All post-merge runs for PR `#29` completed cleanly:
 
 | Workflow | Run ID | Status | Conclusion | Head SHA |
 | :--- | :--- | :--- | :--- | :--- |
-| `CodeQL` | `52279138926` | `completed` | `success` | `7aec3c23c5cbd12711f03a9afd55e8289b20c155` |
-| `CI` | `52279139234` | `completed` | `success` | `7aec3c23c5cbd12711f03a9afd55e8289b20c155` |
-| `SkimLingo M1 debug APK` | `52279139218` | `completed` | `success` | `7aec3c23c5cbd12711f03a9afd55e8289b20c155` |
+| `CodeQL` | `52323791113` | `completed` | `success` | `ac76ed1ece2d521af2ba33623d4306d56f060a27` |
+| `CI` | `52323791825` | `completed` | `success` | `ac76ed1ece2d521af2ba33623d4306d56f060a27` |
+| `SkimLingo M1 debug APK` | `52323792029` | `completed` | `success` | `ac76ed1ece2d521af2ba33623d4306d56f060a27` |
 
-- **Post-merge `main` M1 APK Artifact:** `skimlingo-m1-debug-apk` ID `18043786381`, size `19,860,735` bytes, `expired: false`, digest `sha256:259f2535aaabfe4373a3ebea939438a1009b2113425a4bea906e987e3b7b4bb7`.
+- **Post-merge `main` M1 APK Artifact:** `skimlingo-m1-debug-apk` ID `18063035714`, size `19,908,298` bytes, `expired: false`, digest `sha256:defdf93ea78f049ac8dc192d9976fa56bed941736d2a4919ee8df3680d47676a`.
