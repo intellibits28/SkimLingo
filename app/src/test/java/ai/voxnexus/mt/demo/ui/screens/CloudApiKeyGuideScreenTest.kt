@@ -203,7 +203,8 @@ class CloudApiKeyGuideScreenTest {
         compose.onNodeWithTag("vnmt.cloudSaveSettings").performClick()
         compose.waitForIdle()
 
-        assertEquals("sk-proj-1234567890", String(secretStore.readForExecution("openai")!!))
+        val savedProfileId = controller.activeCardState()!!.profile.id
+        assertEquals("sk-proj-1234567890", String(secretStore.readForExecution(savedProfileId)!!))
         compose.onNodeWithTag("vnmt.cloudApiKeyStatus").assertTextContains("API Key saved (\u2022\u2022\u2022\u20227890)")
         compose.onNodeWithTag("vnmt.cloudClearClipboard").assertIsDisplayed().performClick()
         compose.onNodeWithTag("vnmt.cloudClearClipboard").assertDoesNotExist()
