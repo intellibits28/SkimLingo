@@ -180,4 +180,92 @@ class BookCloudTranslationProviderTest {
         assertEquals(1, transport.calls)
         assertEquals(2, pauses.size)
     }
+
+    @Test
+    fun confirmPersistedDrainsAllChunksAndAllowsFreshRedispatch() = runTest {
+        val transport = successTransport()
+        val provider = provider(transport, FakeConsent(true))
+        val chunk1 = TranslationRequest("First chunk.", LanguagePair("en", "my"))
+        val chunk2 = TranslationRequest("Second chunk.", LanguagePair("en", "my"))
+        val chunk3 = TranslationRequest("Third chunk.", LanguagePair("en", "my"))
+
+        provider.translate(chunk1) {}
+        provider.translate(chunk2) {}
+        provider.translate(chunk3) {}
+        assertEquals(3, transport.calls)
+        assertEquals(CloudRequestState.RESPONSE_RECEIVED, store.record("req-1")?.state)
+        assertEquals(CloudRequestState.RESPONSE_RECEIVED, store.record("req-2")?.state)
+        assertEquals(CloudRequestState.RESPONSE_RECEIVED, store.record("req-3")?.state)
+
+        // Single persist confirmation after block completion drains all accumulated chunks.
+        provider.confirmPersisted()
+        assertEquals(CloudRequestState.COMPLETED, store.record("req-1")?.state)
+        assertEquals(CloudRequestState.COMPLETED, store.record("req-2")?.state)
+        assertEquals(CloudRequestState.COMPLETED, store.record("req-3")?.state)
+
+        // Re-translating chunk2 must dispatch a fresh network request rather than replaying req-2.
+        provider.translate(chunk2) {}
+        assertEquals(4, transport.calls)
+    }
+
+    @Test
+    fun completeReceivedForJobClearsOnlyTargetJobReceivedRecords() = runTest {
+        val transport = successTransport()
+        val targetJobId = "cloud-book-job-v1:book-sha:en:my:digest"
+        val otherJobId = "cloud-book-job-v1:other-book:en:my:digest"
+        val targetCoordinator = CloudDispatchCoordinator(
+            store = store,
+            adapter = OpenAiCompatibleAdapter(transport, config.providerId),
+            transport = transport,
+            credentialProvider = { CredentialRetrieval.Available("dummy".toCharArray()) },
+            configProvider = { CloudConfigLoad.Loaded(config) },
+            markerProvider = { 7L },
+        )
+        val targetProvider = BookCloudTranslationProvider(
+            coordinator = targetCoordinator,
+            composer = PromptComposer(),
+            baseline = baseline,
+            configProvider = { config },
+            markerProvider = { 7L },
+            consentStore = FakeConsent(true),
+            bookSha256 = "book-sha",
+            jobId = targetJobId,
+            glossary = emptyList(),
+            onPause = { pauses += it },
+        )
+        val otherProvider = BookCloudTranslationProvider(
+            coordinator = targetCoordinator,
+            composer = PromptComposer(),
+            baseline = baseline,
+            configProvider = { config },
+            markerProvider = { 7L },
+            consentStore = FakeConsent(true),
+            bookSha256 = "other-book",
+            jobId = otherJobId,
+            glossary = emptyList(),
+            onPause = { pauses += it },
+        )
+
+        // Leave req-1 stale in RESPONSE_RECEIVED on targetJobId, and req-2 in RESPONSE_RECEIVED on otherJobId.
+        targetProvider.translate(request()) {}
+        otherProvider.translate(TranslationRequest("Other book.", LanguagePair("en", "my"))) {}
+
+        // Put req-3 in OUTCOME_UNKNOWN on targetJobId.
+        val unknownTransport = FakeTransport(
+            failure = CloudTransportException(AmbiguousOutcomeKind.RESPONSE_LOST),
+        )
+        val unknownProvider = provider(unknownTransport, FakeConsent(true))
+        unknownProvider.translate(TranslationRequest("Ambiguous chunk.", LanguagePair("en", "my"))) {}
+        assertEquals(CloudRequestState.OUTCOME_UNKNOWN, store.record("req-3")?.state)
+
+        val drained = store.completeReceivedForJob(targetJobId)
+        assertEquals(1, drained)
+        assertEquals(CloudRequestState.COMPLETED, store.record("req-1")?.state)
+        assertEquals(CloudRequestState.RESPONSE_RECEIVED, store.record("req-2")?.state)
+        assertEquals(CloudRequestState.OUTCOME_UNKNOWN, store.record("req-3")?.state)
+
+        // Subsequent dispatch for targetJobId's identical payload reaches transport.
+        targetProvider.translate(request()) {}
+        assertEquals(3, transport.calls)
+    }
 }

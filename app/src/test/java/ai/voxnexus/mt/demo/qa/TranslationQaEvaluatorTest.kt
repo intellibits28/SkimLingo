@@ -127,6 +127,13 @@ class TranslationQaEvaluatorTest {
             pair = enToMy,
         )
         assertTrue(literaryWithQuotedSpeech.passed)
+
+        val colloquialWithMidSentenceParticlesAndName = TranslationQaEvaluator.evaluateText(
+            sourceText = "That person knows his own name and went home today.",
+            translatedText = "\u1011\u102D\u102F\u101E\u1030\u101E\u100A\u103A \u101E\u1030\u104F \u1021\u1019\u100A\u103A\u1000\u102D\u102F \u101E\u102D\u1015\u103C\u102E\u1038 \u1012\u102E\u1014\u1031\u1037 \u1021\u102D\u1019\u103A\u1015\u103C\u1014\u103A\u101E\u103D\u102C\u1038\u1010\u101A\u103A\u104B",
+            pair = enToMy,
+        )
+        assertTrue(QaFlagReason.BURMESE_REGISTER_MIX !in colloquialWithMidSentenceParticlesAndName.reasons)
     }
 
     @Test

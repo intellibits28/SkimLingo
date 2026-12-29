@@ -271,6 +271,10 @@ class CloudBookDispatchFactory internal constructor(
         lastProvider?.confirmPersisted()
     }
 
+    override fun completeStaleReceivedForJob(jobId: String) {
+        requestStore.completeReceivedForJob(jobId)
+    }
+
     override fun retry(pause: CloudPause) {
         pendingAttemptOf = pause.requestId
         retryAttempt = (pause.retryAttempt + 1)

@@ -80,10 +80,10 @@ object TranslationQaEvaluator {
     private val GROUPING_COMMA_REGEX = Regex("(?<=\\d),(?=\\d{3}(?:\\D|$))")
     private val QUOTED_DIALOGUE_REGEX = Regex("\"[^\"]*\"|\\u201C[^\\u201D]*\\u201D")
     private val LITERARY_ENDING_REGEX = Regex(
-        "(?:\\u101E\\u100A\\u103A|\\u104F|\\u1019\\u100A\\u103A)(?=[\\u104B\\u104A\\s.,!?;:\\u2014]|$)",
+        "(?:\\u101E\\u100A\\u103A|\\u104F|(?<!\\u1021)\\u1019\\u100A\\u103A)(?=[\\u104B!?\\r\\n]|$)",
     )
     private val COLLOQUIAL_ENDING_REGEX = Regex(
-        "(?:\\u1010\\u101A\\u103A|\\u1019\\u101A\\u103A|\\u1018\\u1030\\u1038)(?=[\\u104B\\u104A\\s.,!?;:\\u2014]|$)",
+        "(?:\\u1010\\u101A\\u103A|\\u1019\\u101A\\u103A|\\u1018\\u1030\\u1038)(?=[\\u104B!?\\r\\n]|$)",
     )
     private val ZAWGYI_PUA_REGEX = Regex("[\\uE000-\\uF8FF]")
     private val ZAWGYI_VISUAL_E_REGEX = Regex("(?<![\\u1000-\\u1021\\u1039\\u103B-\\u103E])\\u1031[\\u1000-\\u1021]")

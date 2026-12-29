@@ -56,6 +56,7 @@ class CloudSegmentRetranslateTest {
         )
 
         val calls = mutableListOf<CallSpec>()
+        val completedStaleJobs = mutableListOf<String>()
         val retries = mutableListOf<CloudPause>()
         val discards = mutableListOf<CloudPause>()
         var confirmPersistedCount = 0
@@ -104,6 +105,10 @@ class CloudSegmentRetranslateTest {
 
         override fun confirmPersisted() {
             confirmPersistedCount++
+        }
+
+        override fun completeStaleReceivedForJob(jobId: String) {
+            completedStaleJobs += jobId
         }
 
         override fun retry(pause: CloudPause) {
@@ -192,6 +197,7 @@ class CloudSegmentRetranslateTest {
 
         // Retranslate FLAGGED block in Cloud mode -> DONE, summary refreshed, confirmPersisted called, cache untouched.
         val confirmsBefore = session.confirmPersistedCount
+        val staleClearedBefore = session.completedStaleJobs.size
         fixSecond = true
         controller.retranslateSegment(flaggedItem.blockId)
         advanceUntilIdle()
@@ -203,6 +209,7 @@ class CloudSegmentRetranslateTest {
         assertEquals(0, afterRetryFlagged.preExportSummary?.flaggedCount)
         assertEquals(1, afterRetryFlagged.preExportSummary?.failedCount)
         assertEquals(confirmsBefore + 1, session.confirmPersistedCount)
+        assertEquals(staleClearedBefore + 1, session.completedStaleJobs.size)
 
         // Retranslate FAILED block -> DONE, failedCount drops to 0.
         fixThird = true
