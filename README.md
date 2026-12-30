@@ -4,7 +4,7 @@
 
 **SkimLingo** (`ai.skimlingo.app`) is an Android (`minSdk 28`, `arm64-v8a`) text and book translation app supporting **offline Local Mode** via GGUF models and **optional Bring-Your-Own-Key (BYOK) Cloud Mode**. The fresh-install default language pair is **English -> Myanmar (`en -> my`)**.
 
-- Current prerelease: [`v0.2.0-beta.3`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.3) (published `2026-12-29`)
+- Current prerelease: [`v0.2.0-beta.4`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.4) (published `2026-12-30`)
 - Myanmar User Guide: [docs/USER_GUIDE.my.md](docs/USER_GUIDE.my.md)
 - Developer & Status Docs: [docs/STATUS.md](docs/STATUS.md) | [docs/DECISIONS.md](docs/DECISIONS.md) | [docs/DEFERRED.md](docs/DEFERRED.md) | [docs/HANDOFF.md](docs/HANDOFF.md)
 
@@ -41,29 +41,29 @@ SkimLingo keeps the APK compact (`~9.1 MB`) by not bundling model weights inside
 
 - **Requirements:** Android 9 (`API 28`) or later on `arm64-v8a` hardware.
 - **Debug -> Release Signing Mismatch (`allowBackup="false"`):**
-  - GitHub Actions test builds (`skimlingo-m1-debug-apk`) use a debug certificate, whereas [`v0.2.0-beta.3`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.3) and future releases use the release Scheme v3 certificate.
+  - GitHub Actions test builds (`skimlingo-m1-debug-apk`) use a debug certificate, whereas [`v0.2.0-beta.4`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.4) and future releases use the release Scheme v3 certificate.
   - Android **cannot upgrade in place** between different signing keys. Switching from a CI debug build to a signed release build requires **uninstalling the debug APK first**.
   - Because `android:allowBackup="false"` is enforced for Keystore/privacy safety, **uninstalling deletes all app-private data**: Room book jobs, `translation_cache`, glossaries, imported GGUF models, custom skills, Cloud profiles, and stored API keys. Export finished books and Glossary JSON files before uninstalling.
 
 ---
 
-## 4. Verifying `v0.2.0-beta.3` Release Downloads
+## 4. Verifying `v0.2.0-beta.4` Release Downloads
 
 Always verify both file integrity (`SHA256SUMS.txt`) and the APK Signature Scheme v3 certificate before installing.
 
 ### 1) Check SHA-256 Checksums
-Download `SkimLingo-v0.2.0-beta.3-arm64-v8a-release.apk` and `SHA256SUMS.txt` into the same directory and run:
+Download `SkimLingo-v0.2.0-beta.4-arm64-v8a-release.apk` and `SHA256SUMS.txt` into the same directory and run:
 ```bash
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
-Expected `v0.2.0-beta.3` SHA-256 digests:
-- `SkimLingo-v0.2.0-beta.3-arm64-v8a-release.apk`: `1552896c1b1d9a45bf5c754633fb369b37f0400f152e79d1173bc49318087838`
-- `SkimLingo-v0.2.0-beta.3.cdx.json` (CycloneDX SBOM): `c2b74e8040f07fbdaa162228c109bfee963aa4403336d6ca2b3b8bf252e98920`
-- `SkimLingo-v0.2.0-beta.3-symbols.zip` (R8 `mapping.txt`): `3871d6ab2defac400228ca4160b57c5116ca848892beccd59fb418d728484acd`
+Expected `v0.2.0-beta.4` SHA-256 digests:
+- `SkimLingo-v0.2.0-beta.4-arm64-v8a-release.apk`: `98a8fdf6443488619377e3a611e4b6a5b43ac171d445cee10f296eeaf1c58120`
+- `SkimLingo-v0.2.0-beta.4.cdx.json` (CycloneDX SBOM): `0c07253eac96426f6c0cf4d59af37496e0d85c4622ba335f85cef6f1e30e408c`
+- `SkimLingo-v0.2.0-beta.4-symbols.zip` (R8 `mapping.txt`): `0eb1bde9f4104182fca571b5ef1804164d128abb6db8ce3bfffa0e2ed2307d`
 
 ### 2) Verify APK Signing Certificate
 ```bash
-apksigner verify --print-certs --verbose SkimLingo-v0.2.0-beta.3-arm64-v8a-release.apk
+apksigner verify --print-certs --verbose SkimLingo-v0.2.0-beta.4-arm64-v8a-release.apk
 ```
 Confirm `Verified using v3 scheme (APK Signature Scheme v3): true` and signer certificate SHA-256 digest (case-insensitive):
 ```text

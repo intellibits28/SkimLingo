@@ -4,7 +4,7 @@
 
 **SkimLingo** (`ai.skimlingo.app`) သည် Android (`Android 9 / minSdk 28` နှင့်အထက်၊ `arm64-v8a`) စက်များအတွက် စာတိုနှင့် စာအုပ်ဘာသာပြန် အက်ပ်ဖြစ်ပြီး GGUF မော်ဒယ်ဖြင့် **အော့ဖ်လိုင်း Local Mode** အပြင် ရွေးချယ်အသုံးပြုနိုင်သော **ကိုယ်ပိုင် API Key ဖြင့် Cloud Mode (BYOK)** ကိုပါ ပံ့ပိုးပေးထားပါသည်။ စတင်ထည့်သွင်းချိန် မူလဘာသာစကားအတွဲမှာ **English -> Myanmar (`en -> my`)** ဖြစ်ပါသည်။
 
-- လက်ရှိ Prerelease ထုတ်ဝေမှု - [`v0.2.0-beta.3`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.3) (`2026-12-29`)
+- လက်ရှိ Prerelease ထုတ်ဝေမှု - [`v0.2.0-beta.4`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.4) (`2026-12-30`)
 - မြန်မာဘာသာ အသုံးပြုနည်း လမ်းညွှန်အပြည့်အစုံ - [docs/USER_GUIDE.my.md](docs/USER_GUIDE.my.md)
 - နည်းပညာနှင့် အခြေအနေမှတ်တမ်းများ (English) - [docs/STATUS.md](docs/STATUS.md) | [docs/DECISIONS.md](docs/DECISIONS.md) | [docs/DEFERRED.md](docs/DEFERRED.md) | [docs/HANDOFF.md](docs/HANDOFF.md)
 
@@ -41,29 +41,29 @@ APK ဖိုင်အရွယ်အစား သေးငယ်စေရန်
 
 - **စက်လိုအပ်ချက် -** Android 9 (`API 28`) နှင့်အထက်၊ `arm64-v8a` CPU။
 - **Debug APK မှ Signed Release APK သို့ ပြောင်းလဲရာတွင် သတိပြုရန် (`allowBackup="false"`) -**
-  - CI စမ်းသပ် build များ (`skimlingo-m1-debug-apk`) သည် debug signing key ကို အသုံးပြုထားပြီး [`v0.2.0-beta.3`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.3) နှင့် နောက်ထွက် release APK များသည် release Scheme v3 certificate ကို အသုံးပြုထားပါသည်။
+  - CI စမ်းသပ် build များ (`skimlingo-m1-debug-apk`) သည် debug signing key ကို အသုံးပြုထားပြီး [`v0.2.0-beta.4`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.4) နှင့် နောက်ထွက် release APK များသည် release Scheme v3 certificate ကို အသုံးပြုထားပါသည်။
   - လက်မှတ် (signing key) မတူညီပါက Android က တိုက်ရိုက် အပေါ်မှ ထပ်တင် (update) ခွင့် မပြုပါ။ ထို့ကြောင့် debug build မှ signed release build သို့ ပြောင်းတင်လိုပါက **အဟောင်းကို အရင် uninstall လုပ်ရန် လိုအပ်ပါသည်**။
   - `android:allowBackup="false"` သတ်မှတ်ထားသောကြောင့် အက်ပ်ကို uninstall လုပ်ပါက စာအုပ်ဘာသာပြန်လုပ်ငန်းများ၊ translation cache၊ ဝေါဟာရစာရင်း (Glossary)၊ ထည့်သွင်းထားသော GGUF မော်ဒယ်၊ ကိုယ်ပိုင် skill များ၊ Cloud profile များနှင့် API key များ **အားလုံး တစ်ပါတည်း ပျက်သွားပါမည်**။ Uninstall မလုပ်မီ ပြီးစီးနေသော စာအုပ်များနှင့် Glossary JSON ဖိုင်များကို အရင် export ထုတ်ထားပါ။
 
 ---
 
-## ၄။ `v0.2.0-beta.3` ဖိုင်စစ်မှန်ကြောင်း စစ်ဆေးနည်း
+## ၄။ `v0.2.0-beta.4` ဖိုင်စစ်မှန်ကြောင်း စစ်ဆေးနည်း
 
 ဖိုင်ကို ထည့်သွင်းမအသုံးပြုမီ `SHA256SUMS.txt` နှင့် `apksigner` လက်မှတ်ကို စစ်ဆေးနိုင်ပါသည်။
 
 ### ၁) SHA-256 Checksum စစ်ဆေးခြင်း
-`SkimLingo-v0.2.0-beta.3-arm64-v8a-release.apk` နှင့် `SHA256SUMS.txt` ကို ဖိုဒါတစ်ခုတည်းတွင် ထား၍ အောက်ပါအတိုင်း စစ်ဆေးပါ -
+`SkimLingo-v0.2.0-beta.4-arm64-v8a-release.apk` နှင့် `SHA256SUMS.txt` ကို ဖိုဒါတစ်ခုတည်းတွင် ထား၍ အောက်ပါအတိုင်း စစ်ဆေးပါ -
 ```bash
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
-`v0.2.0-beta.3` အတွက် မှန်ကန်သော SHA-256 တန်ဖိုးများ -
-- `SkimLingo-v0.2.0-beta.3-arm64-v8a-release.apk`: `1552896c1b1d9a45bf5c754633fb369b37f0400f152e79d1173bc49318087838`
-- `SkimLingo-v0.2.0-beta.3.cdx.json` (CycloneDX SBOM): `c2b74e8040f07fbdaa162228c109bfee963aa4403336d6ca2b3b8bf252e98920`
-- `SkimLingo-v0.2.0-beta.3-symbols.zip` (R8 `mapping.txt`): `3871d6ab2defac400228ca4160b57c5116ca848892beccd59fb418d728484acd`
+`v0.2.0-beta.4` အတွက် မှန်ကန်သော SHA-256 တန်ဖိုးများ -
+- `SkimLingo-v0.2.0-beta.4-arm64-v8a-release.apk`: `98a8fdf6443488619377e3a611e4b6a5b43ac171d445cee10f296eeaf1c58120`
+- `SkimLingo-v0.2.0-beta.4.cdx.json` (CycloneDX SBOM): `0c07253eac96426f6c0cf4d59af37496e0d85c4622ba335f85cef6f1e30e408c`
+- `SkimLingo-v0.2.0-beta.4-symbols.zip` (R8 `mapping.txt`): `0eb1bde9f4104182fca571b5ef1804164d128abb6db8ce3bfffa0e2ed2307d`
 
 ### ၂) APK Signing Certificate စစ်ဆေးခြင်း
 ```bash
-apksigner verify --print-certs --verbose SkimLingo-v0.2.0-beta.3-arm64-v8a-release.apk
+apksigner verify --print-certs --verbose SkimLingo-v0.2.0-beta.4-arm64-v8a-release.apk
 ```
 `Verified using v3 scheme (APK Signature Scheme v3): true` ဖြစ်ကြောင်းနှင့် signer certificate SHA-256 digest မှာ အောက်ပါအတိုင်း ဖြစ်ကြောင်း အတည်ပြုပါ -
 ```text
