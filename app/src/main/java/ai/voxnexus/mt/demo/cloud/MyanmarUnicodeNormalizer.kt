@@ -56,7 +56,7 @@ object MyanmarUnicodeNormalizer {
                     break
                 }
                 if (next == '\u1039') break
-                if (next == '\u103A' && j + 1 < text.length && text[j + 1] == '\u1039') break
+                if (next == '\u103A' && j + 1 < text.length && isProtectedAsatPairFollower(text[j + 1])) break
                 if (markRank(next) < 0) break
                 marks.add(next)
                 j++
@@ -93,11 +93,18 @@ object MyanmarUnicodeNormalizer {
             if (k in r) return -1
         }
         val candidate = text[k]
-        if (candidate == '\u103A' && k + 1 < text.length && text[k + 1] == '\u1039') {
+        if (candidate == '\u103A' && k + 1 < text.length && isProtectedAsatPairFollower(text[k + 1])) {
             return -1
         }
         return if (markRank(candidate) >= 0) k else -1
     }
+
+    /**
+     * Preserves Kinzi (\u103A\u1039) and Burmese contractions like \u1014\u103A\u102F
+     * (e.g. "kywan-nup") intact without pulling \u103A past \u102F/\u1030/\u1039.
+     */
+    private fun isProtectedAsatPairFollower(nextChar: Char): Boolean =
+        nextChar == '\u1039' || nextChar == '\u102F' || nextChar == '\u1030'
 
     private fun containsMyanmar(text: String): Boolean {
         for (ch in text) {

@@ -53,4 +53,13 @@ class MyanmarUnicodeNormalizerTest {
         val ascii = "Pure ASCII XCODE1X English string."
         assertEquals(ascii, MyanmarUnicodeNormalizer.normalize(ascii))
     }
+
+    @Test
+    fun preservesKywanNupContractionAsatBeforeVowelU() {
+        val kywanNup = "\u1000\u103B\u103D\u1014\u103A\u102F\u1015\u103A"
+        val sentence = "$kywanNup \u101E\u103D\u102C\u1038\u1019\u100A\u103A\u104B \u1021$kywanNup\u1010\u102D\u102F\u1037"
+        assertEquals(kywanNup, MyanmarUnicodeNormalizer.normalize(kywanNup))
+        assertEquals(sentence, MyanmarUnicodeNormalizer.normalize(sentence))
+        assertEquals(sentence, MyanmarUnicodeNormalizer.normalize(MyanmarUnicodeNormalizer.normalize(sentence)))
+    }
 }

@@ -137,6 +137,55 @@ class TranslationQaEvaluatorTest {
     }
 
     @Test
+    fun unexpectedCjkLeakageFlaggedUnlessSourceTargetOrGlossaryAllowsIt() {
+        val leaked = TranslationQaEvaluator.evaluateText(
+            sourceText = "Our situation is particularly difficult right now.",
+            translatedText = "\u1000\u103B\u103D\u1014\u103A\u1010\u1031\u102C\u103A\u1010\u102D\u102F\u1037\u101B\u1032\u1037\u1021\u1014\u1031\u1021\u1011\u7279\u522B\u662F",
+            pair = enToMy,
+        )
+        assertTrue(QaFlagReason.SOURCE_SCRIPT_BLEED in leaked.reasons)
+
+        val chineseSourceAllowed = TranslationQaEvaluator.evaluateText(
+            sourceText = "\u6211\u4EEC\u7684\u60C5\u51B5\u7279\u522B\u662F\u5982\u6B64\u3002",
+            translatedText = "\u1000\u103B\u103D\u1014\u103A\u1010\u1031\u102C\u103A\u1010\u102D\u102F\u1037\u101B\u1032\u1037\u1021\u1014\u1031\u1021\u1011\u7279\u522B\u662F",
+            pair = LanguagePair("zh", "my"),
+        )
+        assertTrue(QaFlagReason.SOURCE_SCRIPT_BLEED !in chineseSourceAllowed.reasons)
+
+        val glossaryProtectedAllowed = TranslationQaEvaluator.evaluateText(
+            sourceText = "Bring \u7279\u522B\u662F home.",
+            translatedText = "\u1021\u102D\u1019\u103A\u101E\u102D\u102F\u1037 \u7279\u522B\u662F \u101A\u1030\u101C\u102C\u1015\u102B\u104B",
+            pair = enToMy,
+            keepTerms = setOf("\u7279\u522B\u662F"),
+        )
+        assertTrue(QaFlagReason.SOURCE_SCRIPT_BLEED !in glossaryProtectedAllowed.reasons)
+    }
+
+    @Test
+    fun orphanDependentMarksAndDottedCircleFlaggedWhileValidKywanNupPasses() {
+        val orphanVowelI = TranslationQaEvaluator.evaluateText(
+            sourceText = "It may have gone away there.",
+            translatedText = "\u101E\u103D\u102C\u1038\u1001\u1032\u1037 \u102D\u101B\u1014\u102D\u102F\u1004\u103A\u101E\u100A\u103A\u104B",
+            pair = enToMy,
+        )
+        assertTrue(QaFlagReason.NON_UNICODE_ZAWGYI in orphanVowelI.reasons)
+
+        val literalDottedCircle = TranslationQaEvaluator.evaluateText(
+            sourceText = "He went away quickly.",
+            translatedText = "\u101E\u103D\u102C\u1038\u1001\u1032\u1037 \u25CC\u102D\u101B\u101E\u100A\u103A\u104B",
+            pair = enToMy,
+        )
+        assertTrue(QaFlagReason.NON_UNICODE_ZAWGYI in literalDottedCircle.reasons)
+
+        val validKywanNup = TranslationQaEvaluator.evaluateText(
+            sourceText = "I will be there with you today.",
+            translatedText = "\u1000\u103B\u103D\u1014\u103A\u102F\u1015\u103A \u1012\u102E\u1014\u1031\u1037 \u1019\u1004\u103A\u1039\u1002\u101C\u102C\u1015\u102B\u104B",
+            pair = enToMy,
+        )
+        assertTrue(validKywanNup.passed)
+    }
+
+    @Test
     fun nonUnicodeZawgyiAndPlaceholderIntegrityAndCodecWorkCorrectly() {
         val zawgyiPua = TranslationQaEvaluator.evaluateText(
             sourceText = "Welcome to the harbor town.",
