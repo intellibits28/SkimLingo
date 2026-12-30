@@ -1411,6 +1411,19 @@ private fun PreExportSummaryDialog(
                     style = VoxType.body,
                     color = c.ink,
                 )
+                if (summary.failedCountsByError.isNotEmpty()) {
+                    Text(
+                        text = stringResource(
+                            R.string.epub_pre_export_failed_by_error,
+                            summary.failedCountsByError.entries.joinToString(", ") { (err, count) ->
+                                "$err: $count"
+                            },
+                        ),
+                        modifier = Modifier.testTag("vnmt.epub.preExportFailedByError"),
+                        style = VoxType.caption,
+                        color = c.error,
+                    )
+                }
                 if (summary.preservedUnsupportedCount > 0) {
                     Text(
                         text = stringResource(

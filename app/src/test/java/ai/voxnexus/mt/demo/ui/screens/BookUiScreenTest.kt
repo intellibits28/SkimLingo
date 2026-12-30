@@ -46,6 +46,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -367,6 +368,10 @@ class BookUiScreenTest {
             preservedUnsupportedCount = 2,
             preservedChaptersCount = 1,
             copyThroughAfterRetryCount = 1,
+            failedCountsByError = linkedMapOf(
+                "cloud-outcome-unknown" to 2,
+                "output-truncated" to 1,
+            ),
             isDraft = true,
             affectedChapters = listOf(
                 AffectedChapterSummary(
@@ -436,6 +441,8 @@ class BookUiScreenTest {
         compose.onNodeWithTag("vnmt.epub.export").performScrollTo().performClick()
         assertTrue("export must wait for pre-export acknowledgement", "export" !in calls)
         compose.onNodeWithTag("vnmt.epub.preExportDialog").assertExists()
+        compose.onNodeWithTag("vnmt.epub.preExportFailedByError")
+            .assertTextContains("cloud-outcome-unknown: 2, output-truncated: 1", substring = true)
         compose.onNodeWithTag("vnmt.epub.preExportFormattingLoss")
             .assertTextContains("Formatting was lost in 1 of 2 sections")
         compose.onNodeWithTag("vnmt.epub.preExportCounts")
@@ -874,5 +881,65 @@ class BookUiScreenTest {
         compose.onNodeWithTag("vnmt.epub.cloudSkillChoose").performClick()
         compose.onNodeWithTag("vnmt.epub.cloudSkillOption.custom-burmese-only").assertDoesNotExist()
         compose.onNodeWithTag("vnmt.epub.cloudSkillCustomEmpty").assertExists()
+    }
+
+    @Test
+    fun reviewScreenShowsGroupedFailedSummaryWhenFailedSegmentsPresent() {
+        val reviewState = EpubUiState(
+            phase = EpubPhase.TRANSLATED,
+            failedBlocks = 3,
+            flaggedBlocks = 1,
+            reviewItems = listOf(
+                EpubReviewItem(
+                    blockId = BlockId("b1"),
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    chapterTitle = "Letter 4",
+                    blockOrder = 0,
+                    sourceText = "First sentence",
+                    translatedText = null,
+                    status = SegmentStatus.FAILED,
+                    failureDetail = "cloud-outcome-unknown",
+                ),
+                EpubReviewItem(
+                    blockId = BlockId("b2"),
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    chapterTitle = "Letter 4",
+                    blockOrder = 1,
+                    sourceText = "Second sentence",
+                    translatedText = null,
+                    status = SegmentStatus.FAILED,
+                    failureDetail = "cloud-outcome-unknown",
+                ),
+                EpubReviewItem(
+                    blockId = BlockId("b3"),
+                    chapterPath = "OEBPS/ch1.xhtml",
+                    chapterTitle = "Letter 4",
+                    blockOrder = 2,
+                    sourceText = "Third sentence",
+                    translatedText = null,
+                    status = SegmentStatus.FAILED,
+                    failureDetail = "   ",
+                ),
+            ),
+        )
+        compose.setContent {
+            VoxTheme(dark = false) {
+                EpubReviewScreen(
+                    epub = reviewState,
+                    model = ModelState.NoModel,
+                    textBusy = false,
+                    onBack = {},
+                    onEditSegment = { _, _ -> },
+                    onAcceptFlagged = {},
+                    onKeepOriginal = {},
+                    onRetranslateSegment = {},
+                    mode = AppMode.CLOUD,
+                )
+            }
+        }
+        compose.onNodeWithTag("vnmt.review.failedSummary").assertExists()
+        compose.onNodeWithText("FAILED SUMMARY").assertExists()
+        compose.onNodeWithText("cloud-outcome-unknown: 2").assertExists()
+        compose.onNodeWithText("unknown: 1").assertExists()
     }
 }
