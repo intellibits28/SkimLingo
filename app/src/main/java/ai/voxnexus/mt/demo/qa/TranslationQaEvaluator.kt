@@ -76,6 +76,7 @@ object TranslationQaEvaluator {
     private val TOKEN_SPLIT_REGEX = Regex("[\\s\\u104A\\u104B,;.!?\"'()\\[\\]{}\\u201C\\u201D\\u2018\\u2019]+")
     private val COMPACT_REPEAT_REGEX = Regex("(.{4,32}?)\\1{3,}")
     private val LATIN_WORD_REGEX = Regex("[A-Za-z]{2,}")
+    private val CJK_IDEOGRAPH_REGEX = Regex("[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF]")
     private val NUMBER_REGEX = Regex("\\d+(?:[.,]\\d+)*")
     private val GROUPING_COMMA_REGEX = Regex("(?<=\\d),(?=\\d{3}(?:\\D|$))")
     private val QUOTED_DIALOGUE_REGEX = Regex("\"[^\"]*\"|\\u201C[^\\u201D]*\\u201D")
@@ -89,10 +90,14 @@ object TranslationQaEvaluator {
     private val ZAWGYI_VISUAL_E_REGEX = Regex("(?<![\\u1000-\\u1021\\u1039\\u103B-\\u103E])\\u1031[\\u1000-\\u1021]")
     private val ZAWGYI_VISUAL_RA_REGEX = Regex("(?<![\\u1000-\\u1021\\u1039])\\u103C[\\u1000-\\u1021]")
     private val ZAWGYI_DOUBLE_MEDIAL_REGEX = Regex("\\u103B\\u103C|\\u103C\\u103B")
+    private val ORPHAN_MYANMAR_MARK_REGEX = Regex(
+        "(?<![\\u1000-\\u102A\\u102B-\\u103E\\u103F\\u104C-\\u105D\\u1060-\\u109F\\uAA60-\\uAA7F\\uA9E0-\\uA9FF])[\\u102B-\\u103E]",
+    )
 
     private val LATIN_SOURCE_LANGUAGES = setOf(
         "en", "fr", "de", "es", "it", "pt", "nl", "sv", "no", "da", "fi", "pl", "cs",
     )
+    private val CJK_LANGUAGES = setOf("zh", "ja", "ko")
 
     fun evaluate(
         block: ContentBlock,
@@ -220,6 +225,7 @@ object TranslationQaEvaluator {
             sourcePlain = sourcePlain,
             translatedPlain = translatedPlain,
             sourceLang = pair.source,
+            targetLang = pair.target,
             sourceIsBurmese = sourceIsBurmese,
             targetIsBurmese = targetIsBurmese,
             keepTerms = keepTerms,
@@ -308,14 +314,11 @@ object TranslationQaEvaluator {
         sourcePlain: String,
         translatedPlain: String,
         sourceLang: String,
+        targetLang: String,
         sourceIsBurmese: Boolean,
         targetIsBurmese: Boolean,
         keepTerms: Set<String>,
     ): String? {
-        if (sourcePlain.length < MIN_BLEED_CHECK_CHARS || translatedPlain.length < MIN_BLEED_CHECK_CHARS) {
-            return null
-        }
-
         var filtered = translatedPlain
         for (term in keepTerms) {
             val clean = term.trim()
@@ -324,10 +327,26 @@ object TranslationQaEvaluator {
             }
         }
 
+        val baseSourceLang = Locale.forLanguageTag(sourceLang.trim()).language.lowercase(Locale.ROOT)
+        val baseTargetLang = Locale.forLanguageTag(targetLang.trim()).language.lowercase(Locale.ROOT)
+
+        if (baseSourceLang !in CJK_LANGUAGES &&
+            baseTargetLang !in CJK_LANGUAGES &&
+            !CJK_IDEOGRAPH_REGEX.containsMatchIn(sourcePlain)
+        ) {
+            val cjkCount = CJK_IDEOGRAPH_REGEX.findAll(filtered).count()
+            if (cjkCount > 0) {
+                return "Unexpected CJK script leakage in output ($cjkCount char(s))"
+            }
+        }
+
+        if (sourcePlain.length < MIN_BLEED_CHECK_CHARS || translatedPlain.length < MIN_BLEED_CHECK_CHARS) {
+            return null
+        }
+
         val latinWords = LATIN_WORD_REGEX.findAll(filtered).map { it.value }.toList()
         val latinChars = latinWords.sumOf { it.length }
         val myanmarChars = filtered.count { isMyanmarChar(it) }
-        val baseSourceLang = Locale.forLanguageTag(sourceLang.trim()).language.lowercase(Locale.ROOT)
 
         if (targetIsBurmese && baseSourceLang in LATIN_SOURCE_LANGUAGES) {
             val totalScript = latinChars + myanmarChars
@@ -405,6 +424,12 @@ object TranslationQaEvaluator {
         }
         if (ZAWGYI_DOUBLE_MEDIAL_REGEX.containsMatchIn(translatedPlain)) {
             return "Contains invalid Zawgyi medial ordering"
+        }
+        if ('\u25CC' in translatedPlain) {
+            return "Contains literal dotted circle (U+25CC) indicating broken syllable"
+        }
+        if (ORPHAN_MYANMAR_MARK_REGEX.containsMatchIn(translatedPlain)) {
+            return "Contains orphan Myanmar dependent mark without a preceding base character"
         }
         return null
     }
