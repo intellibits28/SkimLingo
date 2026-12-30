@@ -1,7 +1,7 @@
 # Developer & Agent Handoff Guide
 
 - **Canonical handoff file.** Root [HANDOFF.md](../HANDOFF.md) points here.
-- **Current baseline:** `main` @ `da57f05d0cb129f05c4be8c168f97092f93a5a14` (PR `#36` merged `2026-12-29`), prerelease `v0.2.0-beta.3` live.
+- **Project status:** **Resting after `v0.2.0-beta.4` release** (`PR #35`-`#40` merged; `main` @ `dddab78742bccf30a87cd8212b8796aa779f332c` + `v0.2.0-beta.4` changelog sync).
 - For current backlog and evidence hashes, read [docs/STATUS.md](STATUS.md), [docs/DEFERRED.md](DEFERRED.md), and [docs/DECISIONS.md](DECISIONS.md).
 
 ---

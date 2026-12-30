@@ -2,12 +2,12 @@
 
 - **Canonical status file.** Root [STATUS.md](../STATUS.md) points here.
 - **Repository:** `intellibits28/SkimLingo` (`ai.skimlingo.app`)
-- **Active `main` HEAD:** `da57f05d0cb129f05c4be8c168f97092f93a5a14` (PR `#36` merged `2026-12-29`)
-- **Latest published prerelease:** [`v0.2.0-beta.3`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.3) (`isPrerelease = true`, tag commit `57ef02890388e20f37f2666977adc20b19a357a1`, published `2026-12-29`)
+- **Project status:** **Resting after `v0.2.0-beta.4` release** (`2026-12-30`; PRs `#35`-`#40` merged on `main` `dddab78742bccf30a87cd8212b8796aa779f332c`)
+- **Latest target release:** `v0.2.0-beta.4` (preceding prerelease: [`v0.2.0-beta.3`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.3), tag commit `57ef02890388e20f37f2666977adc20b19a357a1`, published `2026-12-29`)
 
 ---
 
-## 1. Current Capabilities (Delivered through PR #36)
+## 1. Current Capabilities (Delivered through PR #40 / `v0.2.0-beta.4`)
 
 1. **Offline Local Mode (Default privacy model):**
    - Runs `VoxNexus-MT-0.6B` Q4_0 GGUF locally via `voxnexus-mt.cpp` with zero network traffic.
@@ -18,16 +18,16 @@
    - Supports `GEMINI`, `OPENAI`, `OPENROUTER`, and `CUSTOM` (`https`) providers via `HttpURLConnection` (`CloudTransport.kt`).
    - Hardware-backed `SecretKeyStore` (`EncryptedSharedPreferences` + Android Keystore, `android:allowBackup="false"`), masked UI key cards (`\\u2022\\u2022\\u2022\\u2022` + last 4 chars only when length >= 12), blank-on-edit dialog, non-destructive off-main-thread legacy migration, and BYOK key onboarding wizard (`"Don't have an API key? Get one."`, clipboard clear CTA, PR `#16` and PR `#36`).
    - Explicit per-target `Cloud consent` bound to `(providerId, modelId, endpointHash, credentialMarker)`, `Test connection` with persisted `Last ping` latency card (PR `#22`), provider-reported token usage counters, strict target pinning (`FallbackGuard`, no silent fallback), capacity backoff (`429`/`503`), and explicit `OUTCOME_UNKNOWN` manual recovery.
-   - Output sanitization strips leaked `<thought>...</thought>` / `</thought>` reasoning prefixes without mutating protected tokens (PR `#20`).
+   - Output sanitization strips leaked `<thought>...</thought>` / `</thought>` reasoning prefixes and canonicalizes Myanmar combining marks via UTN #11 `MyanmarUnicodeNormalizer` (preserving `U+103A U+102F` contractions such as `kywan-nup`, Kinzi, stacked consonants, and `X<TYPE><N>X` placeholders, PR `#20`, PR `#38`, PR `#40`).
 
 3. **Book & Document Pipeline (`.epub`, `.md`, `.txt`):**
    - DRM-free reflowable `.epub` intake/export (archive/XML safety caps, bilingual or translation-only, conditional SIL OFL `Noto Sans Myanmar` font embedding for `my`), Markdown front-matter & paired delimiter protection, and TXT encoding detection + webpage unwrap.
-   - Script-aware chunking (`CHUNKING_VERSION = 3`, `180` est. tokens), depth-3 halving retry, emphasis-placeholder fallback retry + marker repair (`PROCESSING_VERSION = 2`), per-chapter Import Notes for preserved-by-design blocks, unified Pre-export Summary, and validated temp-file atomic export replacement.
-   - Room persistence (`book_jobs`, `segment_states`, `translation_cache`, `glossary_entries`), foreground notification controls (`Pause` / `Resume` / `Stop`), thermal auto-pause, per-pair glossary + JSON import/export, 11 deterministic QA checks, `Review segments` with display-only sentinel badges (PR `#25`), and Local + Cloud single-segment `Re-translate` (PR `#23`).
+   - Script-aware chunking (`CHUNKING_VERSION = 3`, `180` est. tokens), depth-3 halving retry, emphasis-placeholder fallback retry + marker repair (`PROCESSING_VERSION = 2`), per-chapter Import Notes for preserved-by-design blocks, unified Pre-export Summary with read-only `failedCountsByError` grouping (PR `#39`), and validated temp-file atomic export replacement.
+   - Room persistence (`book_jobs`, `segment_states`, `translation_cache`, `glossary_entries`), foreground notification controls (`Pause` / `Resume` / `Stop`), thermal auto-pause, per-pair glossary + JSON import/export, 11 deterministic QA checks (sentence-final Burmese register mix, CJK leakage flag, literal `U+25CC` & orphan mark flags, PR `#38` and PR `#40`), `Review segments` with display-only sentinel badges (PR `#25`), and Local + Cloud single-segment `Re-translate` with full chunk drain & stale `RESPONSE_RECEIVED` cleanup (PR `#23` and PR `#38`).
 
-4. **Cloud Book Skills (`P-05a`) & Localization:**
+4. **Cloud Book Skills (`P-05a`), Localization & Release Status:**
    - Guarded bundled Sagar skills (`cnovel-common-v1.txt` tail + explicit 4-layer gate on `sagar-style-mya-than-tint`, PR `#18`) plus validated user-imported `.md`/`.txt` custom skills (`custom-<slug>`, max `32 KB`, max `20` stored skills, per-selection opt-in confirmation, PR `#28` and PR `#29`).
-   - Complete `values-my` Burmese UI localization (`313` strings + `2` plurals + `<locale android:name="my" />`, PR `#27`) and accurate About -> Privacy BYOK disclosure (`PR #35`, verified again for Task 1: zero `"no network access"` matches remaining in `app/`).
+   - Complete `values-my` Burmese UI localization (`PR #27`), accurate About -> Privacy BYOK disclosure (`PR #35`), bilingual `README.md` / `README.my.md`, Myanmar User Guide `docs/USER_GUIDE.my.md` with Cloud quota/rate-limit guidance (`PR #37`, `PR #39`), and deferred batch retry / reader-TTS (`docs/DEFERRED.md`).
 
 ---
 
@@ -71,11 +71,16 @@
 | `#34` | `release-v0.2.0-beta.3-changelog` (`b8912e7`) | `57ef028` | `CHANGELOG.md` `0.2.0-beta.3` release entry | CI `52488911309`, CodeQL `52488907954` |
 | `#35` | `docs-about-privacy-byok` (`7f397d2`) | `394e686` | `privacy_summary` + `PRIVACY.md` BYOK accuracy | CI `52497671625`, CodeQL `52497667092` |
 | `#36` | `feat-byok-onboarding-ux` (`aab8c03`) | `da57f05` | BYOK key guide sheet + clipboard clear CTA | CI `52504813559`, CodeQL `52504807295` |
+| `#37` | `docs-realignment-bilingual-readme` (`42bdaa1`) | `ceb1ddc` | Docs realignment, EN/MY README, MY User Guide, `.my.md` CI exemption | CI `52533115157`, CodeQL `52533111303` |
+| `#38` | `fix-burmese-retranslate-and-shaping` (`5968962`) | `48d71f1` | Chunk confirmation drain, stale `Re-translate` cleanup, UTN #11 normalizer, register-mix fix | CI `52561578083`, CodeQL `52561573479` |
+| `#39` | `feat-cloud-quota-ux-diagnostics` (`468852d`) | merged (`dddab78`) | Quota UX docs + read-only `failedCountsByError` grouping | CI `52694470570`, CodeQL `52694462118` |
+| `#40` | `fix-myanmar-qa-and-contraction-normalizer` (`d059b0f`) | `dddab78` | `kywan-nup` (`U+103A U+102F`) guard + CJK & orphan-mark QA flags | CI `52696406436`, CodeQL `52696402587` |
 
-- **Post-merge `main` (`da57f05d0cb129f05c4be8c168f97092f93a5a14`) runs:**
-  - `CodeQL`: `52507133132` (`completed` / `success`)
-  - `CI`: `52507133602` (`completed` / `success`)
-  - `SkimLingo M1 debug APK`: `52507133647` (`completed` / `success`)
+- **Post-merge `main` (`dddab78742bccf30a87cd8212b8796aa779f332c`) runs:**
+  - `CI`: `52699229660` (`completed` / `success`)
+  - `SkimLingo M1 debug APK`: `52699229572` (`completed` / `success`)
+  - `CodeQL` (`Push on main` / `Scheduled`): `52699229853` / `52699514319` (`completed` / `success`)
+  - Preceding `da57f05` runs: `CodeQL` `52507133132`, `CI` `52507133602`, `SkimLingo M1 debug APK` `52507133647` (`completed` / `success`)
 
 ---
 
