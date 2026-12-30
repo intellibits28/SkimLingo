@@ -223,6 +223,7 @@
     <string name="epub_pre_export_counts">ဘာသာပြန်ပြီး - %1$d | စစ်ဆေးရန် - %2$d | မအောင်မြင် - %3$d | မူရင်းထား - %4$d | မပြောင်းထား - %5$d</string>
     <string name="epub_pre_export_preserved">ဒီဇိုင်းအရ မပြောင်းလဲဘဲ ထားရှိထားသည် - အပိုင်း %2$d ခုတစ်လျှောက် ပံ့ပိုးမှုမရှိသော block %1$d ခု။</string>
     <string name="epub_pre_export_copy_through">ထပ်မံကြိုးစားပြီးနောက်လည်း ဘာသာမပြန်ရသေး - အပိုင်း %1$d ခုတွင် မူရင်းစာသားကို ထားရှိထားသည် (စစ်ဆေးမှုတွင် မှတ်သားထားသည်)။</string>
+    <string name="epub_pre_export_failed_by_error">အမှားအမျိုးအစားအလိုက် မအောင်မြင်မှု - %1$s</string>
     <string name="epub_pre_export_formatting_lost">အပိုင်း %2$d ခုအနက် %1$d ခုတွင် formatting ဆုံးရှုံးခဲ့သည်</string>
     <string name="epub_pre_export_formatting_lost_with_untracked">အပိုင်း %2$d ခုအနက် %1$d ခုတွင် formatting ဆုံးရှုံးခဲ့သည် (အပိုင်း %3$d ခုကို ခြေရာခံမထားပါ)</string>
     <string name="epub_pre_export_formatting_untracked">အပိုင်း %3$d ခုအနက် %2$d ခုရှိ အပိုင်းငယ် %1$d ခုအတွက် formatting အခြေအနေကို ခြေရာခံမထားပါ</string>
@@ -236,6 +237,7 @@
     <string name="epub_pre_export_review">အပိုင်းများ စစ်ဆေးရန်</string>
     <string name="epub_export_success_breakdown">%1$s ကို ထုတ်ယူပြီးပါပြီ (ဘာသာပြန်ပြီး %2$d ခု၊ စစ်ဆေးရန်ပါဝင် %3$d ခု၊ မူရင်းသို့ ပြန်ထား %4$d ခု)။</string>
     <string name="epub_review_flag_summary_title">အမှတ်အသား အကျဉ်းချုပ်</string>
+    <string name="epub_review_failed_summary_title">မအောင်မြင်မှု အကျဉ်းချုပ်</string>
     <string name="epub_review_accept_all_flag">အားလုံးလက်ခံရန် (%1$d)</string>
     <string name="qa_flag_glossary_dropped">ဝေါဟာရစာရင်း စကားလုံး ပျောက်ဆုံးနေသည်</string>
     <string name="epub_glossary_bar">ဝေါဟာရစာရင်း (%1$d)</string>

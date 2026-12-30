@@ -73,6 +73,7 @@ data class PreExportSummary(
     val isDraft: Boolean,
     val affectedChapters: List<AffectedChapterSummary>,
     val segmentReports: List<SegmentFormattingReport>,
+    val failedCountsByError: Map<String, Int> = emptyMap(),
 )
 
 /**
@@ -85,6 +86,19 @@ data class PreExportSummary(
 object FormattingTracker {
     private const val PREVIEW_CHARS = 72
     private val WHITESPACE_RUN = Regex("\\s+")
+
+    fun summarizeFailedErrors(details: Iterable<String?>): Map<String, Int> {
+        val raw = LinkedHashMap<String, Int>()
+        for (detail in details) {
+            val key = detail?.trim()?.takeIf { it.isNotEmpty() } ?: "unknown"
+            raw[key] = (raw[key] ?: 0) + 1
+        }
+        val ordered = LinkedHashMap<String, Int>()
+        raw.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .forEach { (key, count) -> ordered[key] = count }
+        return ordered
+    }
 
     fun markerKindsOf(expectedPlaceholders: List<String>): Set<ProtectedMarkerKind> {
         if (expectedPlaceholders.isEmpty()) return emptySet()
@@ -309,6 +323,10 @@ object FormattingTracker {
             )
         }
 
+        val failedCountByError = summarizeFailedErrors(
+            segmentReports.filter { it.status == FormattingStatus.FAILED }.map { it.detail },
+        )
+
         val normalizedSections = totalSections.coerceAtLeast(1)
         val isDraft = keptOriginalCount > 0 || failedCount > 0 || flaggedCount > 0
         return PreExportSummary(
@@ -331,6 +349,7 @@ object FormattingTracker {
             isDraft = isDraft,
             affectedChapters = affectedChapters,
             segmentReports = segmentReports,
+            failedCountsByError = failedCountByError,
         )
     }
 }

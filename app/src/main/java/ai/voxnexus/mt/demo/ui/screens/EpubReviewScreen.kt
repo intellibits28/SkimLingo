@@ -5,6 +5,7 @@ import ai.voxnexus.mt.demo.cloud.AppMode
 import ai.voxnexus.mt.demo.document.BlockId
 import ai.voxnexus.mt.demo.engine.ModelState
 import ai.voxnexus.mt.demo.persistence.SegmentStatus
+import ai.voxnexus.mt.demo.qa.FormattingTracker
 import ai.voxnexus.mt.demo.qa.QaFlagReason
 import ai.voxnexus.mt.demo.ui.EpubReviewFilter
 import ai.voxnexus.mt.demo.ui.EpubReviewItem
@@ -84,6 +85,13 @@ fun EpubReviewScreen(
 
     val modelReady = model is ModelState.Ready
     val actionsEnabled = !epub.busy && !textBusy
+    val failedCountsByError = remember(epub.reviewItems) {
+        FormattingTracker.summarizeFailedErrors(
+            epub.reviewItems
+                .filter { it.status == SegmentStatus.FAILED }
+                .map { it.failureDetail },
+        )
+    }
     val filteredItems = remember(epub.reviewItems, filter) {
         when (filter) {
             EpubReviewFilter.NEEDS_REVIEW -> epub.reviewItems.filter {
@@ -211,6 +219,12 @@ fun EpubReviewScreen(
                     enabled = actionsEnabled,
                     onAcceptAllByFlag = onAcceptAllByFlag,
                 )
+            }
+        }
+
+        if (failedCountsByError.isNotEmpty()) {
+            item(key = "failedSummary") {
+                FailedSummaryCard(countsByError = failedCountsByError)
             }
         }
 
@@ -492,6 +506,36 @@ private fun FlagSummaryCard(
                     tag = "vnmt.review.acceptAll.${reason.name}",
                     enabled = enabled,
                     onClick = { onAcceptAllByFlag(reason) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FailedSummaryCard(
+    countsByError: Map<String, Int>,
+) {
+    val c = LocalVox.current
+    VoxCard(
+        Modifier
+            .fillMaxWidth()
+            .testTag("vnmt.review.failedSummary"),
+    ) {
+        VoxLabel(stringResource(R.string.epub_review_failed_summary_title))
+        Spacer(Modifier.height(6.dp))
+        countsByError.entries.forEachIndexed { idx, (errorType, count) ->
+            if (idx > 0) VoxDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "$errorType: $count",
+                    style = VoxType.body,
+                    color = c.error,
                 )
             }
         }

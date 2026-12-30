@@ -232,6 +232,7 @@
     <string name="epub_pre_export_counts" tools:ignore="MissingTranslation">Translated: %1$d | Flagged: %2$d | Failed: %3$d | Kept original: %4$d | Preserved: %5$d</string>
     <string name="epub_pre_export_preserved" tools:ignore="MissingTranslation">Preserved unchanged by design: %1$d unsupported block(s) across %2$d section(s).</string>
     <string name="epub_pre_export_copy_through" tools:ignore="MissingTranslation">Untranslated after retry: %1$d segment(s) kept source text (flagged in review).</string>
+    <string name="epub_pre_export_failed_by_error" tools:ignore="MissingTranslation">Failed by error: %1$s</string>
     <string name="epub_pre_export_formatting_lost" tools:ignore="MissingTranslation">Formatting was lost in %1$d of %2$d sections</string>
     <string name="epub_pre_export_formatting_lost_with_untracked" tools:ignore="MissingTranslation">Formatting was lost in %1$d of %2$d sections (%3$d segment(s) not tracked)</string>
     <string name="epub_pre_export_formatting_untracked" tools:ignore="MissingTranslation">Formatting status not tracked for %1$d segment(s) in %2$d of %3$d sections</string>
@@ -245,6 +246,7 @@
     <string name="epub_pre_export_review" tools:ignore="MissingTranslation">Review segments</string>
     <string name="epub_export_success_breakdown" tools:ignore="MissingTranslation">Exported %1$s (%2$d translated, %3$d flagged included, %4$d fallback to original).</string>
     <string name="epub_review_flag_summary_title" tools:ignore="MissingTranslation">Flag summary</string>
+    <string name="epub_review_failed_summary_title" tools:ignore="MissingTranslation">Failed summary</string>
     <string name="epub_review_accept_all_flag" tools:ignore="MissingTranslation">Accept all (%1$d)</string>
     <string name="qa_flag_glossary_dropped" tools:ignore="MissingTranslation">Glossary term dropped</string>
     <string name="epub_glossary_bar" tools:ignore="MissingTranslation">Glossary (%1$d)</string>

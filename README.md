@@ -21,6 +21,8 @@
 | **Books & Files (`.epub`, `.md`, `.txt`)** | Script-aware chunking, thermal auto-pause, Room resume, glossary, QA & validated atomic export | All Local book features plus optional bundled & user-imported custom skills (`P-05a`) and per-segment Cloud `Re-translate` |
 | **Fallback Behavior** | On-device only | Strict target pinning (`FallbackGuard`): never silently falls back to another provider or Local Mode |
 
+> **Cloud Quota Tip:** Free-tier provider API keys can hit rate or quota limits during large or overnight whole-book runs, surfacing as intermittent `HTTP 429` (`RESPONSE_LOST`) or `OUTCOME_UNKNOWN` pauses (`cloud-outcome-unknown`). Translating chapter-by-chapter is recommended; see [docs/USER_GUIDE.my.md](docs/USER_GUIDE.my.md) for `Retry` vs `Discard` guidance.
+
 ---
 
 ## 2. Model Download & Import (Local Mode)

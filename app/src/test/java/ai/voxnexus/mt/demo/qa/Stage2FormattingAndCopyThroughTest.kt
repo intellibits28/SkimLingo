@@ -478,9 +478,36 @@ class Stage2FormattingAndCopyThroughTest {
             assertTrue(summary.formattingLostSectionsCount >= 1)
             assertTrue(summary.isDraft)
             assertTrue(summary.affectedChapters.any { it.chapterTitle == "Chapter One" })
+            assertTrue(summary.failedCountsByError.isNotEmpty())
         } finally {
             Dispatchers.resetMain()
         }
+    }
+
+    @Test
+    fun summarizeFailedErrorsGroupsOrdersAndNormalizesBlankDetails() {
+        val grouped = FormattingTracker.summarizeFailedErrors(
+            listOf(
+                "cloud-outcome-unknown",
+                "output-truncated",
+                "cloud-outcome-unknown",
+                "   ",
+                null,
+                "cloud-outcome-unknown",
+                "alpha-err",
+            ),
+        )
+        assertEquals(
+            linkedMapOf(
+                "cloud-outcome-unknown" to 3,
+                "unknown" to 2,
+                "alpha-err" to 1,
+                "output-truncated" to 1,
+            ),
+            grouped,
+        )
+        assertEquals(listOf("cloud-outcome-unknown", "unknown", "alpha-err", "output-truncated"), grouped.keys.toList())
+        assertTrue(FormattingTracker.summarizeFailedErrors(emptyList()).isEmpty())
     }
 
     private fun buildMinimalEpub(ch1Body: String): ByteArray {
