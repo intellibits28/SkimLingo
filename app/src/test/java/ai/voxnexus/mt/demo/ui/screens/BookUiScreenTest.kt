@@ -46,6 +46,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -936,10 +937,9 @@ class BookUiScreenTest {
                 )
             }
         }
-        compose.onNodeWithTag("vnmt.review.failedSummary")
-            .assertExists()
-            .assertTextContains("Failed summary", substring = true)
-            .assertTextContains("cloud-outcome-unknown: 2", substring = true)
-            .assertTextContains("unknown: 1", substring = true)
+        compose.onNodeWithTag("vnmt.review.failedSummary").assertExists()
+        compose.onNodeWithText("FAILED SUMMARY").assertExists()
+        compose.onNodeWithText("cloud-outcome-unknown: 2").assertExists()
+        compose.onNodeWithText("unknown: 1").assertExists()
     }
 }
