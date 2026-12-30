@@ -4,6 +4,16 @@
 
 - No unreleased changes yet.
 
+## 0.2.0-beta.4 - 2026-12-30
+
+Fourth public SkimLingo beta prerelease (`ai.skimlingo.app`, signed `arm64-v8a` R8 release build; project resting after release).
+
+- **Privacy, Onboarding & Docs Realignment (PR `#35`-`#37`):** Updated `About -> Privacy` (`PRIVACY.md` and `values-my`) to reflect Local offline + optional Cloud BYOK accurately; added BYOK API-key onboarding guide and `Clear clipboard` CTA; realigned canonical `docs/STATUS.md`, `docs/DEFERRED.md`, `docs/DECISIONS.md`, `docs/HANDOFF.md`, bilingual `README.md` / `README.my.md`, and Myanmar User Guide `docs/USER_GUIDE.my.md`.
+- **Re-translate Loop, Combining-Mark Normalizer & Register-Mix Fixes (PR `#38`):** Drained all chunk request IDs in `BookCloudTranslationProvider.confirmPersisted()` and cleared stale `RESPONSE_RECEIVED` records for the job before explicit Cloud `retranslateSegment`; added UTN #11 `MyanmarUnicodeNormalizer` in `CloudOutputSanitizer`; tightened `TranslationQaEvaluator.detectBurmeseRegisterMix` to sentence-final endings (excluding the noun `U+1021 U+1019 U+100A U+103A`).
+- **Cloud Quota UX & Read-Only Error Grouping (PR `#39`):** Documented likely free-tier quota/rate-limit throttling (`HTTP 429`, `OUTCOME_UNKNOWN` `Retry` vs `Discard`, chapter-by-chapter translation) in `docs/USER_GUIDE.my.md` and `README`; exposed read-only `failedCountsByError` grouping in `PreExportSummary`, `FailedSummaryCard`, and `PreExportSummaryDialog`.
+- **Myanmar Contraction Guard & CJK / Orphan-Mark QA Flags (PR `#40`):** Guarded `U+103A U+102F` / `U+1030` contractions (`kywan-nup`) in `MyanmarUnicodeNormalizer`; flagged unexpected CJK ideograph leakage under `SOURCE_SCRIPT_BLEED` and literal `U+25CC` / orphan Myanmar dependent marks (`U+102B..U+103E`) under `NON_UNICODE_ZAWGYI` in `TranslationQaEvaluator`.
+- **Deferred After `0.2.0-beta.4`:** Batch retry of failed segments with explicit `"may charge again"` consent (Part A Task 3 design-only) and in-app reader/TTS (SM Myanmar TTS evaluated as word-by-word and not adopted).
+
 ## 0.2.0-beta.3 - 2026-12-29
 
 Third public SkimLingo beta prerelease (`ai.skimlingo.app`, first signed `arm64-v8a` R8 release build).
