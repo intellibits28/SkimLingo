@@ -2,12 +2,12 @@
 
 - **Canonical status file.** Root [STATUS.md](../STATUS.md) points here.
 - **Repository:** `intellibits28/SkimLingo` (`ai.skimlingo.app`)
-- **Project status:** **Resting after `v0.2.0-beta.4` release** (`2026-12-30`; PRs `#35`-`#40` merged on `main` `dddab78742bccf30a87cd8212b8796aa779f332c`)
-- **Latest target release:** `v0.2.0-beta.4` (preceding prerelease: [`v0.2.0-beta.3`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.3), tag commit `57ef02890388e20f37f2666977adc20b19a357a1`, published `2026-12-29`)
+- **Project status:** **Active post-`v0.2.0-beta.4` maintenance** (`2027-01-02`; PRs `#41`-`#43` merged on `main` `c83b9ff2c29000b7255fa1754001d7cac95d82ed`)
+- **Latest published prerelease:** [`v0.2.0-beta.4`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.4) (tag commit `85bde6b62c29056c9cc6a8983539fd550fcfee57`, published `2026-12-30`; preceding prerelease: [`v0.2.0-beta.3`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.3), `57ef028`, published `2026-12-29`)
 
 ---
 
-## 1. Current Capabilities (Delivered through PR #40 / `v0.2.0-beta.4`)
+## 1. Current Capabilities (Delivered through PR #43 / `main` `c83b9ff`)
 
 1. **Offline Local Mode (Default privacy model):**
    - Runs `VoxNexus-MT-0.6B` Q4_0 GGUF locally via `voxnexus-mt.cpp` with zero network traffic.
@@ -19,6 +19,7 @@
    - Hardware-backed `SecretKeyStore` (`EncryptedSharedPreferences` + Android Keystore, `android:allowBackup="false"`), masked UI key cards (`\\u2022\\u2022\\u2022\\u2022` + last 4 chars only when length >= 12), blank-on-edit dialog, non-destructive off-main-thread legacy migration, and BYOK key onboarding wizard (`"Don't have an API key? Get one."`, clipboard clear CTA, PR `#16` and PR `#36`).
    - Explicit per-target `Cloud consent` bound to `(providerId, modelId, endpointHash, credentialMarker)`, `Test connection` with persisted `Last ping` latency card (PR `#22`), provider-reported token usage counters, strict target pinning (`FallbackGuard`, no silent fallback), capacity backoff (`429`/`503`), and explicit `OUTCOME_UNKNOWN` manual recovery.
    - Output sanitization strips leaked `<thought>...</thought>` / `</thought>` reasoning prefixes and canonicalizes Myanmar combining marks via UTN #11 `MyanmarUnicodeNormalizer` (preserving `U+103A U+102F` contractions such as `kywan-nup`, Kinzi, stacked consonants, and `X<TYPE><N>X` placeholders, PR `#20`, PR `#38`, PR `#40`).
+   - Home Single-Text Cloud (`composeSingleText` v2, PR `#43`) uses deterministic `<source_text>` delimitation (`selectSingleTextTag`), an explicit data-only translation contract, conditional boundary-aware placeholder guidance without unmatched `XEM1X` priming, Option 2A narrow outer-wrapper unwrap, and exact multiset validation (`SingleTextOutputValidator` + fail-closed localized `cloud_error_placeholder_mismatch`), while keeping Book `compose()` byte-identical.
 
 3. **Book & Document Pipeline (`.epub`, `.md`, `.txt`):**
    - DRM-free reflowable `.epub` intake/export (archive/XML safety caps, bilingual or translation-only, conditional SIL OFL `Noto Sans Myanmar` font embedding for `my`), Markdown front-matter & paired delimiter protection, and TXT encoding detection + webpage unwrap.
@@ -31,22 +32,24 @@
 
 ---
 
-## 2. Signed Prerelease `v0.2.0-beta.3` (Verified Facts)
+## 2. Signed Prerelease `v0.2.0-beta.4` (Verified Facts)
 
-- **Workflow run:** `.github/workflows/release.yml` run `52491510444`, artifact `skimlingo-signed-release` (ID `18132727199`), tag commit `57ef02890388e20f37f2666977adc20b19a357a1`
-- **APK metadata:** `ai.skimlingo.app`, `versionCode 200004`, `versionName 0.2.0-beta.3`, `minSdk 28`, `targetSdk 36`, `arm64-v8a` only (R8 minified)
+- **Workflow run:** `.github/workflows/release.yml` run `52705051676`, artifact `skimlingo-signed-release` (ID `18220544666`), tag commit `85bde6b62c29056c9cc6a8983539fd550fcfee57`
+- **APK metadata:** `ai.skimlingo.app`, `versionCode 200007`, `versionName 0.2.0-beta.4`, `minSdk 28`, `targetSdk 36`, `arm64-v8a` only (R8 minified)
 - **APK Signature Scheme v3 certificate SHA-256:** `4D:53:7F:5E:8B:F0:4F:7C:11:09:5A:1A:CA:67:29:65:43:8F:5C:68:65:D5:52:A3:7E:0A:E8:0F:77:68:9B:D7`
 
 | Asset | Size (bytes) | SHA-256 |
 | --- | ---: | --- |
-| `SkimLingo-v0.2.0-beta.3-arm64-v8a-release.apk` | 9,120,774 | `1552896c1b1d9a45bf5c754633fb369b37f0400f152e79d1173bc49318087838` |
-| `SkimLingo-v0.2.0-beta.3.cdx.json` | 46,139 | `c2b74e8040f07fbdaa162228c109bfee963aa4403336d6ca2b3b8bf252e98920` |
-| `SkimLingo-v0.2.0-beta.3-symbols.zip` | 14,450,990 | `3871d6ab2defac400228ca4160b57c5116ca848892beccd59fb418d728484acd` |
-| `SHA256SUMS.txt` | 313 | `dba1b88beee298ae8a2aef8179d8bcdab4a681fd7ce0588c94622d83d2c4d455` |
+| `SkimLingo-v0.2.0-beta.4-arm64-v8a-release.apk` | 9,147,982 | `98a8fdf6443488619377e3a611e4b6a5b43ac171d445cee10f296eeaf1c58120` |
+| `SkimLingo-v0.2.0-beta.4.cdx.json` | 46,139 | `0c07253eac96426f6c0cf4d59af37496e0d85c4622ba335f85cef6f1e30e408c` |
+| `SkimLingo-v0.2.0-beta.4-symbols.zip` | 14,471,378 | `0eb1bde9f4104182fca571b5ef1804164d128abb6db8ce3bfffa0e2ed2307d` |
+| `SHA256SUMS.txt` | 313 | `888c8f46cea040c961a19f3715365b23aacce3dc3c64f990a7958e4cd6b6f6f2` |
+
+- **Preceding prerelease (`v0.2.0-beta.3`, `2026-12-29`):** `.github/workflows/release.yml` run `52491510444`, artifact `18132727199`, tag commit `57ef02890388e20f37f2666977adc20b19a357a1`, APK `1552896c1b1d9a45bf5c754633fb369b37f0400f152e79d1173bc49318087838`.
 
 ---
 
-## 3. Closed PR Ledger (`#16` - `#36` & Post-Merge `main` Runs)
+## 3. Closed PR Ledger (`#16` - `#43` & Post-Merge `main` Runs)
 
 | PR | Branch | Merged To (`main`) | Scope | Pre-Merge Checks |
 | --- | --- | --- | --- | --- |
@@ -74,13 +77,16 @@
 | `#37` | `docs-realignment-bilingual-readme` (`42bdaa1`) | `ceb1ddc` | Docs realignment, EN/MY README, MY User Guide, `.my.md` CI exemption | CI `52533115157`, CodeQL `52533111303` |
 | `#38` | `fix-burmese-retranslate-and-shaping` (`5968962`) | `48d71f1` | Chunk confirmation drain, stale `Re-translate` cleanup, UTN #11 normalizer, register-mix fix | CI `52561578083`, CodeQL `52561573479` |
 | `#39` | `feat-cloud-quota-ux-diagnostics` (`468852d`) | merged (`dddab78`) | Quota UX docs + read-only `failedCountsByError` grouping | CI `52694470570`, CodeQL `52694462118` |
-| `#40` | `fix-myanmar-qa-and-contraction-normalizer` (`d059b0f`) | `dddab78` | `kywan-nup` (`U+103A U+102F`) guard + CJK & orphan-mark QA flags | CI `52696406436`, CodeQL `52696402587` |
+| `#40` | `fix-myanmar-qa-and-contraction-normalizer` (`d059b0f`) | `dddab78` | `kywan-nup` (`U+103A U+102F`) guard + CJK & orphan-mark QA flags | CI `52696406436`, CodeQL `52694402587` |
+| `#41` | `release-v0.2.0-beta.4-docs` (`8284ac8`) | `85bde6b` | `v0.2.0-beta.4` changelog + status docs sync | CI + CodeQL green |
+| `#42` | `docs-readme-beta4` (`4f18901`) | `34534f4` | Update `README.md` / `README.my.md` to `v0.2.0-beta.4` | CI `52715904265`, CodeQL `52715899415` |
+| `#43` | `fix-single-text-cloud-task-adherence` (`02ae0ff`) | `c83b9ff` | Single-Text Cloud v2 data framing + multiset validation | CI `53250360913`, CodeQL `53250358111` |
 
-- **Post-merge `main` (`dddab78742bccf30a87cd8212b8796aa779f332c`) runs:**
-  - `CI`: `52699229660` (`completed` / `success`)
-  - `SkimLingo M1 debug APK`: `52699229572` (`completed` / `success`)
-  - `CodeQL` (`Push on main` / `Scheduled`): `52699229853` / `52699514319` (`completed` / `success`)
-  - Preceding `da57f05` runs: `CodeQL` `52507133132`, `CI` `52507133602`, `SkimLingo M1 debug APK` `52507133647` (`completed` / `success`)
+- **Post-merge `main` (`c83b9ff2c29000b7255fa1754001d7cac95d82ed`) runs:**
+  - `CI`: `53252751025` (`completed` / `success`)
+  - `SkimLingo M1 debug APK`: `53252750984` (`completed` / `success`, artifact ID `18447416888`)
+  - `CodeQL`: `53252748122` (`completed` / `success`)
+- **Preceding `main` runs (`dddab78` / `34534f4`):** `CI` `52699229660` / `52717456636`, `SkimLingo M1 debug APK` `52699229572` / `52717456317`, `CodeQL` `52699229853` / `52717455446` (`completed` / `success`)
 
 ---
 
@@ -101,3 +107,6 @@ Full hardware gate and verification reports live under `~/storage/downloads/Skim
 | `skimlingo-p05a-a-merged-2026-12-28.md` | `77891ac7f0f7ec024c55bcdb69dc892123dfaaac86b0ef9adccb9e2a4150f4f7` |
 | `skimlingo-p05a-b-merged-2026-12-28.md` | `87a1bb12b15638b2f7f455c5bafa2577c63e3562cfd044ddc6a8f9476f7187b` |
 | `skimlingo-signed-release-merged-2026-12-29.md` | `db34e1e1d285a8d92a7e07bc3cc35e749f1f0aa9124163aa2230b22f8752a0fb` |
+| `skimlingo-beta4-prerelease-publish-report-2026-12-30.md` | `f80d3638a37a2303e0ca022ac254a6d358d257a2b854d8b3a68787e671e85ed8` |
+| `SINGLE_TEXT_CLOUD_REMEDIATION_DESIGN_REV3.md` | `8360b32ff50d45f32931de66f27d0080f2e4d62c3643eb45674ead23c627f2d5` |
+| `skimlingo-single-text-remediation-pr43-merged-2027-01-02.md` | `c38d5475b74fc6ac345f5da6db3d9b7c6e301475bb25fc2315b729e95f5dc131` |
