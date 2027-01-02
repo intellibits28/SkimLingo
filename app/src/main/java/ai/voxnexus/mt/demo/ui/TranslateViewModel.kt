@@ -335,7 +335,16 @@ class TranslateViewModel(app: Application, private val saved: SavedStateHandle) 
                     it.copy(output = result.text, running = false,
                         cloudPause = null) }
                 is ProviderResult.Failed -> _ui.update {
-                    it.copy(running = false) }
+                    val errorText = if (
+                        result.failure.detail ==
+                        SingleTextCloudProvider.DETAIL_PLACEHOLDER_MISMATCH
+                    ) {
+                        UiText(R.string.cloud_error_placeholder_mismatch)
+                    } else {
+                        it.error
+                    }
+                    it.copy(running = false, error = errorText)
+                }
                 is ProviderResult.Cancelled -> _ui.update {
                     it.copy(running = false) }
             }

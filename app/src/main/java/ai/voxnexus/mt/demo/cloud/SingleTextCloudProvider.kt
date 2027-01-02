@@ -97,15 +97,33 @@ class SingleTextCloudProvider(
             is DispatchResult.Completed -> {
                 // Single-text output persists in UI state; complete
                 // immediately so no payload lingers (persist-then-
-                // complete, book I5 analogue).
+                // complete, book I5 analogue) and rejected responses
+                // never replay on manual retry.
                 coordinator.complete(result.requestId)
                 pendingAttemptOf = null; retryAttempt = 0
-                ProviderResult.Completed(result.text, false,
-                    ProviderMetrics(
-                        wallMs = (clockMs() - startedMs)
-                            .coerceAtLeast(0L).toDouble(),
-                        inputTokens = result.usageInputTokens,
-                        outputTokens = result.usageOutputTokens))
+                when (
+                    val validation = SingleTextOutputValidator.validate(
+                        sourceText = request.text,
+                        rawOutput = result.text,
+                        delimiterTag = composed.delimiterTag,
+                    )
+                ) {
+                    is SingleTextValidationResult.Valid ->
+                        ProviderResult.Completed(validation.text, false,
+                            ProviderMetrics(
+                                wallMs = (clockMs() - startedMs)
+                                    .coerceAtLeast(0L).toDouble(),
+                                inputTokens = result.usageInputTokens,
+                                outputTokens = result.usageOutputTokens))
+                    is SingleTextValidationResult.PlaceholderMismatch ->
+                        ProviderResult.Failed(
+                            TranslationFailure(
+                                TranslationFailureKind.INFERENCE_ERROR,
+                                true,
+                                DETAIL_PLACEHOLDER_MISMATCH,
+                            ),
+                        )
+                }
             }
             is DispatchResult.ExplicitlyRejected -> ProviderResult.Failed(
                 TranslationFailure(TranslationFailureKind.INFERENCE_ERROR,
@@ -146,6 +164,9 @@ class SingleTextCloudProvider(
     )
 
     companion object {
+        const val DETAIL_PLACEHOLDER_MISMATCH: String =
+            "cloud-placeholder-mismatch"
+
         /**
          * Construction seam delegating to CloudBookDispatchFactory
          * so Home single-text shares the book path's process-wide
