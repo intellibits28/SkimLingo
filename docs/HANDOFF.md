@@ -1,7 +1,7 @@
 # Developer & Agent Handoff Guide
 
 - **Canonical handoff file.** Root [HANDOFF.md](../HANDOFF.md) points here.
-- **Project status:** **Active post-`v0.2.0-beta.4` maintenance** (`PR #41`-`#43` merged; `main` @ `c83b9ff2c29000b7255fa1754001d7cac95d82ed`; latest prerelease `v0.2.0-beta.4` published `2026-12-30`).
+- **Project status:** **Resting after `v0.2.0-beta.4`** apart from owner-initiated fix `PR #43` (`main` @ `c69a0901d07d06dba3484846e51dd8b6406dbb77`; latest published prerelease `v0.2.0-beta.4` remains at `85bde6b6`, `2026-12-30` -- no new release was made for `PR #43`, so the published `v0.2.0-beta.4` APK does not contain the `PR #43` fix).
 - For current backlog and evidence hashes, read [docs/STATUS.md](STATUS.md), [docs/DEFERRED.md](DEFERRED.md), and [docs/DECISIONS.md](DECISIONS.md).
 
 ---
@@ -67,4 +67,4 @@ Unless a task prompt explicitly unlocks a specific file below, leave ALL of thes
 1. **Read-Only Scope Freeze:** Branch from latest `main`, walk target files, define non-goals and test plan, save freeze report under `~/storage/downloads/SkimLingo/`, wait for owner approval.
 2. **Implementation & Boundary 2:** Implement narrowly within frozen scope, run unit tests + lint + ASCII/font checks, push branch, open PR, report CI & CodeQL run IDs, pause for hardware verification.
 3. **Hardware Device Gate (`Xiaomi Mi 11 Lite 5G NE`):** Owner verifies built APK screenshots (Local GGUF import/translate/delete, Cloud BYOK + key persistence + `Last ping`, Books `.epub`/`.md`/`.txt` skills + review badges + export, `values-my` shaping) before Boundary 4 merge.
-4. **Release Workflow:** Use `.github/workflows/release.yml` (manual `workflow_dispatch` with `allow_untagged=true`, or push a `vX.Y.Z-beta.N` tag after adding its `CHANGELOG.md` section). Verify `sha256sum -c SHA256SUMS.txt` and R8 APK smoke test before publishing via `gh release create ... --notes-file release-notes.md` (attach only the 4 release assets, never duplicate `release-notes.md`).
+4. **Release Workflow:** Use **SkimLingo Signed Release** (`.github/workflows/release.yml`). To smoke-test a signed APK from an untagged `main` commit, run **SkimLingo Signed Release** via `workflow_dispatch` with **"Package an untagged commit"** (`allow_untagged=true`) checked; without it, `tools/release/make_release.py` fails at `git describe --tags --exact-match` because `HEAD` has no tag. Commit CI artifacts are debug APKs only; a new signed release still needs a new `vX.Y.Z-beta.N` tag after adding its `CHANGELOG.md` section. Verify `sha256sum -c SHA256SUMS.txt` and R8 APK smoke test before publishing via `gh release create ... --notes-file release-notes.md` (attach only the 4 release assets, never duplicate `release-notes.md`).
