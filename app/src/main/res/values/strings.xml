@@ -376,5 +376,6 @@
     <string name="cloud_byok_close" tools:ignore="MissingTranslation">Close</string>
     <string name="cloud_byok_clear_clipboard" tools:ignore="MissingTranslation">Clear clipboard</string>
     <string name="cloud_byok_clipboard_cleared" tools:ignore="MissingTranslation">Clipboard cleared.</string>
+    <string name="cloud_error_placeholder_mismatch" tools:ignore="MissingTranslation">Cloud response failed placeholder validation. Tap Translate to send a new request.</string>
 
 </resources>

@@ -367,5 +367,6 @@
     <string name="cloud_byok_close">ပိတ်ရန်</string>
     <string name="cloud_byok_clear_clipboard">Clipboard ရှင်းရန်</string>
     <string name="cloud_byok_clipboard_cleared">Clipboard ကို ရှင်းလင်းပြီးပါပြီ။</string>
+    <string name="cloud_error_placeholder_mismatch">Cloud ရလဒ်တွင် placeholder စစ်ဆေးမှု မအောင်မြင်ပါ။ တောင်းဆိုမှုအသစ် ပေးပို့ရန် ဘာသာပြန်ရန် ကို ထပ်မံနှိပ်ပါ။</string>
 
 </resources>
