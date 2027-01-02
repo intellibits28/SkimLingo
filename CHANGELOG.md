@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- No unreleased changes yet.
+- **Single-Text Cloud Task-Adherence & Placeholder Validation (PR `#43`):** Added `SINGLE_TEXT_TEMPLATE_VERSION = "prompt-template-single-text-v2"` in `PromptComposer.composeSingleText()` with Pigeonhole-bounded deterministic tag escalation (`selectSingleTextTag`), verbatim `<source_text>...</source_text>` wrapping, explicit data-only `[direction]` contract, and conditional boundary-aware placeholder guidance without unmatched `"XEM1X"` priming; added `SingleTextOutputValidator` (Option 2A narrow outer-wrapper unwrap + exact multiset `X[A-Z]+[1-9][0-9]*X` validation with zero normalization), billing-safe Room completion before fail-closed `cloud-placeholder-mismatch` rejection in `SingleTextCloudProvider`, and localized EN/`values-my` `cloud_error_placeholder_mismatch` in `TranslateViewModel.runCloud()` (Option C1). Book `PromptComposer.compose()` (`promptHash = 97bd080ca91521ce1bdefeb68c409fe12f87656c5763c5d85a096271e1ad1fc0`), `OpenAiCompatibleAdapter.kt`, `TranslationQaEvaluator.kt`, and Local VoxNexus remain untouched.
+- **Bilingual README Release Alignment (PR `#42`):** Updated `README.md` and `README.my.md` download links, asset filenames, and SHA-256 verification instructions from `v0.2.0-beta.3` (`2026-12-29`) to published `v0.2.0-beta.4` (`2026-12-30`).
 
 ## 0.2.0-beta.4 - 2026-12-30
 

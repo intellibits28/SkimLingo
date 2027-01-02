@@ -17,6 +17,8 @@
 | **Kill / resume reset** | Behavior when an in-flight Local or Cloud job is process-killed and resumed from Room DB (`segment_states` / pending state reset rules) is `UNVERIFIED` beyond saved block recovery. | Reopen if device crash/kill test leaves blocks permanently wedged in an active/translating state. |
 | **`G-01`** (Cloud/Gemini edge code) | No detailed `G-01` spec exists in current repository files (`UNVERIFIED`). | Require explicit owner problem statement and reproduction log before scoping a fix. |
 | **`OR-06`** (OpenRouter / layer conflict priority) | `PromptComposer.kt` preserves fixed layer ordering (system/prompt, optional skill, segment) without special conflict-resolution precedence rules beyond no glossary pre-replacement. | Reopen if bundled or custom skills conflict measurably with core prompt instructions on evaluation fixtures. |
+| **Single-text 96-request live A/B evaluation (`gemini-flash-lite-latest`)** | Single-text `v2` prompt delimitation and placeholder validation merged in PR `#43` (device smoke test passed); the 96-request live A/B evaluation protocol in Rev 3 Section 8 remains unexecuted. | Reopen only under separate explicit Owner quota authorization to measure `v1` vs `v2` task-adherence pass rates across all categories. |
+| **Optional low-`temperature` Cloud adapter parameter** | `OpenAiCompatibleAdapter.kt` stays locked with zero `temperature` parameter in PR `#43` (Decision 3) to avoid HTTP 400 rejections on reasoning models. | Reopen only with `CapabilityDescriptor` (`G-09`) provider/model gating if authorized live evaluation shows residual stochastic drift. |
 
 ---
 

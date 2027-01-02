@@ -1,7 +1,7 @@
 # Developer & Agent Handoff Guide
 
 - **Canonical handoff file.** Root [HANDOFF.md](../HANDOFF.md) points here.
-- **Project status:** **Resting after `v0.2.0-beta.4` release** (`PR #35`-`#40` merged; `main` @ `dddab78742bccf30a87cd8212b8796aa779f332c` + `v0.2.0-beta.4` changelog sync).
+- **Project status:** **Active post-`v0.2.0-beta.4` maintenance** (`PR #41`-`#43` merged; `main` @ `c83b9ff2c29000b7255fa1754001d7cac95d82ed`; latest prerelease `v0.2.0-beta.4` published `2026-12-30`).
 - For current backlog and evidence hashes, read [docs/STATUS.md](STATUS.md), [docs/DEFERRED.md](DEFERRED.md), and [docs/DECISIONS.md](DECISIONS.md).
 
 ---
@@ -53,7 +53,9 @@ Unless a task prompt explicitly unlocks a specific file below, leave ALL of thes
 - `app/build.gradle.kts`
 - `app/src/main/java/ai/voxnexus/mt/demo/cloud/CloudTransport.kt`
 - `app/src/main/java/ai/voxnexus/mt/demo/cloud/SecretKeyStore.kt`
-- `app/src/main/java/ai/voxnexus/mt/demo/cloud/PromptComposer.kt`
+- `app/src/main/java/ai/voxnexus/mt/demo/cloud/PromptComposer.kt` (Book `compose()`, `TEMPLATE_VERSION`, `ACCURACY_LAYER`, and Book prompt hash `97bd080ca91521ce1bdefeb68c409fe12f87656c5763c5d85a096271e1ad1fc0`; single-text `composeSingleText()` updated in PR `#43` only)
+- `app/src/main/java/ai/voxnexus/mt/demo/cloud/OpenAiCompatibleAdapter.kt`
+- `app/src/main/java/ai/voxnexus/mt/demo/qa/TranslationQaEvaluator.kt`
 - `app/src/main/java/ai/voxnexus/mt/demo/cloud/CloudEngineIdentity.kt`
 - `app/src/main/java/ai/voxnexus/mt/demo/cloud/CloudRequestIdentity.kt`
 - Local GGUF engine/store pipeline (`ModelStore.kt`, `EngineRepository.kt`, `Translator.kt`) unless specifically scoped (e.g., PR `#17`)
