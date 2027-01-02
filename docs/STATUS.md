@@ -2,8 +2,8 @@
 
 - **Canonical status file.** Root [STATUS.md](../STATUS.md) points here.
 - **Repository:** `intellibits28/SkimLingo` (`ai.skimlingo.app`)
-- **Project status:** **Active post-`v0.2.0-beta.4` maintenance** (`2027-01-02`; PRs `#41`-`#43` merged on `main` `c83b9ff2c29000b7255fa1754001d7cac95d82ed`)
-- **Latest published prerelease:** [`v0.2.0-beta.4`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.4) (tag commit `85bde6b62c29056c9cc6a8983539fd550fcfee57`, published `2026-12-30`; preceding prerelease: [`v0.2.0-beta.3`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.3), `57ef028`, published `2026-12-29`)
+- **Project status:** **Resting after `v0.2.0-beta.4`** apart from owner-initiated fix `PR #43` (`2027-01-02`, merged to `main` `c83b9ff2c29000b7255fa1754001d7cac95d82ed`; docs synced through `PR #44` on `main` `c69a0901d07d06dba3484846e51dd8b6406dbb77`)
+- **Latest published prerelease:** [`v0.2.0-beta.4`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.4) (tag commit `85bde6b62c29056c9cc6a8983539fd550fcfee57`, published `2026-12-30`; **no new release was made for PR #43, so the published `v0.2.0-beta.4` APK does not contain the PR #43 fix**; preceding prerelease: [`v0.2.0-beta.3`](https://github.com/intellibits28/SkimLingo/releases/tag/v0.2.0-beta.3), `57ef028`, published `2026-12-29`)
 
 ---
 
@@ -19,7 +19,7 @@
    - Hardware-backed `SecretKeyStore` (`EncryptedSharedPreferences` + Android Keystore, `android:allowBackup="false"`), masked UI key cards (`\\u2022\\u2022\\u2022\\u2022` + last 4 chars only when length >= 12), blank-on-edit dialog, non-destructive off-main-thread legacy migration, and BYOK key onboarding wizard (`"Don't have an API key? Get one."`, clipboard clear CTA, PR `#16` and PR `#36`).
    - Explicit per-target `Cloud consent` bound to `(providerId, modelId, endpointHash, credentialMarker)`, `Test connection` with persisted `Last ping` latency card (PR `#22`), provider-reported token usage counters, strict target pinning (`FallbackGuard`, no silent fallback), capacity backoff (`429`/`503`), and explicit `OUTCOME_UNKNOWN` manual recovery.
    - Output sanitization strips leaked `<thought>...</thought>` / `</thought>` reasoning prefixes and canonicalizes Myanmar combining marks via UTN #11 `MyanmarUnicodeNormalizer` (preserving `U+103A U+102F` contractions such as `kywan-nup`, Kinzi, stacked consonants, and `X<TYPE><N>X` placeholders, PR `#20`, PR `#38`, PR `#40`).
-   - Home Single-Text Cloud (`composeSingleText` v2, PR `#43`) uses deterministic `<source_text>` delimitation (`selectSingleTextTag`), an explicit data-only translation contract, conditional boundary-aware placeholder guidance without unmatched `XEM1X` priming, Option 2A narrow outer-wrapper unwrap, and exact multiset validation (`SingleTextOutputValidator` + fail-closed localized `cloud_error_placeholder_mismatch`), while keeping Book `compose()` byte-identical.
+   - Home Single-Text Cloud (`composeSingleText` v2, PR `#43`) fixes the `2027-01-01` task-adherence defect (`gemini-flash-lite-latest` answered the source question instead of translating it and rendered `"about me"` as `XEM1X`): adds deterministic `<source_text>` delimitation (`selectSingleTextTag`), an explicit data-only translation contract, conditional boundary-aware placeholder guidance without unmatched `XEM1X` priming, Option 2A narrow outer-wrapper unwrap, and exact multiset validation (`SingleTextOutputValidator` + fail-closed localized `cloud_error_placeholder_mismatch`). `OpenAiCompatibleAdapter.kt` stayed locked (no temperature change), Book Cloud (`PromptComposer.compose()` hash `97bd080ca91521ce1bdefeb68c409fe12f87656c5763c5d85a096271e1ad1fc0` byte-identical) and Local VoxNexus stayed unchanged, and the owner device smoke-test PASSED on `Xiaomi Mi 11 Lite 5G NE` with the original reproducer (faithful Burmese translation, zero `XEM1X` leakage, no pronoun inversion).
 
 3. **Book & Document Pipeline (`.epub`, `.md`, `.txt`):**
    - DRM-free reflowable `.epub` intake/export (archive/XML safety caps, bilingual or translation-only, conditional SIL OFL `Noto Sans Myanmar` font embedding for `my`), Markdown front-matter & paired delimiter protection, and TXT encoding detection + webpage unwrap.
@@ -34,6 +34,7 @@
 
 ## 2. Signed Prerelease `v0.2.0-beta.4` (Verified Facts)
 
+- **Release currency note:** Tag `v0.2.0-beta.4` remains at `85bde6b62c29056c9cc6a8983539fd550fcfee57` -- **no new release was made for PR #43, so the published `v0.2.0-beta.4` APK does not contain the PR #43 fix**.
 - **Workflow run:** `.github/workflows/release.yml` run `52705051676`, artifact `skimlingo-signed-release` (ID `18220544666`), tag commit `85bde6b62c29056c9cc6a8983539fd550fcfee57`
 - **APK metadata:** `ai.skimlingo.app`, `versionCode 200007`, `versionName 0.2.0-beta.4`, `minSdk 28`, `targetSdk 36`, `arm64-v8a` only (R8 minified)
 - **APK Signature Scheme v3 certificate SHA-256:** `4D:53:7F:5E:8B:F0:4F:7C:11:09:5A:1A:CA:67:29:65:43:8F:5C:68:65:D5:52:A3:7E:0A:E8:0F:77:68:9B:D7`
@@ -49,7 +50,7 @@
 
 ---
 
-## 3. Closed PR Ledger (`#16` - `#43` & Post-Merge `main` Runs)
+## 3. Closed PR Ledger (`#16` - `#44` & Post-Merge `main` Runs)
 
 | PR | Branch | Merged To (`main`) | Scope | Pre-Merge Checks |
 | --- | --- | --- | --- | --- |
@@ -81,6 +82,7 @@
 | `#41` | `release-v0.2.0-beta.4-docs` (`8284ac8`) | `85bde6b` | `v0.2.0-beta.4` changelog + status docs sync | CI + CodeQL green |
 | `#42` | `docs-readme-beta4` (`4f18901`) | `34534f4` | Update `README.md` / `README.my.md` to `v0.2.0-beta.4` | CI `52715904265`, CodeQL `52715899415` |
 | `#43` | `fix-single-text-cloud-task-adherence` (`02ae0ff`) | `c83b9ff` | Single-Text Cloud v2 data framing + multiset validation | CI `53250360913`, CodeQL `53250358111` |
+| `#44` | `docs-sync-pr41-pr43` (`eab7526`) | `c69a090` | Sync `CHANGELOG`, `STATUS`, `HANDOFF`, and `DEFERRED` through PR `#43` | CI `53254363382`, CodeQL `53254361200` |
 
 - **Post-merge `main` (`c83b9ff2c29000b7255fa1754001d7cac95d82ed`) runs:**
   - `CI`: `53252751025` (`completed` / `success`)
